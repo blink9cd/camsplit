@@ -1,0 +1,136 @@
+{
+  "duration": 26.7,
+  "segments": [
+    {
+      "kind": "snow",
+      "start": 0.0,
+      "end": 1.5,
+      "epoch": null,
+      "pattern": 0,
+      "first_frame": 0,
+      "frames": 45
+    },
+    {
+      "kind": "rec",
+      "start": 1.5,
+      "end": 7.5,
+      "epoch": "1997-06-14T15:41:07",
+      "pattern": 0,
+      "first_frame": 45,
+      "frames": 180
+    },
+    {
+      "kind": "rec",
+      "start": 7.5,
+      "end": 12.5,
+      "epoch": "1997-06-14T15:55:41",
+      "pattern": 1,
+      "first_frame": 225,
+      "frames": 150
+    },
+    {
+      "kind": "blue",
+      "start": 12.5,
+      "end": 14.5,
+      "epoch": null,
+      "pattern": 0,
+      "first_frame": 375,
+      "frames": 60
+    },
+    {
+      "kind": "rec",
+      "start": 14.5,
+      "end": 19.5,
+      "epoch": "2001-12-12T19:25:40",
+      "pattern": 2,
+      "first_frame": 435,
+      "frames": 149
+    },
+    {
+      "kind": "rec",
+      "start": 19.5,
+      "end": 23.5,
+      "epoch": "2001-12-12T19:25:45",
+      "pattern": 3,
+      "first_frame": 584,
+      "frames": 120
+    },
+    {
+      "kind": "rec",
+      "start": 23.5,
+      "end": 24.7,
+      "epoch": "2002-09-02T21:39:17",
+      "pattern": 4,
+      "first_frame": 704,
+      "frames": 36
+    },
+    {
+      "kind": "snow",
+      "start": 24.7,
+      "end": 26.7,
+      "epoch": null,
+      "pattern": 0,
+      "first_frame": 740,
+      "frames": 60
+    }
+  ],
+  "clips": [
+    {
+      "index": 1,
+      "start": 1.5,
+      "end": 7.5,
+      "flags": []
+    },
+    {
+      "index": 2,
+      "start": 7.5,
+      "end": 12.5,
+      "flags": []
+    },
+    {
+      "index": 3,
+      "start": 14.5,
+      "end": 23.5,
+      "flags": []
+    },
+    {
+      "index": 4,
+      "start": 23.5,
+      "end": 24.7,
+      "flags": [
+        "short"
+      ]
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "cut+clock",
+      "at": 7.5
+    },
+    {
+      "kind": "gap",
+      "start": 12.5,
+      "end": 14.5
+    },
+    {
+      "kind": "cut+clock",
+      "at": 23.5
+    }
+  ],
+  "rejected": [
+    {
+      "at": 19.5,
+      "reason": "clock continuous"
+    }
+  ],
+  "trimmed": [
+    {
+      "start": 0.0,
+      "end": 1.5
+    },
+    {
+      "start": 24.7,
+      "end": 26.7
+    }
+  ]
+}

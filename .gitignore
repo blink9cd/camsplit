@@ -1,0 +1,20 @@
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/
+.hypothesis/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+.venv/
+# `pip install ".[test]"` builds in place, leaving these beside the sources.
+build/
+*.egg-info/
+# A work area kept inside the clone by mistake: its tapes, clips and frames are footage,
+# and its reviewed boundary lists are a tape's real dates and times, never source.
+# camsplit writes beside the nearest `inputs` folder above a tape.
+inputs/
+reviewed/
+work/

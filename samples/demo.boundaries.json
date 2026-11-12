@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "kind": "camsplit-reviewed-boundaries",
+  "tape": {
+    "name": "demo.mp4",
+    "size": 0,
+    "sha256": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "entries": [
+    {
+      "start": 7.5,
+      "end": 7.5,
+      "verdict": "real",
+      "judged_by": "assisted",
+      "evidence": "picture cut, and the clock jumps about 14 minutes"
+    },
+    {
+      "start": 12.5,
+      "end": 14.5,
+      "verdict": "real",
+      "judged_by": "assisted",
+      "evidence": "a 2 s blue field between two recordings"
+    },
+    {
+      "start": 19.5,
+      "end": 19.5,
+      "verdict": "not_real",
+      "judged_by": "self",
+      "evidence": "the picture changes but the clock ticks on"
+    },
+    {
+      "start": 23.5,
+      "end": 23.5,
+      "verdict": "likely",
+      "judged_by": "assisted",
+      "evidence": "picture cut and a date jump, yet to be confirmed on the footage"
+    }
+  ]
+}

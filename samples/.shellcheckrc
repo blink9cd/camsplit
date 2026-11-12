@@ -1,0 +1,5 @@
+# Markdown shell blocks are linted one block at a time, and this folder's README sets
+# variables in one block that its later blocks, run in the same shell, read. Checked
+# alone, each such block reads as an unused assignment (SC2034), so that warning is off
+# for this folder.
+disable=SC2034

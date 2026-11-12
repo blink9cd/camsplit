@@ -1,0 +1,44 @@
+[
+  {
+    "kind": "snow",
+    "seconds": 1.5
+  },
+  {
+    "kind": "rec",
+    "seconds": 6.0,
+    "epoch": "1997-06-14T15:41:07",
+    "pattern": 0
+  },
+  {
+    "kind": "rec",
+    "seconds": 5.0,
+    "epoch": "1997-06-14T15:55:41",
+    "pattern": 1
+  },
+  {
+    "kind": "blue",
+    "seconds": 2.0
+  },
+  {
+    "kind": "rec",
+    "seconds": 5.0,
+    "epoch": "2001-12-12T19:25:40",
+    "pattern": 2
+  },
+  {
+    "kind": "rec",
+    "seconds": 4.0,
+    "epoch": "2001-12-12T19:25:45",
+    "pattern": 3
+  },
+  {
+    "kind": "rec",
+    "seconds": 1.2,
+    "epoch": "2002-09-02T21:39:17",
+    "pattern": 4
+  },
+  {
+    "kind": "snow",
+    "seconds": 2.0
+  }
+]

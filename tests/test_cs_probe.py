@@ -1,0 +1,131 @@
+"""Tests for cs_probe: the facts ffprobe reports, and every way its output can be bad."""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from collections.abc import Sequence
+from pathlib import Path
+from unittest import mock
+
+_HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
+
+import _fakes  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_probe  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_proc  # noqa: E402 - import follows the sys.path bootstrap above
+from cs_errors import InputError, MissingToolError  # noqa: E402 - same bootstrap
+
+SAMPLE = """{"streams": [
+ {"codec_type": "video", "width": 720, "height": 480, "r_frame_rate": "30000/1001"},
+ {"codec_type": "audio"}], "format": {"duration": "3600.396433"}}"""
+
+
+def fake_runner(stdout: str) -> cs_proc.Runner:
+    """A runner that ignores argv and answers with `stdout`, as a successful ffprobe."""
+
+    def _run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(list(argv), 0, stdout, "")
+
+    return _run
+
+
+class ProbeTests(unittest.TestCase):
+    def test_reads_duration_fps_size_audio(self) -> None:
+        facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(SAMPLE))
+        self.assertAlmostEqual(facts.duration, 3600.396433)
+        self.assertAlmostEqual(facts.fps, 29.97, places=2)
+        self.assertEqual((facts.width, facts.height, facts.has_audio), (720, 480, True))
+
+    def test_no_video_stream_is_input_error(self) -> None:
+        bad = '{"streams": [{"codec_type": "audio"}], "format": {"duration": "1"}}'
+        with self.assertRaisesRegex(InputError, "no video stream"):
+            cs_probe.probe(Path("x.mp4"), runner=fake_runner(bad))
+
+    def test_unparseable_output_is_input_error(self) -> None:
+        with self.assertRaises(InputError):
+            cs_probe.probe(Path("x.mp4"), runner=fake_runner("not json"))
+
+    def test_zero_denominator_rate_is_input_error(self) -> None:
+        bad = SAMPLE.replace("30000/1001", "0/0")
+        with self.assertRaisesRegex(InputError, "frame rate"):
+            cs_probe.probe(Path("x.mp4"), runner=fake_runner(bad))
+
+
+class ProbeEdgeTests(unittest.TestCase):
+    def test_no_audio_stream_reports_no_audio(self) -> None:
+        silent = SAMPLE.replace('{"codec_type": "audio"}', '{"codec_type": "data"}')
+        facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(silent))
+        self.assertFalse(facts.has_audio)
+
+    def test_first_video_stream_wins(self) -> None:
+        doc = json.loads(SAMPLE)
+        second = {"codec_type": "video", "width": 1, "height": 1, "r_frame_rate": "1/1"}
+        doc["streams"].append(second)
+        facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(json.dumps(doc)))
+        self.assertEqual((facts.width, facts.height), (720, 480))
+
+    def test_missing_duration_is_input_error_naming_the_path(self) -> None:
+        bad = SAMPLE.replace('"duration": "3600.396433"', '"size": "1"')
+        with self.assertRaisesRegex(InputError, "cannot read x.mp4"):
+            cs_probe.probe(Path("x.mp4"), runner=fake_runner(bad))
+
+    def test_null_streams_is_input_error(self) -> None:
+        bad = '{"streams": null, "format": {"duration": "1"}}'
+        with self.assertRaisesRegex(InputError, "cannot read"):
+            cs_probe.probe(Path("x.mp4"), runner=fake_runner(bad))
+
+    def test_rate_without_slash_is_input_error(self) -> None:
+        bad = SAMPLE.replace("30000/1001", "30")
+        with self.assertRaisesRegex(InputError, "cannot read"):
+            cs_probe.probe(Path("x.mp4"), runner=fake_runner(bad))
+
+    def test_runner_gets_the_documented_argv_and_timeout(self) -> None:
+        seen: list[tuple[list[str], float]] = []
+
+        def _run(
+            argv: Sequence[str], timeout: float
+        ) -> subprocess.CompletedProcess[str]:
+            seen.append((list(argv), timeout))
+            return subprocess.CompletedProcess(list(argv), 0, SAMPLE, "")
+
+        cs_probe.probe(Path("tape.mp4"), runner=_run)
+        argv, timeout = seen[0]
+        self.assertEqual(
+            argv[1:],
+            [
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration:stream=codec_type,width,height,r_frame_rate",
+                "-of",
+                "json",
+                "file:tape.mp4",
+            ],
+        )
+        self.assertEqual(timeout, cs_probe.PROBE_TIMEOUT_S)
+
+
+class DefaultRunnerTests(unittest.TestCase):
+    def test_default_runner_resolves_ffprobe_on_path(self) -> None:
+        # A fake ffprobe on a PATH holding nothing else, so the host's real one never runs.
+        body = f"import sys\nsys.stdout.write({SAMPLE!r})\n"
+        with tempfile.TemporaryDirectory() as tmp:
+            _fakes.write_fake_tool(Path(tmp), "ffprobe", body)
+            with mock.patch.dict(os.environ, {"PATH": tmp}):
+                facts = cs_probe.probe(Path("x.mp4"))
+        self.assertEqual((facts.width, facts.height), (720, 480))
+
+    def test_default_runner_without_ffprobe_is_missing_tool(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"PATH": tmp}):
+                with self.assertRaisesRegex(MissingToolError, "ffprobe"):
+                    cs_probe.probe(Path("x.mp4"))
+
+
+if __name__ == "__main__":
+    unittest.main()

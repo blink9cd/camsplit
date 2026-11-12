@@ -1,0 +1,92 @@
+# Declared so that `pip install .` and `pip install ".[test]"` are the only install steps
+# the README gives. With no backend named, pip falls back to an implicit setuptools it
+# fetches unasked.
+[build-system]
+# 77 is the first setuptools to accept the SPDX `license` string in [project] (PEP 639).
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "camsplit"
+version = "0.1.0"
+description = "Split a long home-video tape into standalone clips at every camera stop."
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+# The oldest interpreter the tool is written and type-checked for, not the newest one on
+# the machine that built it: a newer target silently accepts syntax and APIs that crash
+# on an older one. camsplit uses the `type` statement, which needs 3.12.
+requires-python = ">=3.12"
+# Each pinned to one exact release, so every install resolves the same code. Each
+# version's license was read from its own package metadata when pinned, and a license can
+# change between versions, so re-read it, and the version, on every bump.
+dependencies = [
+  # Hard-cut detection (AdaptiveDetector). BSD-3-Clause.
+  "scenedetect==0.7.2",
+  # PySceneDetect's video backend; it requires opencv-python, not the headless build.
+  # Apache-2.0. Also draws the synthetic date stamp.
+  "opencv-python==4.14.0.94",
+  # The frame arrays OpenCV and PySceneDetect hand over. BSD-3-Clause AND 0BSD AND MIT
+  # AND Zlib AND CC0-1.0.
+  "numpy==2.5.2",
+  # PySceneDetect's own requirements, pinned to what its install resolves: click
+  # BSD-3-Clause, platformdirs MIT, tqdm MPL-2.0 AND MIT.
+  "click==8.5.0",
+  "platformdirs==4.11.5",
+  "tqdm==4.70.0",
+]
+
+[project.optional-dependencies]
+# The test-only tools, which nothing at runtime imports. hypothesis drives the property
+# tests (MPL-2.0); mypy is the type checker the README's `mypy .` runs (MIT), pinned to the
+# release the code was checked with.
+test = ["hypothesis==6.165.10", "mypy==2.3.1"]
+
+[tool.setuptools]
+# Deliberately empty. camsplit.py is run directly and puts its own src/ folder and the
+# shared libraries beside it on sys.path, so nothing here is imported from an installed
+# location: installing this distribution installs its metadata and dependencies, never
+# code. Left to auto-discovery, setuptools refuses this flat layout of sibling folders.
+packages = []
+
+[tool.ruff]
+target-version = "py312"
+
+[tool.ruff.lint]
+# E4/E7/E9/F are ruff's classic default set, written out so the enabled rules are a
+# function of this file rather than of whichever ruff release is installed. PGH003/PGH004
+# require every suppression to carry a rule code. D adds the docstring rules (pep257),
+# minus D401's imperative-mood opinion, which rewords valid noun-phrase summaries.
+select = ["E4", "E7", "E9", "F", "PGH003", "PGH004", "D"]
+ignore = ["D401"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.per-file-ignores]
+# Test method names self-document; a docstring per test would be noise.
+"**/test_*.py" = ["D"]
+
+[tool.mypy]
+python_version = "3.12"
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+# camsplit.py, src/cs_proc.py and the suites reach these through sys.path inserts at run
+# time. mypy cannot see a runtime insert, so these entries are what make the imports
+# resolve.
+mypy_path = [
+  "$MYPY_CONFIG_FILE_DIR/stdio_utf8",
+  "$MYPY_CONFIG_FILE_DIR/bounded_run",
+  # bounded_run.py puts its private src/ on sys.path at load time, which mypy cannot see
+  # either, so `import boundedrun_drain` needs its own entry or it is import-not-found.
+  "$MYPY_CONFIG_FILE_DIR/bounded_run/src",
+  # The cleanup bounded_run's live grandchild-fixture tests import.
+  "$MYPY_CONFIG_FILE_DIR/live_pid_guard",
+  # camsplit's own modules and the suites' shared fixtures.
+  "$MYPY_CONFIG_FILE_DIR/src",
+  "$MYPY_CONFIG_FILE_DIR/tests",
+]
+
+[[tool.mypy.overrides]]
+# PySceneDetect and OpenCV ship no complete type information.
+module = ["scenedetect", "scenedetect.*", "cv2"]
+ignore_missing_imports = true
