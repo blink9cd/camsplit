@@ -269,6 +269,32 @@ class HelpTests(unittest.TestCase):
                     self.assertIn(f"{option} ", text)
                     self.assertIn(f"(default: {value})", text)
 
+    def test_a_default_path_is_never_broken_across_lines(self) -> None:
+        # A path with no space, longer than the help column, as a Linux data dir is:
+        # argparse's wrap would split it at a hyphen, and a copied default would break.
+        path = "data-home/.local/share/camsplit/models/ggml-large-v3-turbo.bin"
+        parser = argparse.ArgumentParser(
+            prog="camsplit",
+            formatter_class=lambda prog: cs_commands.HelpFormatter(prog, width=40),
+        )
+        parser.add_argument("--model", default=path, help="the model file")
+        lines = parser.format_help().splitlines()
+        self.assertTrue(any(path in line for line in lines), lines)
+
+    def test_a_default_path_holding_a_space_is_never_broken_either(self) -> None:
+        # macOS's user data folder sits under "Application Support": a wrap at spaces
+        # alone still split the default there.
+        path = "data-home/Library/Application Support/camsplit/models/ggml.bin"
+        parser = argparse.ArgumentParser(
+            prog="camsplit",
+            formatter_class=lambda prog: cs_commands.HelpFormatter(prog, width=40),
+        )
+        parser.add_argument("--model", default=path, help="the model  file")
+        lines = parser.format_help().splitlines()
+        self.assertTrue(any(path in line for line in lines), lines)
+        # The rest of the help is still folded and wrapped as before.
+        self.assertTrue(any(line.endswith(" the model file") for line in lines), lines)
+
 
 @unittest.skipIf(
     any(shutil.which(tool) is None for tool in _cli_case.TOOLS),

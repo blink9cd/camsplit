@@ -174,6 +174,95 @@ class SceneDetectCuts:
         return DetectedCuts(tuple(self.detect(video)), None)
 
 
+def downscaled(
+    frame: Any,
+    factor_fn: Callable[[int], float],
+    resize_fn: Callable[[Any, tuple[int, int]], Any],
+) -> Any:
+    """`frame` as SceneManager's auto downscale would hand it to a detector.
+
+    `factor_fn` is PySceneDetect's compute_downscale_factor, asked for the larger side;
+    `resize_fn(frame, (width, height))` resizes the way SceneManager does. A factor of at
+    most 1 leaves the frame as it is.
+    """
+    height, width = frame.shape[:2]
+    factor = factor_fn(max(width, height))
+    if factor <= 1.0:
+        return frame
+    size = (max(1, round(width / factor)), max(1, round(height / factor)))
+    return resize_fn(frame, size)
+
+
+class FrameRecorder:
+    """Records each frame's score, skip score, hold, motion, and time; proposes no cut.
+
+    It reuses a ContentDetector's own scoring through `score(timecode, frame)`, which
+    compares `frame` with the detector's record of the frame before and then leaves that
+    record at `frame`. `get_last` and `set_last` read and swap that record, so each frame
+    is scored once against the frame before, as the library scores it, and once more with
+    the frame two back put in that frame's place, which is the skip score of the frame
+    between. `shrink` is the downscale the scores and the hold see.
+    """
+
+    def __init__(
+        self,
+        rule: cs_pair_rule.PairRule,
+        *,
+        score: Callable[[Any, Any], float],
+        get_last: Callable[[], Any],
+        set_last: Callable[[Any], None],
+        shrink: Callable[[Any], Any],
+    ) -> None:
+        """Start with no frame seen; candidates are measured for motion at `rule`'s."""
+        # Imported here, not at the top: both load OpenCV, which `--help` and the pure
+        # suites of other modules never need.
+        import cs_hold
+        import cs_motion_flow
+
+        self._score = score
+        self._get_last = get_last
+        self._set_last = set_last
+        self._shrink = shrink
+        self._thumb = cs_hold.gray_thumb
+        self._half = cs_motion_flow.half_gray
+        self.scores: list[float] = []
+        # Frame 0's skip score is unknown from the start; each later one is known once
+        # the frame after it is decoded, so it lags the scores by one frame.
+        self.skips: list[float] = [math.nan]
+        self.seconds: list[float] = []
+        self._two_back: Any = None
+        self.hold = cs_hold.HoldRing()
+        self.motion = cs_motion_flow.MotionRing(rule)
+
+    def process(self, timecode: Any, frame: Any) -> None:
+        """Record one decoded frame, at `timecode`, in decode order."""
+        small = self._shrink(frame)
+        one_back: Any = self._get_last()
+        self.hold.push(self._thumb(small))
+        self.scores.append(self._score(timecode, small))
+        self.seconds.append(float(timecode.seconds))
+        if self._two_back is not None:
+            # This frame against the one two back: the skip score of the one between.
+            # The call leaves the last frame at this frame again, as the next frame needs.
+            self._set_last(self._two_back)
+            self.skips.append(self._score(timecode, small))
+        self._two_back = one_back
+        picture = self._half(frame)
+        self.motion.push(picture, self.scores, self.skips)
+
+    def result(self) -> FrameScores:
+        """The recorded pass, every series one entry a frame; the last skip is unknown."""
+        skips = [*self.skips, math.nan][: len(self.scores)]
+        self.motion.finish(self.scores, skips)
+        return FrameScores(
+            tuple(self.scores),
+            tuple(skips),
+            tuple(self.seconds),
+            self.hold.series(),
+            self.motion.series(),
+        )
+
+
 # A real-library seam: tests replace it via score_fn, and the live tests run it where
 # ffmpeg and scenedetect exist.
 def _run_frame_scores(  # pragma: no cover - the real-library seam above
@@ -181,13 +270,9 @@ def _run_frame_scores(  # pragma: no cover - the real-library seam above
 ) -> FrameScores:
     """Score every frame of `video_path` in one PySceneDetect pass; see FrameScores.
 
-    Lazy import and OSError translation as in `_run_scenedetect`. The recorder reuses
-    ContentDetector's own scoring, so each score is its content_val exactly: once against
-    the frame before, as the library scores it, and once more with the frame two back put
-    in that frame's place, which is the skip score of the frame between. Each frame also
-    feeds a gray thumbnail to a `cs_hold.HoldRing`, for the hold series the flash rule
-    judges by, and a half-size gray picture to a `cs_motion_flow.MotionRing`, which measures
-    the motion residual at `rule`'s candidates for the motion rule.
+    Lazy import and OSError translation as in `_run_scenedetect`. The detector below hands
+    each frame to a FrameRecorder, giving it ContentDetector's own scorer and its record of
+    the frame before, so each score is the library's content_val exactly.
 
     The library's own downscale is turned off and done here instead, the way SceneManager
     does it, so the scores and the hold see the frame they always saw while the motion
@@ -197,70 +282,43 @@ def _run_frame_scores(  # pragma: no cover - the real-library seam above
     import scenedetect
     from scenedetect.scene_manager import Interpolation, compute_downscale_factor
 
-    import cs_hold
-    import cs_motion_flow
-
-    def _downscaled(frame_img: Any) -> Any:
-        """The frame as SceneManager's auto downscale would hand it to a detector."""
-        height, width = frame_img.shape[:2]
-        factor = compute_downscale_factor(max(width, height))
-        if factor <= 1.0:
-            return frame_img
-        size = (max(1, round(width / factor)), max(1, round(height / factor)))
+    def _resize(frame_img: Any, size: tuple[int, int]) -> Any:
         return cv2.resize(frame_img, size, interpolation=Interpolation.LINEAR.value)
 
-    class _Recorder(scenedetect.ContentDetector):
-        """Records each frame's score, skip score, hold, motion, and time; proposes no cut."""
+    class _Detector(scenedetect.ContentDetector):
+        """ContentDetector feeding a FrameRecorder; proposes no cut."""
 
-        # ContentDetector's own record of the frame before, which this class swaps out.
+        # ContentDetector's own record of the frame before, which the recorder swaps out.
         _last_frame: Any
 
         def __init__(self) -> None:
             super().__init__()
-            self.scores: list[float] = []
-            # Frame 0's skip score is unknown from the start; each later one is known
-            # once the frame after it is decoded, so it lags the scores by one frame.
-            self.skips: list[float] = [math.nan]
-            self.seconds: list[float] = []
-            self._two_back: Any = None
-            self.hold = cs_hold.HoldRing()
-            self.motion = cs_motion_flow.MotionRing(rule)
+            self.recorder = FrameRecorder(
+                rule,
+                score=self._calculate_frame_score,
+                get_last=lambda: self._last_frame,
+                set_last=self._put_last,
+                shrink=lambda img: downscaled(img, compute_downscale_factor, _resize),
+            )
+
+        def _put_last(self, frame_img: Any) -> None:
+            self._last_frame = frame_img
 
         def process_frame(self, timecode: Any, frame_img: Any) -> list[Any]:
-            small = _downscaled(frame_img)
-            one_back: Any = self._last_frame
-            self.hold.push(cs_hold.gray_thumb(small))
-            self.scores.append(self._calculate_frame_score(timecode, small))
-            self.seconds.append(float(timecode.seconds))
-            if self._two_back is not None:
-                # This frame against the one two back: the skip score of the one between.
-                # The call leaves _last_frame at this frame again, as the next frame needs.
-                self._last_frame = self._two_back
-                self.skips.append(self._calculate_frame_score(timecode, small))
-            self._two_back = one_back
-            picture = cs_motion_flow.half_gray(frame_img)
-            self.motion.push(picture, self.scores, self.skips)
+            self.recorder.process(timecode, frame_img)
             return []
 
-    recorder = _Recorder()
+    detector = _Detector()
     # Bounded by the tape's length, as in _run_scenedetect.
     try:
         video = scenedetect.open_video(video_path)
         manager = scenedetect.SceneManager()
         manager.auto_downscale = False
-        manager.add_detector(recorder)
+        manager.add_detector(detector)
         manager.detect_scenes(video=video, show_progress=show_progress)
     except scenedetect.VideoOpenFailure as exc:
         raise OSError(str(exc)) from exc
-    skips = [*recorder.skips, math.nan][: len(recorder.scores)]
-    recorder.motion.finish(recorder.scores, skips)
-    return FrameScores(
-        tuple(recorder.scores),
-        tuple(skips),
-        tuple(recorder.seconds),
-        recorder.hold.series(),
-        recorder.motion.series(),
-    )
+    return detector.recorder.result()
 
 
 class PairCuts:

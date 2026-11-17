@@ -9,7 +9,14 @@ in for the README's `mktemp -d`, then checks the run against the truth within th
 0.25 s the live analyze suite allows: four clips, the three boundary kinds in order, one
 rejection, and the last clip flagged short. It then stamps the committed reviewed
 boundary list with the tape's fingerprint and runs the README's `evaluate --truth`,
-whose printed lines must be the README's.
+whose printed lines must be the README's. Last it runs the README's `categorize
+--no-transcript` on the clips: its run folder must hold the files the README lists, and
+the third clip's text record must be `demo.categorize.txt`, apart from the span times and
+the reading counts, which follow the detectors and so are masked on both sides.
+The README's last five lines, which age the demo tape's picture and run `compare` on it
+twice, the second time over a `--baseline`, then age its sound and run `compare --audio`,
+are checked as text and parsed by camsplit's own parser, but not run: the hand run renders
+every default picture filter, which takes minutes.
 """
 
 from __future__ import annotations
@@ -31,6 +38,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
 
 import _cli_case  # noqa: E402 - import follows the sys.path bootstrap above
+import camsplit  # noqa: E402 - same bootstrap
+import cs_compare_variants  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
 import cs_synth  # noqa: E402 - same bootstrap
 import cs_truth  # noqa: E402 - same bootstrap
@@ -38,6 +47,7 @@ from cs_recipe import parse_recipe  # noqa: E402 - same bootstrap
 
 SAMPLES = ROOT / "samples"
 README = SAMPLES / "README.md"
+SAMPLE_TEXT = SAMPLES / "demo.categorize.txt"
 #: Every command line the README's shell blocks hold, in order, besides setting PY.
 SET_DEMO = 'DEMO="$(mktemp -d)/demo_area"'
 MKDIR = 'mkdir -p "$DEMO/inputs"'
@@ -50,6 +60,49 @@ EVALUATE = (
     '"$PY" camsplit.py evaluate --input "$DEMO/inputs/demo.mp4" '
     '--truth "$DEMO/reviewed/demo.boundaries.json" '
     '--plan "$DEMO/work/demo/run-01/plan.json"'
+)
+CATEGORIZE = (
+    '"$PY" camsplit.py categorize '
+    '--clips-dir "$DEMO/work/demo/run-01/clips" --no-transcript'
+)
+#: The categorize run folder, relative to the README's demo area ($DEMO).
+CATEGORIZED = Path("work", "categorized", "run-01")
+#: The clip whose text record the sample commits: the one holding the rejected cut.
+SAMPLE_TXT = Path("by_year", "2001", "2001-12-12_1925_demo_clip03.txt")
+#: What the detectors decide in a text record: its span times and its reading counts.
+MASKED = re.compile(r"\d{2}:\d{2}:\d{2}\.\d{3}|\d+ of \d+ readings agree, \d\.\d{2}")
+#: The README's last five lines: age the demo tape, then compare cleanup filters on
+#: it, and then two chroma shifts over a baseline of the steps before them; then age its
+#: sound and compare the audio filters on that.
+AGE = (
+    'ffmpeg -v error -nostdin -n -i "$DEMO/inputs/demo.mp4" -vf '
+    '"noise=c0s=12:c0f=t+u:c1s=24:c1f=t+u:c2s=24:c2f=t+u,chromashift=cbh=3:crh=3,'
+    'drawbox=x=0:y=ih-ih/60:w=iw:h=ih/60:color=gray:t=fill" -an -c:v libx264 '
+    '-crf 18 -pix_fmt yuv420p "$DEMO/inputs/demo_aged.mp4"'
+)
+COMPARE = (
+    '"$PY" camsplit.py compare '
+    '--input "$DEMO/inputs/demo_aged.mp4" --start 2 --seconds 4'
+)
+BASELINE = (
+    "bwdif=mode=send_frame:parity=auto:deint=all,"
+    "drawbox=x=0:y=ih-ih/60:w=iw:h=ih/60:color=black:t=fill"
+)
+COMPARE_BASELINE = (
+    f'{COMPARE} --baseline "{BASELINE}" --variants \'[{{"name": "chroma_left_2", '
+    '"filter": "chromashift=cbh=-2:crh=-2"}, {"name": "chroma_left_4", '
+    '"filter": "chromashift=cbh=-4:crh=-4"}]\''
+)
+AGE_AUDIO = (
+    'ffmpeg -v error -nostdin -n -i "$DEMO/inputs/demo.mp4" -filter_complex '
+    '"anoisesrc=color=white:amplitude=0.006:sample_rate=48000[hiss];'
+    "sine=frequency=60:sample_rate=48000,volume=0.5[hum];"
+    '[0:a][hiss][hum]amix=inputs=3:duration=first:normalize=0[aged]" '
+    '-map 0:v -map "[aged]" -c:v copy -c:a aac "$DEMO/inputs/demo_noisy.mp4"'
+)
+COMPARE_AUDIO = (
+    '"$PY" camsplit.py compare '
+    '--input "$DEMO/inputs/demo_noisy.mp4" --start 2 --seconds 4 --audio'
 )
 #: The README's first line, which names the interpreter the rest run under.
 SET_PY = 'PY="$PWD/.venv/bin/python"'
@@ -92,10 +145,25 @@ def readme_table(heading: str) -> list[list[str]]:
     ]
 
 
+def readme_blocks() -> list[list[str]]:
+    """The lines of each of the README's `text` blocks, in order."""
+    blocks = re.findall(r"```text\n(.*?)```", _readme(), re.DOTALL)
+    return [block.splitlines() for block in blocks]
+
+
 def readme_output() -> list[str]:
-    """The lines of the README's one `text` block: what its evaluate prints."""
-    [block] = re.findall(r"```text\n(.*?)```", _readme(), re.DOTALL)
-    return block.splitlines()
+    """The README's first `text` block: what its evaluate prints."""
+    return readme_blocks()[0]
+
+
+def readme_tree() -> list[str]:
+    """The README's second `text` block: the files its categorize run folder holds."""
+    return readme_blocks()[1]
+
+
+def masked(text: str) -> str:
+    """`text` with the times and counts the detectors decide hidden."""
+    return MASKED.sub("#", text)
 
 
 def run_stamp(line: str, demo: Path) -> int:
@@ -139,10 +207,49 @@ class CommittedSampleTests(unittest.TestCase):
         self.assertEqual(got, want)
 
     def test_the_readme_holds_the_commands_the_live_run_runs(self) -> None:
-        *first, stamp, evaluate = readme_commands()
+        *first, stamp, evaluate, categorize, age, compare, based, aged, heard = (
+            readme_commands()
+        )
         self.assertEqual(first, [SET_PY, SET_DEMO, MKDIR, SYNTH, SPLIT, MKDIR_REVIEWED])
         self.assertTrue(stamp.startswith(STAMP_PREFIX))
         self.assertEqual(evaluate, EVALUATE)
+        self.assertEqual(
+            (categorize, age, compare, based, aged, heard),
+            (CATEGORIZE, AGE, COMPARE, COMPARE_BASELINE, AGE_AUDIO, COMPARE_AUDIO),
+        )
+
+    def test_the_sample_text_record_has_the_layout_and_the_clips_name(self) -> None:
+        lines = SAMPLE_TEXT.read_text(encoding="utf-8").splitlines()
+        labels = [line.split(":", 1)[0] for line in lines]
+        self.assertEqual(
+            labels, ["Clip", "Camera date", "Flags", "Title text", "Transcript"]
+        )
+        self.assertIn("demo_clip03.mp4", lines[0])
+        self.assertIn("not made (--no-transcript)", lines[4])
+
+    def test_the_readmes_compare_line_is_one_camsplit_accepts(self) -> None:
+        args = camsplit.build_parser().parse_args(argv_of(COMPARE, Path("demo")))
+        self.assertEqual(
+            (args.command, args.input, args.start, args.seconds),
+            ("compare", Path("demo", "inputs", "demo_aged.mp4"), 2.0, 4.0),
+        )
+
+    def test_the_readmes_baseline_line_parses_and_passes_its_checks(self) -> None:
+        args = camsplit.build_parser().parse_args(
+            argv_of(COMPARE_BASELINE, Path("demo"))
+        )
+        self.assertEqual(cs_compare_variants.parse_baseline(args.baseline), BASELINE)
+        self.assertEqual(
+            [v.name for v in cs_compare_variants.parse_variants(args.variants)],
+            ["chroma_left_2", "chroma_left_4"],
+        )
+
+    def test_the_readmes_audio_line_is_an_audio_run_camsplit_accepts(self) -> None:
+        args = camsplit.build_parser().parse_args(argv_of(COMPARE_AUDIO, Path("demo")))
+        self.assertEqual(
+            (args.input, args.start, args.seconds, args.audio, args.variants),
+            (Path("demo", "inputs", "demo_noisy.mp4"), 2.0, 4.0, True, None),
+        )
 
     def test_the_list_judges_the_truths_boundaries_and_its_rejection(self) -> None:
         listed = cs_truth.load_truth(SAMPLES / "demo.boundaries.json")
@@ -196,6 +303,7 @@ class SampleRunTests(unittest.TestCase):
     evaluated: tuple[int, list[str]]
     evaluate_doc: dict[str, Any]
     demo: str
+    categorized: tuple[int, list[str], str]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -216,11 +324,12 @@ class SampleRunTests(unittest.TestCase):
             )
             cls.has_report = (run / "report.html").is_file()
             cls._evaluate_by_the_list(demo)
+            cls._categorize(demo)
 
     @classmethod
     def _evaluate_by_the_list(cls, demo: Path) -> None:
-        """Run the README's last three lines: make the folder, stamp the list, score."""
-        stamp = readme_commands()[-2]
+        """Run the README's evaluate lines: make the folder, stamp the list, score."""
+        stamp = next(c for c in readme_commands() if c.startswith(STAMP_PREFIX))
         Path(argv_of(MKDIR_REVIEWED, demo)[0]).mkdir()
         cls.codes.append(run_stamp(stamp, demo))
         code, out, _ = _cli_case.run_main(argv_of(EVALUATE, demo))
@@ -229,6 +338,17 @@ class SampleRunTests(unittest.TestCase):
         cls.evaluate_doc = json.loads(
             (demo / RUN / "evaluate.json").read_text(encoding="utf-8")
         )
+
+    @classmethod
+    def _categorize(cls, demo: Path) -> None:
+        """Run the README's categorize; keep its code, its folder's files and a record."""
+        code = _cli_case.run_main(argv_of(CATEGORIZE, demo))[0]
+        folder = demo / CATEGORIZED
+        files = sorted(
+            p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()
+        )
+        text = (folder / SAMPLE_TXT).read_text(encoding="utf-8")
+        cls.categorized = (code, files, text)
 
     def test_both_commands_exit_0_and_the_report_is_written(self) -> None:
         self.assertEqual(self.codes, [0, 0, 0])
@@ -285,6 +405,15 @@ class SampleRunTests(unittest.TestCase):
             (self.evaluate_doc["hand"], self.evaluate_doc["truth"]["doubtful"]),
             (None, 1),
         )
+
+    def test_categorize_exits_0_and_makes_the_files_the_readme_lists(self) -> None:
+        code, files, _ = self.categorized
+        self.assertEqual(code, 0)
+        self.assertEqual(files, readme_tree())
+
+    def test_categorize_writes_the_committed_text_record(self) -> None:
+        text = SAMPLE_TEXT.read_text(encoding="utf-8")
+        self.assertEqual(masked(self.categorized[2]), masked(text))
 
 
 if __name__ == "__main__":

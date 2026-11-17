@@ -12,7 +12,9 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import functools
+import re
 import sys
+import textwrap
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
@@ -35,6 +37,12 @@ from cs_junk import JunkConfig
 if TYPE_CHECKING:
     from _typeshed import DataclassInstance
 
+#: The default ArgumentDefaultsHelpFormatter appends to an option's help, its value
+#: (group 2) running to the closing parenthesis that ends the text.
+_DEFAULT_TAIL = re.compile(r"(\(default: )(.*\))$", re.DOTALL)
+#: What a space inside a default is held as while the help is wrapped.
+_HELD_SPACE = "\0"
+
 
 class HelpFormatter(argparse.ArgumentDefaultsHelpFormatter):
     """Show each optional argument's default, but never a required option's.
@@ -49,6 +57,27 @@ class HelpFormatter(argparse.ArgumentDefaultsHelpFormatter):
         if action.required:
             return action.help
         return super()._get_help_string(action)
+
+    def _split_lines(self, text: str, width: int) -> list[str]:
+        """Wrap *text* at spaces only, and never inside its default, so a path is whole.
+
+        argparse's own wrap breaks at hyphens and inside long words; a path with no
+        space (a Linux data dir) then reads back broken when copied from ``--help``,
+        and macOS's data folder holds a space ("Application Support"). Each space of the
+        trailing ``(default: ...)`` value is held as a NUL, which help text never
+        holds, while the rest is wrapped. A word longer than *width* overruns the line.
+        """
+        tail = _DEFAULT_TAIL.search(text)
+        if tail is not None:
+            value = tail.group(2).replace(" ", _HELD_SPACE)
+            text = f"{text[: tail.start(2)]}{value}"
+        lines = textwrap.wrap(
+            " ".join(text.split()),
+            width,
+            break_on_hyphens=False,
+            break_long_words=False,
+        )
+        return [line.replace(_HELD_SPACE, " ") for line in lines]
 
 
 class OptionShape(TypedDict):

@@ -7,7 +7,7 @@ black fields between recordings, and from the camcorder's burned-in date stamp. 
 trims the junk, keeps the audio, and reports every cut it made and every one it
 turned down.
 
-It carries six commands:
+It carries nine commands:
 
 | Command | What it does |
 | --- | --- |
@@ -17,6 +17,9 @@ It carries six commands:
 | `cut` | Encodes one clip per recording a plan names |
 | `split` | Runs `analyze` and then `cut` on each tape |
 | `evaluate` | Scores a plan against a hand-made split of the same tape, a reviewed boundary list for it, or both |
+| `categorize` | Sorts clips into dated and undated folders by their date stamp, with a text record and a local transcript of each |
+| `compare` | Renders a clip's excerpt before and after each candidate cleanup filter, as a side-by-side video and stills, or with `--audio` as a pair of audio players |
+| `clean` | Cleans every clip of a clips folder through one cleanup chain, into a new folder beside it |
 
 This page is the front door. The reference for every command, option, file, and rule is
 [camsplit.md](camsplit.md).
@@ -29,9 +32,16 @@ calibration figures quoted are aggregates.
 ## Requirements
 
 - Python 3.12 or newer, the release `requires-python` names in `pyproject.toml`.
-- `ffmpeg` and `ffprobe` on `PATH`, and `tesseract` as well for `analyze` and `split`;
-  a missing one is named, with exit 2. `synth`, `cut`, and `split` encode with `ffmpeg`'s
-  `libx264` and `aac` encoders, so the `ffmpeg` build must carry both.
+- `ffmpeg` and `ffprobe` on `PATH`, and `tesseract` as well for `analyze`, `split`, and
+  `categorize`; a missing one is named, with exit 2. `synth`, `cut`, and `split` encode
+  with `ffmpeg`'s `libx264` and `aac` encoders, and `clean` and a picture `compare` with
+  its `libx264`, so the `ffmpeg` build must carry both.
+- For `categorize`'s local Whisper transcript, `whisper-cli` on `PATH` (`brew install
+  whisper.cpp` puts it there) and two model files, `ggml-large-v3-turbo.bin` and
+  `ggml-silero-v6.2.0.bin`, in camsplit's models folder, whose exact path `categorize
+  --help` prints; `--whisper-model` and `--vad-model` name copies kept elsewhere.
+  camsplit never downloads a model. `--no-transcript` makes no transcript and needs
+  neither. [camsplit.md](camsplit.md), *Prerequisites*, has the steps.
 
 ## Install
 
@@ -58,8 +68,9 @@ every command below uses.
 
 `pip install .` installs the pinned packages camsplit imports, listed under
 `[project].dependencies` in `pyproject.toml`: PySceneDetect (the hard-cut detector),
-OpenCV (its video backend, which also draws the synthetic date stamp), numpy, and
-PySceneDetect's own requirements. The pins and the license of each live in
+OpenCV (its video backend, which also draws the synthetic date stamp), numpy,
+platformdirs (where `categorize` finds its models folder), and PySceneDetect's own
+requirements. The pins and the license of each live in
 `pyproject.toml`, the one place they are kept. Installing adds none of camsplit's own
 code to the environment and no `camsplit` command: run `python camsplit.py COMMAND` from the clone's root
 folder.
@@ -122,8 +133,12 @@ exit codes.
 [samples/README.md](samples/README.md) is a hand run anyone can repeat with no footage:
 `synth` writes the built-in demo tape into a fresh temporary folder, `split` analyzes and
 cuts it, and the page's tables give the four clips, the three boundaries, and the one
-rejected cut the run must find. It ends with `evaluate --truth` scoring the run against
-the reviewed boundary list beside it.
+rejected cut the run must find. `evaluate --truth` then scores the run against the
+reviewed boundary list beside it, `categorize --no-transcript` sorts the clips by their
+dates, and `compare` renders the cleanup filters on an aged copy of the tape, picture
+and sound.
+[samples/clean.md](samples/clean.md) carries on from it, running `clean` over aged
+copies of the clips.
 
 ## Tests
 

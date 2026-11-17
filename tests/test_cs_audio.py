@@ -20,6 +20,7 @@ from hypothesis.extra import numpy as hnp
 _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_audio  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_synth_write  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_junk import JunkConfig  # noqa: E402 - import follows the sys.path bootstrap above

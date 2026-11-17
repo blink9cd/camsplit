@@ -74,6 +74,29 @@ class ProbeEdgeTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "cannot read x.mp4"):
             cs_probe.probe(Path("x.mp4"), runner=fake_runner(bad))
 
+    def test_a_demuxer_is_forced_only_when_asked(self) -> None:
+        seen: list[list[str]] = []
+
+        def _run(
+            argv: Sequence[str], timeout: float
+        ) -> subprocess.CompletedProcess[str]:
+            seen.append(list(argv))
+            return subprocess.CompletedProcess(list(argv), 0, SAMPLE, "")
+
+        cs_probe.probe(Path("x.mp4"), runner=_run)
+        cs_probe.probe(Path("x.mp4"), runner=_run, demuxer="mp4")
+        self.assertNotIn("-f", seen[0])
+        self.assertEqual(seen[1][-3:], ["-f", "mp4", "file:x.mp4"])
+
+    def test_a_clip_named_mp4_is_read_as_mp4_whatever_its_case(self) -> None:
+        self.assertEqual(cs_probe.CLIP_DEMUXER, "mp4")
+        for name in ("c.mp4", "C.MP4", "concat.Mp4"):
+            self.assertEqual(cs_probe.demuxer_for(Path(name)), "mp4", name)
+
+    def test_any_other_name_is_read_as_its_content(self) -> None:
+        for name in ("tape.mkv", "tape.avi", "tape", "mp4"):
+            self.assertIsNone(cs_probe.demuxer_for(Path(name)), name)
+
     def test_null_streams_is_input_error(self) -> None:
         bad = '{"streams": null, "format": {"duration": "1"}}'
         with self.assertRaisesRegex(InputError, "cannot read"):

@@ -14,6 +14,7 @@ from hypothesis import strategies as st
 _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_recipe  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_errors import UsageError  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_synth import Segment  # noqa: E402 - import follows the sys.path bootstrap above

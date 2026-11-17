@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 from cs_days import day_changes, stable_days  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_decide import DecideConfig, decide, judge_cut  # noqa: E402 - same bootstrap
 from cs_types import Boundary, ClockReading, JunkKind, Rejected, Signals  # noqa: E402 - same bootstrap

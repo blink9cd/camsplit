@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import _fakes  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_evaluate  # noqa: E402 - same bootstrap
 import cs_frames  # noqa: E402 - same bootstrap

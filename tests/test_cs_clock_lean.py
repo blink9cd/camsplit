@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import _glyph_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_bits  # noqa: E402 - on sys.path once _glyph_fixtures is imported
 import cs_clock  # noqa: E402 - on sys.path once _glyph_fixtures is imported

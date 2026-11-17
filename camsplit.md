@@ -1,25 +1,54 @@
 # camsplit.py
 
 `camsplit.py` splits a long home-video tape into standalone clips at every camera stop,
-working offline. This version carries six commands: `synth`, which writes the synthetic
+working offline. Its commands are `synth`, which writes the synthetic
 test tapes every stage is checked against; `analyze`, which finds every recording
 boundary on a tape and writes the plan to cut it by, with a review page; `replan`, which
 decides again from a run's saved signals; `cut`, which
 encodes one clip per recording a plan names; `split`, which runs `analyze` and then
-`cut` on each tape; and `evaluate`, which scores a plan against your own
-hand-made split of the same tape, a reviewed boundary list for it, or both.
+`cut` on each tape; `evaluate`, which scores a plan against your own
+hand-made split of the same tape, a reviewed boundary list for it, or both;
+`categorize`, which sorts the cut clips into dated and undated folders by their date
+stamp and writes a text record beside each; `compare`, which renders an excerpt of a
+clip before and after each candidate cleanup filter, so the filters can be chosen by
+eye; and `clean`, which cleans every clip of a clips folder into a new folder beside it.
 
 ## Prerequisites
 
 The Python release `requires-python` names in the `pyproject.toml` beside this file, and
 its pinned `[project].dependencies`: PySceneDetect (the hard-cut detector), OpenCV (its
-video backend, which also draws the synthetic date stamp), numpy, and PySceneDetect's own
-requirements. The suites also need the pinned test extra, Hypothesis. The pins and the
+video backend, which also draws the synthetic date stamp), numpy, platformdirs (where
+`categorize` finds its models folder), and PySceneDetect's own requirements. The suites also need the pinned test extra, Hypothesis. The pins and the
 license of each live in `pyproject.toml`, the one place they are kept.
 
 The commands also need `ffmpeg` and `ffprobe` on `PATH`, and `analyze` and `split` need
-`tesseract` as well; `cs_proc.require_tool` names a missing one and exits 2. `synth`,
-`cut`, and `split` encode with `ffmpeg`'s `libx264` and `aac` encoders.
+`tesseract` as well, as does `categorize`; `cs_proc.require_tool` names a missing one
+and exits 2. `synth`, `cut`, and `split` encode with `ffmpeg`'s `libx264` and `aac`
+encoders, and `clean` and a `compare` picture run with its `libx264` (a `compare
+--audio` run encodes no picture).
+
+`categorize` also makes a local Whisper transcript of each clip, which needs
+`whisper-cli` and two model files; `--no-transcript` skips both requirements. No Python
+dependency is added for it.
+
+- **whisper.cpp** installs with `brew install whisper.cpp`, which puts `whisper-cli` on
+  `PATH`.
+- **The models** are the upstream `ggml-large-v3-turbo.bin` (the Whisper model) and
+  `ggml-silero-v6.2.0.bin` (the voice activity model, which keeps tape hiss from being
+  transcribed as words). Place or link both into the models folder, the `models` folder
+  of camsplit's user data folder (`cs_transcribe.models_folder`; `categorize --help` prints
+  the exact path for your machine). To link a copy you already have, with each
+  `<existing copy>` the file's real path:
+
+  ```bash
+  mkdir -p "<models folder>"
+  ln -s "<existing copy>/ggml-large-v3-turbo.bin" "<models folder>/ggml-large-v3-turbo.bin"
+  ln -s "<existing copy>/ggml-silero-v6.2.0.bin" "<models folder>/ggml-silero-v6.2.0.bin"
+  ```
+
+  A model kept elsewhere is named with `--whisper-model` and `--vad-model` instead.
+- **camsplit never downloads a model.** A missing one stops `categorize` with exit 2,
+  naming the file and the option that sets it, before any clip is read.
 
 ## Work area
 
@@ -43,17 +72,22 @@ camsplit works in an **area**: a folder holding an `inputs` folder with the tape
         thumbs/
         .scratch/clock/     the frames the date stamp was found and read in
         clips/              what cut (or split) encoded, with splits.csv beside it
+        clean/              what clean made from clips/, with clean.json (see clean)
         splits.csv
         evaluate.json       what evaluate scored, when it was run
       run-02/               the next run of the same tape
+      compare/              what compare rendered from tape.mp4 (see compare)
+    categorized/            what categorize made, from the clips of any tape
+      run-01/               by_year/, undated/, and categorize.json
 ```
 
 Two rules hold everywhere. **Inputs are only read**: no code path opens a tape or a hand
 clip for writing, or moves, renames, or deletes one, and each run fingerprints its inputs
 before and after and fails (exit 1) when one changed. **camsplit never overwrites and
 never deletes**: a name already in use takes the next free number (`run-02`, `clips-2`,
-`splits-2.csv`, `evaluate-2.json`), and a file another program claims mid-run is never
-replaced. The only files camsplit removes are its own temporary files. So `.scratch/`,
+`splits-2.csv`, `evaluate-2.json`, `compare-2`), and a file another program claims
+mid-run is never replaced. The only files camsplit removes are its own temporary files.
+So `.scratch/`,
 which is kept for inspection, and every old run folder stay until you remove them
 by hand.
 
@@ -69,6 +103,9 @@ python camsplit.py cut --input area/inputs/tape.mp4 --plan area/work/tape/run-01
 python camsplit.py split --input area/inputs/tape.mp4
 python camsplit.py evaluate --input area/inputs/tape.mp4 --hand-dir area/inputs/hand --plan area/work/tape/run-01/plan.json
 python camsplit.py evaluate --input area/inputs/tape.mp4 --truth area/reviewed/tape.boundaries.json --plan area/work/tape/run-01/plan.json
+python camsplit.py categorize --clips-dir area/work/tape/run-01/clips
+python camsplit.py compare --input area/inputs/tape.mp4 --start 60 --seconds 10
+python camsplit.py clean --clips-dir area/work/tape/run-01/clips
 ```
 
 Every argument is a named option, and `--help` shows each optional argument's default.
@@ -81,16 +118,22 @@ Split a long home-video tape into standalone clips.
 
 positional arguments:
   COMMAND
-    synth     write a synthetic test tape and its .truth.json
-    analyze   find each tape's recordings; write its plan.json and report.html
-    replan    decide again from a run's signals.json; write a new plan.json
-    cut       encode one clip per planned recording; write splits.csv
-    split     analyze each tape, then cut it into clips
-    evaluate  score a plan against hand-split clips, a reviewed list, or both
+    synth       write a synthetic test tape and its .truth.json
+    analyze     find each tape's recordings; write its plan.json and
+                report.html
+    replan      decide again from a run's signals.json; write a new plan.json
+    cut         encode one clip per planned recording; write splits.csv
+    split       analyze each tape, then cut it into clips
+    evaluate    score a plan against hand-split clips, a reviewed list, or
+                both
+    categorize  sort clips into dated and undated folders by their date stamp
+    compare     render a clip's excerpt before and after each cleanup filter
+    clean       clean every clip of a clips folder into a new clean folder
+                beside it
 
 options:
-  -h, --help  show this help message and exit
-  --version   show program's version number and exit
+  -h, --help    show this help message and exit
+  --version     show program's version number and exit
 
 Run `camsplit.py COMMAND --help` for a command's own options. Prerequisites:
 the Python release that requires-python names and the pinned
@@ -963,6 +1006,801 @@ the recall is below --min-recall: the list's with --truth, else the hand
 cuts'.
 ```
 
+## categorize
+
+`categorize` sorts the clips `cut` made into folders by the date their stamp shows, and
+describes each one. Run it on a clips folder (`--clips-dir`, repeated for each tape): it
+votes one camera date per clip from the stamp readings inside the clip's span of the
+tape, copies the clip into a new `WORK/categorized/run-NN` folder, and writes a text
+record beside the copy. It runs offline, and it only reads the clips folders and every
+file beside their plans.
+
+Each clip's span comes from a splits row, never from its number or its name. The plan
+is `--plan`, else `plan.json` in the clips folder's parent, and `signals.json` sits
+beside it. The splits file is `--splits`, else the one beside the plan whose rows all
+name this clips folder, else (for a folder none names, such as a cleaned copy) each clip is
+matched by its file name across every splits file there. A clip no splits row names is
+never guessed: it fails alone, as `FAIL <clip>: <reason>`, and the run goes on. `--plan`
+and `--splits` are only for one `--clips-dir`. The work folder is `--work`, else the
+clips folder's nearest ancestor named `work`; with neither, the run exits 2.
+
+The clips are the `.mp4` files in the folder, taken in natural name order. Each is read
+as MP4 (`-f mp4`) by every frame grab and the audio extraction, whatever the file holds:
+a `.mp4` that is really an `ffconcat` script fails that read rather than pulling in a
+file `categorize` never listed. Every check
+runs before any write: the folders and the files beside the plan, the settings, the
+programs and models, that no two folders hold clips of one tape, and that the run folder
+is not inside an input. Then each clip is done in tape order, and the next clip still
+runs when one fails. Each clip's line is printed as soon as it is done: `OK <clip> ->
+<copy> (<flags>)`, with the flags left out when none were raised, or `FAIL <clip>:
+<reason>`, then `<n> clips: <p> passed, <f> failed -> <run folder>`.
+
+### Options
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--clips-dir DIR` | required | A folder of clips cut from one tape; repeat it for each tape. |
+| `--plan FILE` | `plan.json` in the clips folder's parent | The plan the clips were cut from. |
+| `--splits FILE` | found beside the plan | The splits file naming each clip's span. |
+| `--work DIR` | the nearest ancestor named `work` | The folder `categorized` is made in. |
+| `--min-confidence SHARE` | 0.8 | The share of a clip's stamp readings its date needs to be trusted, above 0 and at most 1. |
+| `--link` | off | Hard-link each clip instead of copying it. One volume only, and never edit a linked clip in place, since that edits the original. |
+| `--no-transcript` | off | Make no transcript, so `whisper-cli` and its models are not needed. |
+| `--whisper-model FILE` | `ggml-large-v3-turbo.bin` in the models folder | The Whisper model file. |
+| `--vad-model FILE` | `ggml-silero-v6.2.0.bin` in the models folder | The voice activity model. |
+| `--language CODE` | `en` | The spoken language Whisper is told, as two or three lowercase letters; `auto` detects it. |
+
+### The run folder
+
+```text
+<work>/categorized/run-01/
+  by_year/1997/1997-06-14_1541_tape_clip07.mp4   a clip whose date is trusted
+  by_year/1997/1997-06-14_1541_tape_clip07.txt   its text record
+  undated/tape_clip08.mp4                        a clip with any flag raised
+  undated/tape_clip08.txt
+  categorize.json                                the run's record
+```
+
+A dated copy is named for its day, the time read from the stamp when there is one
+(`HHMM`, no colon), and the clip's own `<tape>_clipNN.mp4` name, so it traces back to its
+clip. An undated copy keeps that name alone. Nothing is overwritten: every run is a new
+`run-NN`, and a name already in use fails only its clip. A clip that is a symbolic link is
+copied from its target, and under `--link` the hard link is to the target.
+
+### Flags
+
+A clip is dated only when no flag is raised. Any flag sends it to `undated/`, and the
+flag is reported, never fixed: the voted date is still printed in the clip's text record.
+A clip with no dated readings in its span is flagged `no-stamp` and nothing else.
+
+| Flag | Raised when |
+| --- | --- |
+| `no-stamp` | No stamp reading inside the clip's span gave a date. |
+| `low-confidence` | The winning date's share of the readings is under `--min-confidence`, or fewer than 3 readings gave a date. |
+| `implausible` | The voted year is before 1980 or after this year. |
+| `reset-clock` | The voted date is January 1, which is what a camcorder's reset clock shows. |
+| `out-of-order` | The voted date is earlier than the nearest dated clips on both sides of it on the same tape. |
+
+### The text record
+
+Each copy has a `.txt` beside it, five labeled lines and nothing else. Text a machine read
+(title lines, speech, an error) is folded onto one line, and each label's value begins at
+the same column:
+
+```text
+Clip:        tape_clip07.mp4  (from tape.mp4 at 00:41:12.300 to 00:47:02.100)
+Camera date: 1997-06-14 15:41 (camera clock, 41 of 44 readings agree, 0.93; may be wrong)
+Flags:       none
+Title text:  [machine-read] <recurring overlay lines, or none read>
+Transcript:  [machine-generated, local Whisper] <speech>
+```
+
+An undated clip's `Camera date:` line says why, as the word `undated`, a colon, and the first flag's
+reason (`no stamp read`, `0.62 of 13 readings`, `implausible year 1962`, `reset clock:
+January 1, 1998`, `earlier than the clips on both sides`), then the day the clock showed
+in parentheses when one was voted. The title lines are read from a few frames of
+the clip, with the date stamp's box blacked out, and kept only when they recur across
+frames; the line reads `none read` when none did, or `not read (<why>)` when the read
+failed. The transcript line reads `(no speech detected)` when Whisper heard none, `not
+made (--no-transcript)` when `--no-transcript` is given, and `not made (<why>)` when it
+failed. Each `<why>` names the program and the files, never a folder of the machine: a
+program's path is cut to its name, and every path under the clips folder, the scratch
+folder, the models' folders, the temporary folder, or the home folder is cut to the
+part below it, so a record can be shared. A failed title or transcript read fails the
+clip, but its copy and its text record are kept. The camera date is the camera clock's,
+and it may be wrong.
+
+### categorize.json
+
+Beside the copies, `categorize.json` records the run: the `schema` and `tool_version`, the
+`settings` (including `this_year`, the latest year taken as plausible), each input (the
+clips folder, plan, signals, and splits paths, and every file read with its size,
+modification time, SHA-256, and whether it `changed`), one row per clip (its source,
+tape, index, span, destination, vote, flags, title and transcript status, `ok`, and
+`reason`), and the `passed` and `failed` counts. Each input is fingerprinted before the
+run and confirmed after it. An input that changed is recorded, and the run exits 1.
+
+### Exit codes
+
+0 when every clip passed. 1 when any clip failed (a clip no splits row names, a failed
+copy or read, a name already in use) or an input changed during the run. 2 for a usage
+error, a missing program, a missing model, or an unreadable input; all of these are found
+before anything is written. The unreadable inputs include a splits file that cannot be
+read or holds a bad row, a span that ends more than a week into the tape, and no splits
+file beside the plan when `--splits` is not given. The usage errors are:
+
+- a `--min-confidence` that is not above 0 and at most 1;
+- a `--language` that is not `auto` or two or three lowercase letters;
+- `--plan` or `--splits` given with several clips folders;
+- two clips folders holding clips of one tape;
+- two splits files beside the plan that both name one clips folder (`--splits` chooses);
+- a clip with two different spans across the splits files (`--splits` names the one);
+- no work folder to use, when the clips folder is under none named `work` and `--work`
+  is not given;
+- a run folder inside an input folder;
+- `--link` with the clips and the run folder on different volumes.
+
+`categorize --help` prints every option with its live default, including the models
+folder for this machine, and the prerequisites above. The options are registered in
+`src/cs_categorize_cli.py`, and `tests/test_cs_categorize_doc.py` holds the table above
+to that parser: the same options, and each literal default in the table equal to the
+parser's.
+
+## compare
+
+`compare` is the instrument for choosing which cleanup filters, and how strong, suit a
+tape: it renders a short excerpt of one `--input` clip beside itself after each
+candidate filter, as a side-by-side video and as stills, and times each filter. It
+cleans nothing; the clip is only read, fingerprinted first and confirmed unchanged
+last. Run it on a clip under an area's `inputs` folder, or pass `--work`. A clip named
+`.mp4`, in any case, is read as MP4 (`-f mp4`) by its probe and every pass, whatever
+the file holds, so one that is really an `ffconcat` script fails rather than pulling in
+a file never named; a clip or tape in any other container is read by its content. With
+`--audio` it compares the clip's sound instead, with a pair of audio players per filter,
+so the audio filters can be chosen by ear (see *Comparing the sound*); everything up to
+that heading describes a picture run.
+
+The excerpt is `--seconds` long (at most 120) from `--start`, cut short at the clip's
+end; a `--start` at or past the end, an excerpt holding no whole frame, or one whose
+video decodes to no frame at all (a clip whose audio runs on past its video's end) is
+refused with exit 2. A run then:
+
+1. measures the excerpt's interlacing once, with `ffmpeg`'s `idet` filter, reading its
+   `Multi frame detection: TFF: N BFF: N Progressive: N Undetermined: N` summary. The
+   verdict is `undetermined` when idet left more frames uncalled than it called (grain
+   does this), else `interlaced` when the TFF and BFF frames together outnumber the
+   progressive ones, else `progressive`; with no summary to read it is `unknown`. idet
+   calls every frame once, so its four counts add up to the frames the excerpt decodes
+   to, and that is the excerpt's frame count from here on. The clip's probed duration
+   is its container's, which longer audio can stretch past the last video frame, so the
+   estimate from it, `floor(seconds * fps)`, is used only when no summary was read.
+   With a `--baseline` (see *The baseline*), a second pass then measures the picture
+   after it, and every step below works on that picture.
+2. takes the unfiltered stills, as PNG, at the still picks: `--stills` frame indexes
+   spread evenly over the excerpt's frames, frame `round((i + 0.5) / K * frames)` for
+   each `i` from 0 to `K - 1`, clamped to the last frame and made unique, so a very
+   short excerpt gives fewer.
+3. for each variant, in order: a **timing pass**, the baseline (if any) then the
+   filter over the excerpt
+   into `ffmpeg`'s null output, whose wall time gives the variant's speed as the
+   excerpt's length over it (`2.00x real time` is twice as fast as playback; this is
+   the filter's speed with no encode in it), then one **render** decoding the excerpt
+   once into the side-by-side video (the original left, the filtered picture right,
+   both `yuv420p`, joined by `hstack`; H.264 at CRF 16, preset `medium`, no audio) and
+   the filtered stills, each taken from the filter's own output before any encode, so a
+   still shows the filter and not H.264. Every output must then be there and not empty
+   (`ffmpeg` exits 0 having written no PNG for a pick it never reached), and `ffprobe`
+   counts the video's frames: it must be twice the clip's width, the clip's height, and
+   hold as many frames as the excerpt, so the two sides stay in step.
+
+A variant whose `ffmpeg` fails (a misspelled filter, or one that changes the picture's
+height so `hstack` refuses it), that leaves an output unwritten, or whose video is the
+wrong size (a filter that changed the width) or holds the wrong number of frames (one
+that changed the frame rate, such as `fps=10`) is recorded `FAIL` with a one-line
+reason; its part files are removed, and the next variant runs. When `hstack` refused a
+render, one frame of the baseline (if any) then the filter is run to read the filtered picture's size, so
+the reason names the size rather than `ffmpeg`'s closing errors. A failure of the `idet`
+pass, the baseline's measuring pass, or the unfiltered stills, or a missing unfiltered still, stops the run (exit 1);
+so does a changed clip, which is checked on that way out too.
+
+Each output's part file is created empty and exclusively before `ffmpeg` runs, and
+`ffmpeg` writes into it with `-y`, so the only files a failure removes are ones this run
+made: a part name another program already holds fails the variant and is left as it
+is.
+
+### The variants
+
+`--variants` takes the same inline JSON as `synth --recipe`, a list of 1 to 32
+objects, each holding exactly a `name` and a `filter`:
+
+```json
+[{"name": "soft", "filter": "hqdn3d=4:3:6:4.5"}, {"name": "band", "filter": "drawbox=x=0:y=ih-ih/60:w=iw:h=ih/60:color=black:t=fill"}]
+```
+
+A `name` names the variant's files, so it is 1 to 40 lowercase letters, digits, `_`
+or `-`, starting with a letter or digit, used once, and never `original`, which the
+unfiltered stills carry. A `filter` is 1 to 1000 characters of one linear `ffmpeg`
+filter chain, spliced into the render's graph, so it holds no `;`, `[`, `]`, or line
+break, no other control character (a tab, a NUL, DEL) or lone surrogate, which no argv
+can carry, and no empty filter between its commas. It must end where it seems to: no
+unclosed quote or trailing backslash, which would carry `ffmpeg`'s parse on into
+whatever the graph puts after it. Each of its filters must be one of an
+allowlist: the built-in list's (`bwdif`, `drawbox`, `chromashift`, `hqdn3d`,
+`atadenoise`, `fftdnoiz`, `bm3d`, `nlmeans`, `deshake`, `normalize`) and `null`,
+`format`, `yadif`, `rgbashift`, `eq`, `colorlevels`, `colorbalance`, `hue`, `unsharp`,
+`crop`, `pad`, `scale`, and `fps`. It is an allowlist because many `ffmpeg` filters open
+a file by name, and some write one: `metadata`'s print mode writes to its `file`, which
+can be the clip itself, as can `signature`'s `filename`, while `drawtext`, `movie` and
+`sendcmd` read one. Each allowed filter was checked to take no path, but for `deshake`,
+whose `filename` writes a motion log: it takes only named options here, never
+`filename`, since a positional value can reach it by its place. No option, in any
+filter, may begin with `/`, the form in which `ffmpeg` 7 and later read an option's
+value from a file. Names and options are read as `ffmpeg` reads them, quotes and
+backslash escapes undone and an `@` instance suffix dropped, so neither hides one.
+Anything else exits 2 naming the variant and the filter. Omitted, the built-in list, in
+this order:
+
+| Name | Filter |
+| --- | --- |
+| `bwdif` | `bwdif=mode=send_frame:parity=auto:deint=all` |
+| `band_8` | `drawbox=x=0:y=ih-ih/60:w=iw:h=ih/60:color=black:t=fill` |
+| `band_12` | `drawbox=x=0:y=ih-ih/40:w=iw:h=ih/40:color=black:t=fill` |
+| `chroma_left_2` | `chromashift=cbh=-2:crh=-2` |
+| `chroma_left_4` | `chromashift=cbh=-4:crh=-4` |
+| `hqdn3d_light` | `hqdn3d=2:1.5:3:2.25` |
+| `hqdn3d` | `hqdn3d=4:3:6:4.5` |
+| `hqdn3d_strong` | `hqdn3d=8:6:12:9` |
+| `hqdn3d_chroma` | `hqdn3d=2:6:3:9` |
+| `atadenoise` | `atadenoise` |
+| `fftdnoiz` | `fftdnoiz=sigma=4` |
+| `bm3d` | `bm3d=sigma=4` |
+| `nlmeans` | `nlmeans=s=3` |
+| `deshake` | `deshake` |
+| `levels` | `normalize=smoothing=30:independence=0` |
+| `levels_cast` | `normalize=smoothing=30:independence=1` |
+
+`bwdif` deinterlaces each frame; `band_8` and `band_12` black out the bottom sixtieth
+or fortieth of the picture, where a VHS head-switching band sits; the two
+`chroma_left` variants move the color planes 2 or 4 of their own pixels left, against
+a color smear to the right; the `hqdn3d` family, `atadenoise`, `fftdnoiz`, `bm3d`, and
+`nlmeans` are denoisers of rising cost (on the aged demo tape below, `bm3d` ran at
+about half of real time and `nlmeans` at under a tenth); `deshake` steadies a shaking picture; `levels` stretches each frame's levels
+and `levels_cast` does it per color channel, which also removes a color cast. The
+`vidstab` stabilizer is not a candidate: it needs an `ffmpeg` built with libvidstab,
+which a stock build lacks, so `deshake` is the built-in one.
+
+Every `ffmpeg` and `ffprobe` pass is bounded by 120 seconds plus 60 per second of
+excerpt: `nlmeans` measured 0.06x real time on SD video.
+
+### The baseline
+
+`--baseline` takes one filter chain that the left side, the unfiltered stills, and every
+variant start from, so each page asks one question against the step before it: with
+`--baseline bwdif=mode=send_frame:parity=auto:deint=all`, the `hqdn3d` variant's page
+shows what the denoiser adds to the deinterlaced picture, not to the combed one.
+Omitted, there is none and the run is as described above.
+
+It is held to exactly the checks a variant's `filter` is (the length, one linear chain,
+the allowlist, no option read from a file, `deshake` without its `filename`, and the
+chain ending where it seems to), by the same code, and exits 2 naming `--baseline`
+otherwise. A variant then runs after it: the timing and size passes join the two
+with a comma, as `<baseline>,<filter>`, and the render runs the baseline before its
+`split` and the variant on its branch after it. That join reads as the two checked chains one after the other, and as nothing else,
+because neither may end inside a quote or on a backslash: if one could, `deshake=rx=8\`
+then a variant `null=x:filename=f` would be read as `deshake` given a `filename` to
+write.
+
+The interlace verdict at the top still reads the clip, not the baselined picture: it is
+the fact that says whether the tape needs deinterlacing at all, which a deinterlacing
+baseline would hide. A second pass then runs the baseline, then `idet`, over the excerpt.
+`ffmpeg`'s output stream gives the size of the picture after the baseline, and the idet
+counts the frames it decodes to, since an allowed filter can change either (`crop`,
+`pad` and `scale` the size; `fps`, or `bwdif` sending a frame per field, the count).
+Those are the excerpt's size and frames from then on: the still picks, every video's
+check, and the page's still sizes are against the baselined picture, so a baseline that
+crops still passes its variants. That pass's idet verdict is recorded too, and says
+whether the baseline left the picture progressive. A log giving no size or no idet
+summary stops the run before anything is written, since every check would then be
+against a guess (exit 1); a baseline that leaves no frame exits 2.
+
+A baseline may grow the picture, or the frames it decodes to, only so far: a picture
+more than 4 times the clip's width or height (`MAX_SIZE_FACTOR`), or more than 4 times
+the excerpt's frames (`MAX_FRAMES_FACTOR`), exits 2 naming the cap, before anything is
+written. Exactly 4 times is taken. Every later pass renders the baselined picture, both
+sides of each video included, so without a bound a `scale=8000:6000` or an `fps=1000`
+would have each variant render many times what is compared. A per-field `bwdif`
+(twice the frames) and any crop or pad that fits stay well inside the caps.
+
+A variant's timing pass runs the baseline and the variant together, so its speed is that
+of the chain a cleanup would run, not of the variant alone.
+
+### The folder it writes
+
+A run claims a new `compare` folder under the clip's slug in the work folder, the next
+free `compare-2`, `compare-3` when it is taken, and writes nothing elsewhere:
+
+```text
+work/<slug>/compare/
+  compare.html          the page to choose by
+  compare.json          the same results, for a program to read
+  stills/
+    original_01.png     the unfiltered stills, one per pick
+    <name>_01.png       each passing variant's stills at the same picks
+  videos/
+    <name>.mp4          each passing variant's side-by-side video
+```
+
+Every file is written under a `.part` name and published under its final one by the
+never-overwrite route (see *Folders*), a variant's stills before its video. The video
+is H.264 at CRF 16, about 4 megabytes per second of grainy SD excerpt; the stills are
+the lossless evidence, and the video is there to show motion. `compare.json` holds:
+
+```json
+{
+  "schema": 2,
+  "mode": "picture",
+  "tool_version": "0.1.0",
+  "clip": "<file name>",
+  "start": 0.0,
+  "seconds": 10.0,
+  "fps": 29.97002997002997,
+  "width": 720,
+  "height": 480,
+  "frames": 299,
+  "picks": [50, 150, 249],
+  "idet": {"tff": 280, "bff": 3, "progressive": 9, "undetermined": 7, "verdict": "interlaced"},
+  "baseline": null,
+  "original_stills": ["stills/original_01.png", "stills/original_02.png", "stills/original_03.png"],
+  "variants": [
+    {"name": "bwdif", "filter": "bwdif=mode=send_frame:parity=auto:deint=all",
+     "status": "OK", "reason": null, "filter_seconds": 0.8, "realtime": 12.5,
+     "stills": ["stills/bwdif_01.png", "stills/bwdif_02.png", "stills/bwdif_03.png"],
+     "video": "videos/bwdif.mp4"}
+  ]
+}
+```
+
+`schema` is 2 in both kinds of run since `mode` was added: `picture` here, and `audio`
+in an audio run (see *The audio folder and record*), so a program reads `mode` before
+any other key. `frames` is the count the excerpt decodes to, the sum of the idet counts when they
+were read. A failed variant has `"status": "FAIL"`, its `reason`, a null `video`, and a
+null `filter_seconds` and `realtime`. Its `stills` are empty, unless another program
+took one of its names while it was being published: then they list the stills already
+published, and the page links them under the failure, so nothing in the folder goes
+unlisted. The idet counts are null when no summary was read. `idet` is always the
+clip's own. With a `--baseline`, `baseline` is
+`{"filter": "<the chain>", "idet": {...}}`, the second block idet's counts and verdict
+on the picture after it; `width`, `height` and `frames` are then that picture's, while
+`fps` stays the clip's; and `original_stills` hold the baselined picture, under the
+same names.
+
+### Reading the page
+
+Open `compare.html` from disk: like `report.html` it has inline CSS, no script, and no
+external URL, and every value on it is escaped. At the top it gives the idet verdict
+and its counts; an `undetermined` verdict says idet could not tell, so judge the
+interlacing on the stills. On an `interlaced` excerpt every filter but `bwdif` sees combed frames,
+so a denoiser is best judged after the deinterlacer: pass it as `--baseline`, and
+the page names the baseline under the idet line, with idet's verdict after it and a
+note that each speed includes the baseline, and
+calls the left side `baseline` rather than `original`. Then each variant, in order, gives its name, its filter
+string, and its speed (or `FAIL` and the reason), then each of its stills beside the
+unfiltered, or baselined, still at the same frame. The stills are shown at their native pixel size
+with `image-rendering: pixelated`, never smoothed, so grain, chroma bleed, and the
+head-switching band look as they are; each links to its PNG. Below them a looping,
+muted video plays the original and the filtered excerpt side by side. A filter worth
+keeping removes the defect without smearing detail in motion, which the video shows
+and the stills cannot; its speed says what it would cost over a whole tape.
+
+### Comparing the sound
+
+`compare --audio` compares the clip's first audio stream (`a:0`) instead of its
+picture. It is a second kind of run, not an addition to the first: `--variants` and
+`--baseline` then hold audio filter chains, held to the audio allowlist below, the run
+writes audio players and no stills or videos, and `--stills` is ignored. The excerpt
+(`--start`, `--seconds`), the work folder, the part files, the never-overwrite
+publishing, the clip's fingerprint, the reading of a clip named `.mp4` as MP4 by every
+probe and pass, the one-line reasons, and the timeouts are the picture run's, by the
+same code. A run:
+
+1. reads, with `ffprobe`, the clip's audio streams: the first one's sample rate and
+   channel count, and how many there are. A clip with no audio stream exits 2 before
+   anything is written, as does a `--start` at or past the clip's end. Only the first
+   stream is compared; the page says so when there are more. Before anything is
+   written, it sizes the run: 16-bit PCM at that rate and channel count, over the
+   excerpt, for the original and each variant. A run that would write more than 2 GiB
+   (`MAX_AUDIO_BYTES`) exits 2 with the estimate in MB, the rate, and the channels, since
+   a crafted clip can claim up to 768 kHz and 64 channels; a shorter `--seconds` or fewer
+   `--variants` brings it under. A 48 kHz stereo clip at the longest `--seconds` with
+   the most variants writes well under a gigabyte. That estimate trusts the clip's
+   audio timestamps, which `-t` cuts by and a crafted clip can squash, so every WAV is
+   also capped as it is written, by `ffmpeg`'s `-fs` at its own estimate plus
+   `WAV_MARGIN_BYTES` (512 KiB), which a file of the excerpt's own length never
+   reaches. `ffmpeg` checks `-fs` between packets, so a part file may briefly run past
+   the cap by up to one packet, which can be as large as the excerpt; a file that
+   reached the cap was cut, or decoded past its cap, and is refused (steps 2 and 3), so
+   no file kept reaches its cap, the original is no longer than the excerpt plus 0.1 s,
+   and each variant is within 0.1 s of the original.
+2. renders the excerpt's audio unfiltered (after the baseline, if any) to
+   `original.wav` in the folder's `audio/`, reads its length, and measures its levels.
+   The clip's probed length is its container's, which the picture can stretch past the
+   end of the sound, so an excerpt inside the clip can still hold no audio: that exits
+   2. So does an original that reached its size cap, checked before its length, and an
+   original longer than the excerpt by more than 0.1 s: either way the clip's audio
+   timestamps claim less sound than its packets decode to, and the excerpt cannot be
+   cut safely. The size check is what catches a cut at a high byte rate, where the cap
+   sits within 0.1 s of the excerpt's length. As these refusals are found only by
+   rendering, after the folder is claimed, the part, the empty `audio/`, and the empty
+   compare folder are removed first (a folder another program has written into is
+   left as it is). Any other failure here stops the run (exit 1), as a failed
+   unfiltered still does.
+3. for each variant, in order: a **timing pass**, the baseline (if any) then the filter
+   over the excerpt into `ffmpeg`'s null output, whose wall time gives the speed as in a
+   picture run, taken over the original's measured length rather than the excerpt's, as
+   a sound that ends inside the excerpt is shorter; the **render** to
+   `audio/<name>.wav`; a check that the file is not empty, that it did not reach its
+   size cap, and that its length, read by `ffprobe`, is within 0.1 s of the original's
+   (`DURATION_TOLERANCE_S`), so the two players stay in step; then a **level pass**,
+   `volumedetect` over the file, for its mean and peak level in dB.
+
+A variant whose `ffmpeg` fails, that leaves its file empty or at its size cap, or whose
+length moved past the tolerance (a filter that changes the tempo, trims, or pads) is recorded `FAIL` with
+a one-line reason; its part file is removed, and the next variant runs. The level pass
+fails nothing: when it fails, or reads no level, the variant still passes and its
+levels are null in `compare.json` and `levels not read` on the page. The original's
+levels are read the same way.
+
+Every file is 16-bit PCM WAV (`pcm_s16le`) at the clip's own sample rate and channel
+count, about 2 megabytes per 10 seconds of 48 kHz stereo. WAV is the lossless evidence,
+as the PNG stills are: what is heard is the filter, not a second lossy codec. The rate
+and channels are pinned on every render (`-ar`, `-ac`) because a filter may change
+either: `loudnorm` otherwise writes 192 kHz, and the two players would differ in more
+than the filter.
+
+### The audio variants
+
+A variant's `name` and `filter`, and `--baseline`, are held to the same checks as in a
+picture run (the length, one linear chain, the chain ending where it seems to, no
+option beginning with `/`), by the same code, against a second allowlist: the built-in
+list's (`highpass`, `bandreject`, `afftdn`, `adeclick`, `adeclip`,
+`loudnorm`, `dynaudnorm`) and `anull`, `lowpass`, `equalizer`, `volume`, `acompressor`,
+`alimiter`, `agate`, and `speechnorm` (`ALLOWED_AUDIO_FILTERS`). Each was checked in
+`ffmpeg -h filter=<name>` to take no path, but for `loudnorm`, whose `stats_file`
+writes its measurements: like `deshake` in the picture list, it takes only named
+options here, never `stats_file`. `arnndn` is not allowed, since its `model` reads a
+file, and neither is a filter that changes the audio's length or rate (`atempo`,
+`atrim`, `aresample`), which no cleanup needs. Neither list admits the other's names:
+a picture filter under `--audio`, or an audio filter without it, exits 2 naming the
+variant (or `--baseline`) and listing the filters the run allows. Omitted, the
+built-in audio list, in this order:
+
+| Name | Filter |
+| --- | --- |
+| `highpass_80` | `highpass=f=80` |
+| `hum_60` | `bandreject=f=60:width_type=q:w=10,bandreject=f=120:width_type=q:w=10,bandreject=f=180:width_type=q:w=10` |
+| `afftdn_light` | `afftdn=nr=6` |
+| `afftdn` | `afftdn=nr=12` |
+| `afftdn_strong` | `afftdn=nr=24` |
+| `adeclick` | `adeclick` |
+| `adeclip` | `adeclip` |
+| `loudnorm` | `loudnorm=I=-16:TP=-1.5:LRA=11` |
+| `dynaudnorm` | `dynaudnorm` |
+
+`highpass_80` cuts handling rumble and wind below 80 Hz; `hum_60` notches mains hum at
+60 Hz and its next two harmonics (a 50 Hz tape passes its own notches in `--variants`);
+the three `afftdn` variants take tape hiss off in rising strength; `adeclick` repairs
+dropout pops and `adeclip` clipped peaks; `loudnorm` evens the levels in one pass and
+`dynaudnorm` with a moving gain. The `afftdn` variants act on noise near the filter's
+default noise floor of -50 dB (its `nf` option): on a louder hiss they do almost
+nothing, and a `--variants` entry with `nf` raised is the one to try. `anlmdn`, a
+slower denoiser, is neither allowed nor a built-in: `ffmpeg` 9.0.2's `anlmdn` dies with
+a segmentation fault or a trap on decoded samples, a memory-safety fault on the
+untrusted clip, so it has no place on a list of filters checked safe. It may come back
+only once the live suite passes with it on the installed `ffmpeg`.
+
+Under `--audio`, `--baseline` is one audio chain that the left player and every variant
+start from, joined as `<baseline>,<filter>` as in a picture run, and each variant's
+speed includes it. An audio baseline has no measuring pass of its own, as a picture
+baseline does: the original is rendered through it, and every variant's length is
+checked against that, while every render pins the rate and channels.
+
+### The audio folder and record
+
+An audio run claims the next free `compare` folder as a picture run does, with one
+subfolder:
+
+```text
+work/<slug>/compare/
+  compare.html          the page to choose by
+  compare.json          the same results, for a program to read
+  audio/
+    original.wav        the excerpt's audio, unfiltered (after the baseline, if any)
+    <name>.wav          each passing variant's audio
+```
+
+`compare.json` holds:
+
+```json
+{
+  "schema": 2,
+  "mode": "audio",
+  "tool_version": "0.1.0",
+  "clip": "<file name>",
+  "start": 2.0,
+  "seconds": 4.0,
+  "sample_rate": 48000,
+  "channels": 1,
+  "streams": 1,
+  "baseline": null,
+  "original": {"audio": "audio/original.wav", "seconds": 4.0, "mean_db": -13.3, "peak_db": -8.3},
+  "variants": [
+    {"name": "hum_60", "filter": "bandreject=f=60:width_type=q:w=10,bandreject=f=120:width_type=q:w=10,bandreject=f=180:width_type=q:w=10",
+     "status": "OK", "reason": null, "filter_seconds": 0.05, "realtime": 80.0,
+     "audio": "audio/hum_60.wav", "mean_db": -13.5, "peak_db": -9.0}
+  ]
+}
+```
+
+| Key | What it holds |
+| --- | --- |
+| `schema`, `mode` | `2` and `"audio"` |
+| `tool_version`, `clip` | camsplit's version, and the clip's file name |
+| `start`, `seconds` | the excerpt compared, in seconds, cut short at the clip's end |
+| `sample_rate`, `channels` | the first audio stream's, which every file is written at |
+| `streams` | how many audio streams the clip has; only the first is compared |
+| `baseline` | the `--baseline` chain, or null |
+| `original` | its file, its length in seconds as `ffprobe` read it, and its `mean_db` and `peak_db` |
+| `variants` | per variant, in order: `name`, `filter`, `status` (`OK` or `FAIL`), `reason`, `filter_seconds` and `realtime` (the timing pass's wall time and speed), `audio` (its file), `mean_db`, and `peak_db` |
+
+A failed variant has its `reason`, and a null `filter_seconds`, `realtime`, `audio`,
+`mean_db`, and `peak_db`. A level that was not read is null for a passing variant or
+the original too. Every path is relative to the compare folder.
+
+### Reading the audio page
+
+Open `compare.html` from disk: it keeps the picture page's contract (inline CSS, no
+script, no external URL, every value escaped, relative links). Under the title it gives
+the stream's rate and channels (`48000 Hz, 1 channel(s).`), with
+`The clip has N audio streams; only the first is compared.` after them when there is
+more than one; the baseline, when there is one; the span, the original's measured
+length from the excerpt's start, so a sound that ends inside the excerpt shows its own
+length; and a note that a
+louder player tends to sound better whatever the filter did. Then each variant gives
+its name, its filter string, and its speed (or `FAIL` and the reason), then two players
+side by side: `original` (or `baseline`, with a baseline) on the left and `filtered` on
+the right, each `<audio controls preload="metadata">`, with a link to its WAV and its
+levels beneath, `mean -13.3 dB, peak -8.3 dB` or `levels not read`. No player autoplays
+or loops, and with no script the two cannot be played in step: play one, then the
+other. Compare the levels before trusting the ear: a variant that is only louder, or
+quieter, is not a cleaner one.
+
+### What it prints
+
+One line per variant as it finishes, `OK <name> (<speed>x real time)` or
+`FAIL <name>: <reason>`, then `-> <folder>`. A file-system error while one variant is
+rendered or published (a full disk, a refused permission) fails that variant alone: the
+rest still run, and `compare.json` and `compare.html` are still written. A reason is one line of whole words: for
+a failed `ffmpeg`, its exit code and the first whole line of what it printed at the
+`error` level (the idet pass and the size check read the `info` level, which they
+need). A reason names files, never the folders they sit in: the clip's folder and the
+compare folder are cut out of it, in the line and in `compare.json` alike, so an
+output's path reads as `stills/<file>`, or `audio/<file>` in an audio run. A control
+character in a reason or the folder (a C0 or C1 control, DEL, a Unicode line
+separator) prints as a `\xNN` or `\uNNNN` escape, so a file name cannot forge a line
+of the output. It exits 0 when every variant passed and 1 when any failed or the clip
+changed during the run; a bad option, `--variants` or `--baseline` (a picture filter
+under `--audio` and an audio filter without it among them), a missing program, or an
+unusable clip exits 2; under `--audio` that includes a clip with no audio stream, an
+excerpt holding no audio, an original that reached its size cap or is longer than its
+excerpt (audio timestamps that do not match the decoded length), and a run whose
+estimate passes 2 GiB. An audio run
+prints the same
+lines, one per audio variant (`samples/README.md` shows a whole run). The
+`compare --help` output:
+
+```text
+usage: camsplit.py compare [-h] --input INPUT [--work WORK] [--start SECONDS]
+                           [--seconds SECONDS] [--stills COUNT]
+                           [--variants JSON] [--baseline FILTERS] [--audio]
+
+Render an excerpt of a clip beside itself after each cleanup filter, as a
+side-by-side video and stills, and time each filter, so the cleanup filters
+can be chosen by eye. With --audio it renders the clip's sound instead, an
+audio player per filter, so the audio filters can be chosen by ear. The clip
+is only read; a failing filter is reported and the rest still run.
+
+options:
+  -h, --help          show this help message and exit
+  --input INPUT       the clip to compare
+  --work WORK         the work folder; omitted, the work folder beside the
+                      clip's inputs folder (default: None)
+  --start SECONDS     where the excerpt starts in the clip (default: 0.0)
+  --seconds SECONDS   the excerpt's length, at most 120; cut short at the
+                      clip's end (default: 10.0)
+  --stills COUNT      stills per filter, 1 to 8, spread evenly over the
+                      excerpt; --stills is ignored under --audio (default: 3)
+  --variants JSON     a JSON list of {name, filter} objects, 1 to 32; omitted,
+                      the built-in list (default: None)
+  --baseline FILTERS  a filter chain, held to the variants' checks, that both
+                      sides of every comparison start from (default: None)
+  --audio             compare the clip's first audio stream instead of its
+                      picture: an audio player per variant beside the
+                      original's. --variants and --baseline then hold audio
+                      filters; --stills is ignored under --audio (default:
+                      False)
+
+Prerequisites: ffmpeg and ffprobe on PATH, the ffmpeg built with libx264 for a
+picture run (an --audio run encodes no video); compare exits 2 naming a
+missing program. Everything goes to a new WORK/<slug>/compare folder
+(compare-2 when compare is taken): compare.html, compare.json, stills/, and
+videos/, or with --audio audio/ in place of both. Exits 1 when any filter
+failed or the clip changed during the run.
+```
+
+## clean
+
+`clean` runs every clip of a clips folder through one cleanup chain and writes the
+cleaned copies, under the same file names, into a new folder beside it. It runs on the
+clips a split made, never on a whole tape before the split: a denoiser or any temporal
+filter would blur the cuts, flashes, snow and date stamp the split reads. The clips are
+only read, each fingerprinted before anything is written and confirmed unchanged on
+every way out.
+
+```bash
+camsplit.py clean --clips-dir work/<slug>/run-01/clips
+```
+
+`--clips-dir` names the folder. Its `.mp4` files are the clips, cleaned in name order;
+every other entry is left alone and listed with its reason: a hidden file (such as a
+volume's `._` sidecar), a `.part.mp4` an unfinished encode left, a subfolder, or any
+other kind of file. A folder that does not exist or holds no clip is refused with exit
+2, and so is a clips folder whose parent is an `inputs` folder or inside one, since the
+cleaned copies go beside it. Every clip is read as MP4, its probe, `idet` pass and
+encode all forcing the demuxer (`-f mp4`) whatever the file holds: a `.mp4` that is
+really an `ffconcat` script, or any other format `ffmpeg` would recognize by its
+content, fails as a clip rather than pulling in a file `clean` never listed.
+
+### The chain
+
+Each step is one option, in the order the steps run, and each takes only a whole number
+in range or one of the listed words, so no text typed on the command line reaches
+`ffmpeg` as filter syntax. The chain is built from those checked values alone.
+
+| Step | Option | Default | Filter |
+| --- | --- | --- | --- |
+| Deinterlace | `--deinterlace {auto,on,off}` | `auto` | `bwdif=mode=send_frame:parity=<tff or bff>:deint=all` |
+| Head-switching band | `--band-lines LINES`, 0 to 64 | `8` | `drawbox=x=0:y=ih-LINES:w=iw:h=LINES:color=black:t=fill` |
+| Chroma shift | `--chroma-shift PIXELS`, 0 to 16 | `4` | `chromashift=cbh=-PIXELS:crh=-PIXELS` |
+| Denoise | `--denoise {light,none}` | `light` | `hqdn3d=2:1.5:3:2.25` |
+
+`0` turns the band or the chroma shift off, and `none` the denoiser; a chain with every
+step off is `null`, which still re-encodes. The band is painted black over the bottom
+`LINES` lines, where a VHS head switch leaves a ragged stripe; a value as tall as the
+clip's picture fails that clip. The chroma shift moves the color planes left, back over
+the detail a worn tape's color smears to the right of. The defaults were chosen by eye
+on `compare` pages of one real tape: 12 lines of 480 hid the band no better than 8, a
+shift of 4 was judged against 2 and 6, and the light `hqdn3d` against stronger and
+chroma-heavy settings, which gained nothing visible and risk color trails. Slower
+denoisers (`bm3d`, `nlmeans`) are left out, at hours per tape, and so are auto levels
+and stabilizing, which showed no gain.
+
+**Deinterlacing is decided per clip.** Each clip is measured whole with `ffmpeg`'s
+`idet` filter, in every mode, `off` included, so the record always holds the reading;
+it costs one extra decode of each clip. Its verdict is read as `compare` reads one
+(*compare*, step 1). With
+`--deinterlace auto`, `bwdif` runs only on a clip that reads `interlaced`; a
+`progressive`, `undetermined` or `unknown` reading leaves the clip as it is, since
+deinterlacing a progressive picture softens it for nothing. `on` deinterlaces every
+clip and `off` none, whatever idet read. The field order `bwdif` is told comes from
+idet's counts, even when the verdict is not `interlaced`: bottom first when it read
+more bottom-first frames than top-first, and top first on a tie or with no reading. A
+clip cut and re-encoded carries no field order of its own, and `bwdif` told nothing
+would assume top first; a grainy interlaced clip that idet reads `undetermined`, forced
+with `--deinterlace on`, still gets the order most of its called frames showed. `send_frame` keeps one frame per frame, so a
+clip's rate and length are unchanged.
+
+### The encode
+
+The video is encoded as `cut` encodes a clip: H.264 at `--crf` (default 18, 0 to 51)
+and `--preset` (default `medium`), `yuv420p`, with `+faststart`. Every audio stream is
+copied as it is, packet for packet, so a transcript made from the cleaned clip hears
+the source; a clip with no audio cleans too. Each clip is encoded into a `.part.mp4`
+that `clean` created empty and exclusively, then probed: it must have the source's
+width and height, sound when the source has it, and lie within one frame (plus 2 ms)
+of its length. The source is confirmed unchanged, and only then is the part published
+under the clip's own name, never over a file already there.
+
+A clip whose probe, `idet` pass or encode fails, whose probed frame rate is not
+positive (`ffprobe` can report `0/1`), whose result fails the probe, that
+changed during its encode, or that meets a file-system error (a full disk, a refused
+permission), is recorded `FAIL` with a one-line reason; its part file is
+removed while it is still `clean`'s, never after it is handed to be published, and the
+next clip runs. A part name another program already holds fails the
+clip and is left as it is.
+
+### The folder it writes
+
+A run claims a new `clean` folder beside the clips folder, the next free `clean-2`,
+`clean-3` when it is taken, so `work/<slug>/run-01/clips` cleans into
+`work/<slug>/run-01/clean`, which a later stage reads exactly as it reads the clips
+folder. It holds each cleaned clip under its source's name, and `clean.json`, written
+last:
+
+```json
+{
+  "schema": 1,
+  "tool_version": "0.1.0",
+  "source": "clips",
+  "settings": {"deinterlace": "auto", "band_lines": 8, "chroma_shift": 4,
+               "denoise": "light", "crf": 18, "preset": "medium", "audio": "copy"},
+  "clips": [
+    {"file": "<slug>_clip01.mp4", "status": "OK", "reason": null,
+     "idet": {"tff": 3, "bff": 2810, "progressive": 40, "undetermined": 61,
+              "verdict": "interlaced"},
+     "deinterlace": {"applied": true, "parity": "bff", "why": "idet read it interlaced"},
+     "filter": "bwdif=mode=send_frame:parity=bff:deint=all,drawbox=x=0:y=ih-8:w=iw:h=8:color=black:t=fill,chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25"}
+  ],
+  "skipped": [{"file": "notes.txt", "reason": "not a .mp4 clip"}]
+}
+```
+
+`source` is the clips folder's name. A failed clip has `"status": "FAIL"` and its
+`reason`; its `idet`, `deinterlace` and `filter` are whatever was known when it failed,
+each null before then.
+
+### What it prints
+
+One line per clip as it finishes, then one `SKIP <name>: <reason>` line per entry left
+alone, then `-> <folder>`. A cleaned clip's line says what was done and why:
+`OK <file> (bwdif <tff or bff>, from idet's counts)`, or `by default: idet's counts tie`
+or `by default: no idet reading` in place of `from idet's counts` when top first was
+the default, or `OK <file> (not deinterlaced: <why>)`, where `<why>` is the record's
+`why`, such as `idet read it undetermined` or `--deinterlace off`. A failed clip's
+line is `FAIL <file>: <reason>`. A reason is one line, worded as `compare` words one,
+and names files only: the clips folder, the `clean` folder and the folder holding both
+are cut out of whatever `ffmpeg` or `ffprobe` said, in the line and in `clean.json`
+alike. A name, a reason or the folder holding a control character prints it escaped,
+as `compare` prints one, so a clip named with a line break cannot forge a line. It exits 0 when every clip was cleaned and 1 when
+any failed or changed during the run; a bad option, a missing program, or an unusable
+clips folder exits 2. The `clean --help` output:
+
+```text
+usage: camsplit.py clean [-h] --clips-dir DIR [--deinterlace {auto,on,off}]
+                         [--band-lines LINES] [--chroma-shift PIXELS]
+                         [--denoise {light,none}] [--crf CRF]
+                         [--preset PRESET]
+
+Clean each clip of a clips folder: deinterlace it when idet reads it
+interlaced, mask the head-switching band along the bottom, shift the chroma
+left, and take the grain down, re-encoding the video and copying the audio
+unchanged. The clips are only read; a clip that fails is reported and the rest
+still run.
+
+options:
+  -h, --help            show this help message and exit
+  --clips-dir DIR       the folder of .mp4 clips to clean
+  --deinterlace {auto,on,off}
+                        bwdif per clip: auto when idet reads the clip
+                        interlaced, or on, or off (default: auto)
+  --band-lines LINES    lines of head-switching band to mask in black at the
+                        bottom, 0 to 64; 0 masks none (default: 8)
+  --chroma-shift PIXELS
+                        pixels to shift the color left, 0 to 16; 0 shifts none
+                        (default: 4)
+  --denoise {light,none}
+                        light runs hqdn3d=2:1.5:3:2.25; none runs no denoiser
+                        (default: light)
+  --crf CRF             x264 quality, 0 to 51: lower is better and larger
+                        (default: 18)
+  --preset PRESET       x264 speed preset, ultrafast to placebo: slower packs
+                        smaller (default: medium)
+
+Prerequisites: ffmpeg, built with libx264, and ffprobe on PATH; clean exits 2
+naming a missing one. The cleaned clips keep their names, in a new clean
+folder beside the clips folder (clean-2 when clean is taken), with clean.json
+beside them. Exits 1 when any clip failed or changed during the run.
+```
+
 ## Folders
 
 - `src/`: the modules every command shares. `cs_types.py` holds the frozen records one
@@ -983,7 +1821,33 @@ cuts'.
   and scores a plan by it, `cs_match.py` holds the one-to-one pairing both use, and
   `cs_commands.py` holds every command's runner and help epilog, and the dispatch that
   `camsplit.py` hands the parsed command to (the parser and its options stay in
-  `camsplit.py`); `cs_stdio_path.py` finds the shared UTF-8 stdio library for it.
+  `camsplit.py`, but for the stage commands'); `cs_stdio_path.py` finds the shared UTF-8 stdio library for it.
+  `cs_categorize.py` runs `categorize`: `cs_categorize_inputs.py` finds its inputs,
+  `cs_vote.py` votes each date, `cs_titles.py` reads the title overlay, `cs_transcribe.py`
+  makes the transcript, and `cs_clip_txt.py` renders the text record;
+  `cs_categorize_record.py` holds its settings and `categorize.json`, and
+  `cs_categorize_cli.py` registers the command.
+  `compare` keeps to modules of its own: `cs_compare_variants.py`
+  holds the built-in variants, picture and audio, and parses and validates `--variants`
+  and `--baseline` against the run's filter allowlist; `cs_compare_baseline.py` builds the pass measuring the
+  picture after a baseline and reads it; `cs_compare.py` works out the excerpt, the still picks, the idet verdict,
+  the one-line failure reasons, the checks on each rendered video, and every `ffmpeg`
+  and `ffprobe` argv, all pure; `cs_compare_page.py` writes
+  `compare.json` and `compare.html`; `cs_compare_parts.py` holds what both kinds of run
+  share, the part files, their publishing, and the claimed folder; and
+  `cs_compare_cli.py` holds the command's parser, its runner, and the picture run
+  itself. An audio run has three more: `cs_compare_audio.py` works out the audio
+  excerpt, reads the stream, length and level probes, checks each file's length, and
+  builds every argv, all pure; `cs_compare_audio_page.py` writes its `compare.json` and
+  `compare.html`; and `cs_compare_audio_cli.py` holds the audio run itself.
+  `clean` keeps to four modules of its own:
+  `cs_clean.py` checks its settings and builds each clip's deinterlace choice, filter
+  chain and `ffmpeg` argv, all pure; `cs_clean_run.py` runs a clips folder;
+  `cs_clean_record.py` writes `clean.json`; and `cs_clean_cli.py` holds the command's
+  parser and its runner. `cs_names.py`, which both share, cuts folder paths out of a
+  failure reason and escapes control characters in what is printed.
+  `cs_stage_commands.py` adds `compare`'s and `clean`'s parsers, so `camsplit.py`
+  makes one call for both.
   `cs_publish.py` publishes every output file and never overwrites one: the bytes are
   finished and synced under a temporary name, then hard-linked to the final name, which
   fails rather than replace a file already there. On a volume without hard links
@@ -1378,8 +2242,11 @@ with its start, end, and a reason naming `--min-clip`, and `report.html` lists i
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | A run failed: a program it ran exited nonzero or timed out, an input changed during the run, or a clip `cut` encoded failed its duration or audio check. For `analyze` and `split`, any tape that printed `FAIL`, an unusable one included. For `evaluate`, a gating recall below `--min-recall`. |
-| 2 | A usage error, a required program missing from `PATH`, or an unusable input: for `cut`, a bad plan or a plan for another tape; for `analyze` and `split`, only before any tape is read; for `evaluate`, also a hand folder with no clips, a hand clip that cannot be located, hand clips out of order or overlapping, neither `--hand-dir` nor `--truth`, or a reviewed boundary list that is malformed or for another tape; for `replan`, a signals file that is missing, malformed, or of an unknown schema, or a refused work folder (a file, one inside an input folder, or the signals file's own run folder). |
+| 1 | A run failed: a program it ran exited nonzero or timed out, an input changed during the run, or a clip `cut` encoded failed its duration or audio check. For `analyze` and `split`, any tape that printed `FAIL`, an unusable one included. For `evaluate`, a gating recall below `--min-recall`. For `categorize`, any clip that failed. For `compare`, any variant that printed `FAIL`. |
+| 2 | A usage error, a required program missing from `PATH`, or an unusable input: for `cut`, a bad plan or a plan for another tape; for `analyze` and `split`, only before any tape is read; for `evaluate`, also a hand folder with no clips, a hand clip that cannot be located, hand clips out of order or overlapping, neither `--hand-dir` nor `--truth`, or a reviewed boundary list that is malformed or for another tape; for `replan`, a signals file that is missing, malformed, or of an unknown schema, or a refused work folder (a file, one inside an input folder, or the signals file's own run folder); for `categorize`, a missing `whisper-cli` or model file (unless `--no-transcript`), a clips folder with no plan or splits file to find, or any usage error listed under *categorize*; for `compare`, a malformed or refused `--variants` or `--baseline`, a baseline that leaves no frame or grows the picture or its frames past their caps, a `--start` at or past the clip's end, an excerpt with no whole frame or whose video decodes to none, or a refused work folder, and under `--audio` a picture filter in `--variants` or `--baseline` (or an audio filter without `--audio`), a clip with no audio stream, an excerpt holding no audio, an original that reached its `-fs` size cap or is longer than its excerpt (audio timestamps that do not match the decoded length), or a run whose estimate passes 2 GiB of audio. |
+
+For `clean`, exit 1 is any clip that printed `FAIL` or changed during the run, and exit 2
+is also a clips folder that is missing, holds no `.mp4` clip, or sits in an input folder.
 
 ## Samples
 
@@ -1387,9 +2254,21 @@ with its start, end, and a reason naming `--min-clip`, and `report.html` lists i
 built-in demo tape into a demo area under a fresh temporary folder, so nothing is written
 into the repository, `split` analyzes and cuts it, and the README's tables give the four
 clips, the three boundaries, and the one rejected cut the run must find, each within 0.25
-s. Beside it, `demo_recipe.json` is the demo recipe as `--recipe` JSON and
-`demo.truth.json` is its ground truth; `tests/test_cs_samples.py` holds both to what the
-code generates, and runs the README's commands.
+s. It then sorts the clips with `categorize --no-transcript`, which needs no model, and
+lists the files the run folder must hold. Last it ages the demo tape with `ffmpeg`
+(grain, a chroma shift, and a gray band along the bottom) and runs `compare` on the aged
+clip, once over the built-in filters and once over two chroma shifts with a
+`--baseline`. Then it ages the tape's sound (a faint hiss and a 60 Hz hum) into a
+second copy and runs `compare --audio` on it over the built-in audio filters. Beside it, `demo_recipe.json` is the demo recipe as `--recipe` JSON,
+`demo.truth.json` is its ground truth, and `demo.categorize.txt` is one clip's expected
+text record; `tests/test_cs_samples.py` holds each to what the code generates, and runs
+the README's commands up to `categorize`. The aging and `compare` lines it checks as
+text and parses, without running them, since `compare` renders every built-in filter.
+
+`samples/clean.md` carries on from that run: it ages a copy of each demo clip the same
+way and runs `clean` over them, showing the lines it prints. `tests/test_cs_clean_samples.py`
+checks its lines as text and parses its `clean` line; the live clean suite runs `clean`
+itself.
 
 ## Tests
 

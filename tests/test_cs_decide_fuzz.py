@@ -17,6 +17,7 @@ from hypothesis import strategies as st
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_days  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_pair_rule  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_snap  # noqa: E402 - import follows the sys.path bootstrap above

@@ -20,6 +20,7 @@ from hypothesis import strategies as st
 _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_flash  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_pair_rule  # noqa: E402 - same bootstrap
 from cs_decide import DEFAULT_RULE, DecideConfig, decide  # noqa: E402 - same bootstrap

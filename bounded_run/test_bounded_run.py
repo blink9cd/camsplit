@@ -35,7 +35,7 @@ class _FakeProc:
         # cannot distinguish kill-then-reread from reread-then-kill.
         self.call_log: list[str] = []
 
-    def communicate(  # noqa: A002 - `input` mirrors Popen's parameter name
+    def communicate(
         self, timeout: float | None = None, input: str | None = None
     ) -> tuple[str, str]:
         self.calls += 1

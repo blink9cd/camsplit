@@ -32,10 +32,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
 
 # Puts the shared UTF-8 stdio policy library on sys.path (cs_stdio_path says how).
 import cs_stdio_path  # noqa: E402, F401 - imported for that side effect, before stdio_utf8
+import cs_categorize_cli  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_commands  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_cut  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_cuts  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_evaluate  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_stage_commands  # noqa: E402 - import follows the sys.path bootstrap above
 import stdio_utf8  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_decide import DecideConfig  # noqa: E402 - import follows the bootstrap above
 from cs_commands import SECONDS, SHARE, VALUE, HelpFormatter  # noqa: E402 - same bootstrap
@@ -68,6 +70,8 @@ def build_parser() -> argparse.ArgumentParser:
     register_cut(commands)
     register_split(commands)
     register_evaluate(commands)
+    cs_categorize_cli.register(commands, tool_version=__version__)
+    cs_stage_commands.register_stage_commands(commands, tool_version=__version__)
     return parser
 
 

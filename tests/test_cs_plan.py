@@ -18,6 +18,7 @@ from hypothesis import strategies as st
 _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
+import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_plan  # noqa: E402 - import follows the sys.path bootstrap above
 from _plan_fixtures import FACTS, HEX, TempCase, decision, sample_doc, sample_plan  # noqa: E402
 from cs_errors import InputError, UsageError  # noqa: E402 - same bootstrap

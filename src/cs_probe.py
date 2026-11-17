@@ -16,15 +16,36 @@ PROBE_TIMEOUT_S = 60.0
 
 # The fields probe reads, and nothing more, so the JSON stays small.
 _SHOW_ENTRIES = "format=duration:stream=codec_type,width,height,r_frame_rate"
+#: The format a clip named `.mp4` is read as, whatever its content says: unforced,
+#: ffmpeg would read an ffconcat script named `.mp4` as one, and read every file it lists.
+CLIP_DEMUXER = "mp4"
+#: The name, in any case, that is read as CLIP_DEMUXER.
+CLIP_SUFFIX = ".mp4"
 
 
-def probe(path: Path, *, runner: cs_proc.Runner = cs_proc.run) -> ProbeFacts:
+def demuxer_for(path: Path) -> str | None:
+    """CLIP_DEMUXER for a file named `.mp4` in any case; None reads any other by content."""
+    return CLIP_DEMUXER if path.suffix.lower() == CLIP_SUFFIX else None
+
+
+def format_args(path: Path) -> list[str]:
+    """The flags reading `path` as demuxer_for names: `-f mp4` for a `.mp4`, else none."""
+    demuxer = demuxer_for(path)
+    return [] if demuxer is None else ["-f", demuxer]
+
+
+def probe(
+    path: Path, *, runner: cs_proc.Runner = cs_proc.run, demuxer: str | None = None
+) -> ProbeFacts:
     """Return the ProbeFacts ffprobe reports for `path`; raise InputError on bad output.
 
-    The ffprobe executable is looked up on PATH only when the default runner is used, so
-    a test passing its own runner needs no ffprobe installed.
+    With a `demuxer`, ffprobe reads the file as that format whatever its content says;
+    without one it reads the content's own. The ffprobe executable is looked up on PATH
+    only when the default runner is used, so a test passing its own runner needs no
+    ffprobe installed.
     """
     tool = cs_proc.require_tool("ffprobe") if runner is cs_proc.run else "ffprobe"
+    forced = [] if demuxer is None else ["-f", demuxer]
     argv = [
         tool,
         "-v",
@@ -33,6 +54,7 @@ def probe(path: Path, *, runner: cs_proc.Runner = cs_proc.run) -> ProbeFacts:
         _SHOW_ENTRIES,
         "-of",
         "json",
+        *forced,
         cs_proc.ffmpeg_file(path),
     ]
     stdout = runner(argv, PROBE_TIMEOUT_S).stdout
