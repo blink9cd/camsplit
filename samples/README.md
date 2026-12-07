@@ -47,7 +47,7 @@ PY="$PWD/.venv/bin/python"
 Make the demo area, `demo_area` inside a new temporary folder:
 
 ```bash
-DEMO="$(mktemp -d)/demo_area"
+DEMO="$(mktemp -d "${TMPDIR:-/tmp}/camsplit.XXXXXX")/demo_area"
 ```
 
 `synth` never creates its tape's folder (it exits 2 naming a missing one), so make the
@@ -238,7 +238,7 @@ after deinterlacing and masking the band:
 ```
 
 It prints `OK chroma_left_2` and `OK chroma_left_4` lines, then `->` and the next free
-compare folder (`compare-3` after the two runs above), and exits 0, in well under a
+compare folder (`compare-2` after the run above), and exits 0, in well under a
 minute. The page names the baseline under the idet line, with idet's verdict on the
 picture after it (`progressive` here, where the grainy source read `undetermined`), and
 the left of every pair

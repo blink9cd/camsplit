@@ -14,15 +14,13 @@ that stops the run early still has the inputs confirmed.
 Nothing is overwritten: every file is created exclusively. Each read gets a fresh, empty
 temporary folder outside the work area, removed on every way out of the read. The
 programs must be on PATH; the title and transcript reads are seams a test replaces.
+Placing one clip, its copy or link, its text record and its scratch folders, is
+`cs_categorize_place`'s.
 """
 
 from __future__ import annotations
 
-import errno
 import math
-import os
-import shutil
-import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import date
@@ -32,13 +30,14 @@ from typing import Protocol
 import cs_area
 import cs_categorize_inputs
 import cs_clip_txt
-import cs_cut
 import cs_names
 import cs_plan
 import cs_proc
+import cs_scratch
 import cs_titles
 import cs_transcribe
 import cs_vote
+from cs_categorize_place import copy_clip, in_scratch, link_clip, publish_text, taken
 from cs_categorize_record import ClipRecord, Settings, record_doc, tape_doc, tape_files
 from cs_categorize_types import (
     ClipSource,
@@ -49,13 +48,11 @@ from cs_categorize_types import (
     Transcript,
 )
 from cs_errors import CamsplitError, InputChangedError, UsageError
-from cs_publish import publish_bytes, publish_file
 
 #: The folder under the work folder the run folders are made in, and the record's name.
 CATEGORIZED_DIR, RECORD_NAME = "categorized", "categorize.json"
-#: The names categorize looks programs up by, and the text record's suffix.
+#: The names categorize looks programs up by.
 FFMPEG, TESSERACT, WHISPER = "ffmpeg", "tesseract", "whisper-cli"
-TXT_SUFFIX = ".txt"
 #: Why a clip no splits row names is not sorted.
 UNMATCHED_REASON = (
     "no splits row names it, so its span is unknown; it is never guessed from its name"
@@ -181,11 +178,14 @@ def _load_tapes(request: Request) -> list[TapeInputs]:
 
 
 def _work_folder(explicit: Path | None, first: TapeInputs) -> Path:
-    """`explicit`, else the clips folder's nearest ancestor named work; UsageError if none."""
+    """`explicit`, else the work area holding the clips folder; UsageError if none."""
     if explicit is not None:
         return explicit.resolve()
-    for parent in first.clips_dir.parents:
+    parents = first.clips_dir.parents
+    for index, parent in enumerate(parents):
         if parent.name == cs_area.WORK_DIR_NAME:
+            if index > 0 and parents[index - 1].name.startswith(cs_scratch.AREA_PREFIX):
+                return parents[index - 1]
             return parent
     raise UsageError(
         f"{first.clips_dir} is not under a folder named '{cs_area.WORK_DIR_NAME}': "
@@ -227,81 +227,20 @@ def _refuse_link_across_volumes(work: Path, tapes: Sequence[TapeInputs]) -> None
 # --- act ------------------------------------------------------------------------------
 
 
-def _taken(path: Path) -> UsageError:
-    """The error for a name another program holds: it is never written over."""
-    return UsageError(f"{path} is taken; a file is never written over")
-
-
-def _copy(source: Path, dest: Path) -> None:
-    """Copy `source` into a part file created here, then publish it as `dest`."""
-    part = cs_cut.part_path(dest)
-    try:
-        handle = part.open("xb")
-    except FileExistsError as exc:
-        # Not ours, so it is left as it is.
-        raise _taken(part) from exc
-    try:
-        with handle, source.open("rb") as src:
-            shutil.copyfileobj(src, handle)
-    except BaseException:
-        # The part is ours: the exclusive open above made it.
-        part.unlink(missing_ok=True)
-        raise
-    try:
-        publish_file(part, dest)
-    except FileExistsError as exc:
-        raise _taken(dest) from exc
-
-
-def _link(source: Path, dest: Path) -> None:
-    """Hard-link `source` as `dest`; a refused link says a copy needs no shared volume."""
-    try:
-        os.link(source, dest)
-    except FileExistsError as exc:
-        raise _taken(dest) from exc
-    except OSError as exc:
-        cross = " (another volume)" if exc.errno == errno.EXDEV else ""
-        raise UsageError(
-            f"cannot link {dest} to {source}{cross}: {exc.strerror or exc}; "
-            "run without --link to copy instead, which needs no shared volume"
-        ) from exc
-
-
-def _in_scratch[T](
-    read: Callable[[Path], T], failed: Callable[[str], T]
-) -> tuple[T, str | None]:
-    """`read` given a fresh, empty temporary folder, then why the folder stayed, if it did.
-
-    Only making the folder and the read make a failed read. The folder is removed on
-    every way out; an error removing it is returned for the clip to report, and never
-    replaces an error the read raised.
-    """
-    try:
-        holder = tempfile.TemporaryDirectory(prefix="camsplit-")
-    except OSError as exc:
-        return failed(cs_names.hide_machine(str(exc))), None
-    left = None
-    try:
-        try:
-            result = read(Path(holder.name))
-        except OSError as exc:
-            result = failed(cs_names.hide_machine(str(exc)))
-    finally:
-        try:
-            holder.cleanup()
-        except OSError as exc:
-            left = cs_names.hide_machine(str(exc))
-    return result, left
+def _hidden(job: _Job, source: ClipSource) -> tuple[Path, Path]:
+    """The folders no reason about `source` names: its own folder, and the run folder."""
+    return (source.path.parent, job.run_dir)
 
 
 def _read_title(job: _Job, source: ClipSource) -> tuple[TitleRead, str | None]:
     """The clip's title lines, read in their own scratch folder, and any cleanup error."""
-    return _in_scratch(
+    return in_scratch(
         lambda scratch: job.seams.read_titles(
             source, ffmpeg=job.tools.ffmpeg, tesseract=job.tools.tesseract,
             scratch=scratch,
         ),
         lambda detail: TitleRead((), "failed", detail),
+        _hidden(job, source),
     )  # fmt: skip
 
 
@@ -313,23 +252,15 @@ def _transcribe(job: _Job, source: ClipSource) -> tuple[Transcript, str | None]:
     s = job.settings
     if not s.transcript:
         return SKIPPED, None
-    return _in_scratch(
+    return in_scratch(
         lambda scratch: job.seams.transcribe(
             source.path, duration=source.duration, ffmpeg=job.tools.ffmpeg,
             whisper=job.tools.whisper, model=s.whisper_model, vad_model=s.vad_model,
             language=s.language, scratch=scratch,
         ),
         lambda detail: Transcript("", "failed", detail),
+        _hidden(job, source),
     )  # fmt: skip
-
-
-def _publish_text(dest: Path, text: str) -> None:
-    """Publish the clip's text record beside its copy."""
-    txt = dest.with_suffix(TXT_SUFFIX)
-    try:
-        publish_bytes(txt, text.encode("utf-8"))
-    except FileExistsError as exc:
-        raise _taken(txt) from exc
 
 
 def _read_failures(
@@ -359,16 +290,19 @@ def _sort_clip(
     reason: str | None = None
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
-        (_link if job.settings.link else _copy)(source.path, dest)
+        (link_clip if job.settings.link else copy_clip)(source.path, dest)
         title, title_cleanup = _read_title(job, source)
         transcript, speech_cleanup = _transcribe(job, source)
-        _publish_text(
+        publish_text(
             dest, cs_clip_txt.render(source, vote, placement, title, transcript)
         )
         # The copy and its text are kept: a failed read fails the clip, not its files.
         reason = _read_failures(title, transcript, (title_cleanup, speech_cleanup))
     except (CamsplitError, OSError) as exc:
-        reason = str(exc)
+        # The error names the clip and its copy in full; each keeps only its path
+        # within its folder, as a failed read's reason does.
+        text = cs_names.error_text(exc)
+        reason = cs_names.hide_machine(text, _hidden(job, source))
     return ClipRecord(
         source.path, source, placement.relpath, vote, flags, title, transcript, reason
     )
@@ -463,7 +397,7 @@ def _write_record(
     try:
         cs_plan.write_json_atomic(path, doc)
     except FileExistsError as exc:  # pragma: no cover - the run folder was just made
-        raise _taken(path) from exc
+        raise taken(path) from exc
     except OSError as exc:
         if changed:
             raise next(iter(changed.values())) from exc

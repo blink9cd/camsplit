@@ -39,6 +39,13 @@ STEPS_PER_S = 1000
 #: Seconds one ffmpeg frame grab or one tesseract read may take.
 FRAME_TIMEOUT_S = 60.0
 OCR_TIMEOUT_S = 60.0
+#: The memory one ffmpeg frame grab's process tree may use: far over what decoding one
+#: frame to PNG needs, so only a runaway trips it, with room for guard malloc's overhead.
+FRAME_MEMORY_LIMIT = 2 << 30
+#: The memory one tesseract read's process tree may use: far over what it needs, so only
+#: a runaway trips it. Measured on tesseract 5.5 reading one whole frame: 48 MiB plainly
+#: and 511 MiB under guard malloc at 720x480, 72 / 588 MiB at 1920x1080.
+OCR_MEMORY_LIMIT = 2 << 30
 #: What may sit between a stamp's digits ("12/25", "5:59", "6-4"), besides spaces.
 SEPARATORS = frozenset(":./-,'·")
 #: The color the stamp box is painted.
@@ -142,18 +149,25 @@ def keep_lines(frame_reads: Sequence[str]) -> tuple[str, ...]:
     return tuple(line for key, line in first.items() if frames[key] >= MIN_FRAMES)
 
 
-def _grab(ffmpeg: str, clip: Path, t: float, out: Path) -> np.ndarray:
-    """The clip's frame at `t`, written by ffmpeg to `out` (never over a file) and loaded.
+def grab_argv(ffmpeg: str, clip: Path, t: float, out: Path) -> list[str]:
+    """The ffmpeg call grabbing `clip`'s frame at `t` into `out` (never over a file).
 
-    The clip is read as cs_probe.CLIP_DEMUXER whatever it holds, so a clip that is
-    really an ffconcat script fails rather than pulling in a file never listed.
+    The clip is read as cs_probe.CLIP_DEMUXER whatever it holds, under the demuxer
+    whitelist (cs_probe.input_args), so a clip that is really an ffconcat script fails
+    rather than pulling in a file never listed.
     """
-    argv = [
+    return [
         ffmpeg, "-v", "error", "-n", "-ss", f"{t:.3f}",
-        "-f", cs_probe.CLIP_DEMUXER, "-i", cs_proc.ffmpeg_file(clip),
+        *cs_probe.input_args(clip, demuxer=cs_probe.CLIP_DEMUXER),
+        "-i", cs_proc.ffmpeg_file(clip),
         "-frames:v", "1", cs_proc.ffmpeg_file(out),
     ]  # fmt: skip
-    cs_proc.run(argv, FRAME_TIMEOUT_S)
+
+
+def _grab(ffmpeg: str, clip: Path, t: float, out: Path) -> np.ndarray:
+    """The clip's frame at `t`, written by ffmpeg to `out` (never over a file) and loaded."""
+    argv = grab_argv(ffmpeg, clip, t, out)
+    cs_proc.run_bounded(argv, FRAME_TIMEOUT_S, memory_limit=FRAME_MEMORY_LIMIT)
     image = cv2.imread(str(out)) if out.is_file() else None
     if image is None:
         raise ProcessError(f"ffmpeg wrote no frame at {t:.3f} s of {clip.name}")
@@ -196,7 +210,14 @@ def _read_frame(
     frame = _grab(ffmpeg, source.path, t, scratch / f"frame_{n:02d}.png")
     masked = scratch / f"ocr_{n:02d}.png"
     _write_png(masked, _mask(frame, source.stamp_box))
-    return cs_proc.run([tesseract, str(masked), "stdout"], OCR_TIMEOUT_S).stdout
+    argv = ocr_argv(tesseract, str(masked))
+    done = cs_proc.run_bounded(argv, OCR_TIMEOUT_S, memory_limit=OCR_MEMORY_LIMIT)
+    return done.stdout
+
+
+def ocr_argv(tesseract: str, image: str) -> list[str]:
+    """The tesseract call reading the whole of one frame `image`, its text to stdout."""
+    return [tesseract, image, "stdout"]
 
 
 def read_titles(
@@ -219,7 +240,9 @@ def read_titles(
         # text record, so it names the programs and files, never a folder of the machine.
         folders = (Path(os.path.abspath(source.path)).parent, scratch)
         detail = cs_compare.failure_reason(
-            str(exc), (ffmpeg, tesseract), (*folders, *cs_names.machine_folders())
+            cs_names.error_text(exc),
+            (ffmpeg, tesseract),
+            (*folders, *cs_names.machine_folders()),
         )
         return TitleRead((), "failed", detail)
     lines = keep_lines(reads)

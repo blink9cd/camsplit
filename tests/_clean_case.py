@@ -30,7 +30,9 @@ from cs_types import ProbeFacts  # noqa: E402 - same bootstrap
 
 FPS = 30000 / 1001
 W, H = 720, 480
-FACTS = ProbeFacts(duration=12.0, fps=FPS, width=W, height=H, has_audio=True)
+FACTS = ProbeFacts(
+    duration=12.0, fps=FPS, width=W, height=H, has_audio=True, audio_durations=(12.0,)
+)
 INTERLACED = "Multi frame detection: TFF: 2 BFF: 300 Progressive: 10 Undetermined: 7\n"
 PROGRESSIVE = "Multi frame detection: TFF: 1 BFF: 2 Progressive: 300 Undetermined: 7\n"
 #: The two clips every case's folder holds, in name order.
@@ -48,6 +50,7 @@ class FakeFfmpeg:
 
     def __init__(self) -> None:
         self.calls: list[list[str]] = []
+        self.timeouts: list[float] = []
         self.idet = {FIRST: INTERLACED, SECOND: PROGRESSIVE}
         self.fail_idet: set[str] = set()
         self.fail_encode: set[str] = set()
@@ -61,6 +64,7 @@ class FakeFfmpeg:
     ) -> subprocess.CompletedProcess[str]:
         argv = list(argv)
         self.calls.append(argv)
+        self.timeouts.append(timeout)
         assert timeout > 0
         name = Path(argv[argv.index("-i") + 1].removeprefix("file:")).name
         if "idet" in argv:
@@ -91,6 +95,7 @@ class FakeProber:
         self.narrow: set[str] = set()
         self.silent: set[str] = set()
         self.short: set[str] = set()
+        self.short_audio: set[str] = set()
 
     def __call__(self, path: Path) -> ProbeFacts:
         name = _source_name(path)
@@ -105,6 +110,10 @@ class FakeProber:
             cleaned = dataclasses.replace(cleaned, has_audio=False)
         if name in self.short:
             cleaned = dataclasses.replace(cleaned, duration=cleaned.duration - 1.0)
+        if name in self.short_audio:
+            cleaned = dataclasses.replace(
+                cleaned, audio_durations=(cleaned.duration - 2.0,)
+            )
         return cleaned
 
 

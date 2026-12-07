@@ -17,6 +17,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
 
 import _cli_case  # noqa: E402 - import follows the sys.path bootstrap above
 import camsplit  # noqa: E402 - same bootstrap
+import cs_clean  # noqa: E402 - same bootstrap
 import cs_clean_cli  # noqa: E402 - same bootstrap
 import cs_clean_run  # noqa: E402 - same bootstrap
 from _clean_case import (  # noqa: E402 - same bootstrap
@@ -82,6 +83,19 @@ class CleanCliTests(CleanCliCase):
         self.assertEqual(encode[encode.index("-crf") + 1], "20")
         self.assertEqual(encode[encode.index("-preset") + 1], "fast")
 
+    def test_audio_filters_every_clip_through_the_chain(self) -> None:
+        code, _, _ = self._main("--audio")
+        self.assertEqual(code, 0)
+        for encode in self._encodes():
+            self.assertEqual(encode[encode.index("-af") + 1], cs_clean.AUDIO_CHAIN)
+            self.assertEqual(encode[encode.index("-c:a") + 1], "aac")
+
+    def test_without_audio_no_clip_is_filtered(self) -> None:
+        code, _, _ = self._main()
+        self.assertEqual(code, 0)
+        for encode in self._encodes():
+            self.assertNotIn("-af", encode)
+
     def test_a_clip_changed_mid_run_exits_1(self) -> None:
         self.ffmpeg.on_encode = [self.first]
         code, _, err = self._main()
@@ -96,7 +110,7 @@ class CleanCliTests(CleanCliCase):
         self.assertIn("holds no .mp4 clip", err)
 
     def test_a_missing_ffmpeg_exits_2_before_anything_runs(self) -> None:
-        (self.bin / "ffmpeg").unlink()
+        self._remove_fake("ffmpeg")
         code, _, err = self._main()
         self.assertEqual(code, 2)
         self.assertIn("ffmpeg", err)
@@ -120,6 +134,9 @@ class CleanCliTests(CleanCliCase):
 class PrintedNameTests(CleanCliCase):
     """A name holding a control character is printed escaped, so no line can be forged."""
 
+    @unittest.skipIf(
+        sys.platform == "win32", "Windows forbids control characters in file names"
+    )
     def test_a_clip_name_cannot_forge_a_line(self) -> None:
         forged = "tape_clip03\nOK forged\x1b[2J.mp4"
         (self.clips / forged).write_bytes(b"clip")
@@ -134,6 +151,9 @@ class PrintedNameTests(CleanCliCase):
             lines,
         )
 
+    @unittest.skipIf(
+        sys.platform == "win32", "Windows forbids control characters in file names"
+    )
     def test_a_skipped_name_and_the_folder_are_escaped_too(self) -> None:
         (self.clips / "note\x85\rSKIP x.txt").write_bytes(b"x")
         clips = self.tmp.resolve() / "odd\x07dir" / "clips"
@@ -181,6 +201,19 @@ class ParserTests(unittest.TestCase):
         args = self._clean_parser().parse_args(["--clips-dir", "c"])
         self.assertEqual(args.clips_dir, Path("c"))
         self.assertEqual(cs_clean_cli.settings_from(args), CleanSettings())
+
+    def test_audio_sets_the_setting_and_its_absence_clears_it(self) -> None:
+        parser = self._clean_parser()
+        for extra, expected in (([], False), (["--audio"], True)):
+            with self.subTest(extra=extra):
+                args = parser.parse_args(["--clips-dir", "c", *extra])
+                self.assertIs(cs_clean_cli.settings_from(args).audio, expected)
+
+    def test_the_help_names_the_audio_chain_and_its_bitrate(self) -> None:
+        text = " ".join(self._clean_parser().format_help().split())
+        self.assertIn(cs_clean.AUDIO_CHAIN, text)
+        self.assertIn(f"AAC at {cs_clean.AUDIO_BITRATE}", text)
+        self.assertIn("unless --audio", text)
 
     def test_the_help_names_the_prerequisites_and_every_default(self) -> None:
         text = self._clean_parser().format_help()

@@ -236,6 +236,37 @@ class AnalyzeTapeTests(AnalyzeCase):
         self.assertEqual(decide["min_gap_s"], 5.0)
         self.assertNotIn("gap", [b.kind for b in plan.boundaries])
 
+    def test_analyze_records_created_scratch_and_thumbs_in_scratch_caches(self) -> None:
+        fakes = FakeStages()
+
+        def locate_making_scratch(
+            tape: Path, facts: ProbeFacts, scratch: Path
+        ) -> StampBox | None:
+            scratch.mkdir(parents=True, exist_ok=True)
+            return fakes.locate(tape, facts, scratch)
+
+        def report_making_thumbs(run_dir: Path, plan: cs_plan.Plan, tape: Path) -> Path:
+            (run_dir / "thumbs").mkdir(exist_ok=True)
+            return fakes.report(run_dir, plan, tape)
+
+        stages = replace(
+            fakes.stages(), locate=locate_making_scratch, report=report_making_thumbs
+        )
+        cs_analyze.analyze_tape(
+            self.tape, self.work, SETTINGS, stages, tool_version=VERSION
+        )
+        cs_analyze.analyze_tape(
+            self.tape, self.work, SETTINGS, stages, tool_version=VERSION
+        )
+        caches = (self.work / ".scratch-caches").read_text(encoding="utf-8")
+        self.assertEqual(
+            caches,
+            "family_tape_1/run-01/.scratch\n"
+            "family_tape_1/run-01/thumbs\n"
+            "family_tape_1/run-02/.scratch\n"
+            "family_tape_1/run-02/thumbs\n",
+        )
+
 
 class AnalyzeSignalsTests(AnalyzeCase):
     """analyze saves every signal it decided from as signals.json, beside the plan."""

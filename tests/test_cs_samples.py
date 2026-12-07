@@ -33,6 +33,7 @@ import unittest
 from itertools import takewhile
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
@@ -41,6 +42,7 @@ import _cli_case  # noqa: E402 - import follows the sys.path bootstrap above
 import camsplit  # noqa: E402 - same bootstrap
 import cs_compare_variants  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
+import cs_scratch  # noqa: E402 - same bootstrap
 import cs_synth  # noqa: E402 - same bootstrap
 import cs_truth  # noqa: E402 - same bootstrap
 from cs_recipe import parse_recipe  # noqa: E402 - same bootstrap
@@ -49,7 +51,7 @@ SAMPLES = ROOT / "samples"
 README = SAMPLES / "README.md"
 SAMPLE_TEXT = SAMPLES / "demo.categorize.txt"
 #: Every command line the README's shell blocks hold, in order, besides setting PY.
-SET_DEMO = 'DEMO="$(mktemp -d)/demo_area"'
+SET_DEMO = 'DEMO="$(mktemp -d "${TMPDIR:-/tmp}/camsplit.XXXXXX")/demo_area"'
 MKDIR = 'mkdir -p "$DEMO/inputs"'
 SYNTH = '"$PY" camsplit.py synth --out "$DEMO/inputs/demo.mp4"'
 SPLIT = '"$PY" camsplit.py split --input "$DEMO/inputs/demo.mp4"'
@@ -312,9 +314,11 @@ class SampleRunTests(unittest.TestCase):
             demo = Path(tmp) / "demo_area"
             # The README's mkdir line, done here as mkdir -p would.
             Path(argv_of(MKDIR, demo)[0]).mkdir(parents=True)
-            cls.codes = [
-                _cli_case.run_main(argv_of(line, demo))[0] for line in (SYNTH, SPLIT)
-            ]
+            with mock.patch.object(cs_scratch, "LIVE_FSTAB", None):
+                cls.codes = [
+                    _cli_case.run_main(argv_of(line, demo))[0]
+                    for line in (SYNTH, SPLIT)
+                ]
             run = demo / RUN
             cls.plan = cs_plan.load_plan(run / "plan.json")
             with (run / "splits.csv").open(encoding="utf-8", newline="") as handle:

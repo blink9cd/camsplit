@@ -12,6 +12,7 @@ import argparse
 
 import cs_clean_cli
 import cs_compare_cli
+import cs_keep_cli
 
 
 def register_stage_commands[P: argparse.ArgumentParser](
@@ -20,3 +21,4 @@ def register_stage_commands[P: argparse.ArgumentParser](
     """Add every stage command; `tool_version` is recorded in each one's record."""
     cs_compare_cli.register(commands, tool_version=tool_version)
     cs_clean_cli.register(commands, tool_version=tool_version)
+    cs_keep_cli.register(commands, tool_version=tool_version)

@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import cs_scratch
 from cs_errors import InputChangedError, InputError, UsageError
 
 INPUTS_DIR_NAME = "inputs"
@@ -77,7 +78,7 @@ def find_area(path: Path) -> Path | None:
 
 
 def work_root(input_path: Path, explicit: Path | None) -> Path:
-    """The work folder: `explicit` if given, else `<area>/work`; UsageError if neither."""
+    """The work folder: `explicit`, else the scratch work area or `<area>/work`."""
     if explicit is not None:
         return explicit.resolve()
     area = find_area(input_path)
@@ -85,6 +86,9 @@ def work_root(input_path: Path, explicit: Path | None) -> Path:
         raise UsageError(
             f"{input_path} is not under an '{INPUTS_DIR_NAME}' folder: pass --work"
         )
+    routed = cs_scratch.default_work_dir(slug(area.name))
+    if routed is not None:
+        return routed.resolve()
     return area / WORK_DIR_NAME
 
 

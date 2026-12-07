@@ -2,8 +2,9 @@
 
 ffmpeg decodes the tape to small raw planes, and each sampled frame becomes one
 FrameFeatures (brightness, color, noise, and motion). These features are what the junk
-classifier reads to tell snow, blue, and black field junk from picture. The entry point
-assumes ffmpeg is on PATH.
+classifier reads to tell snow, blue, and black field junk from picture. The tape is
+opened through cs_probe.input_args, so only as a container camsplit accepts. The entry
+point assumes ffmpeg is on PATH.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from typing import Literal
 
 import numpy as np
 
+import cs_probe
 import cs_proc
 from cs_errors import UsageError
 from cs_types import FrameFeatures
@@ -57,7 +59,7 @@ def frame_argv(
     steps += [f"scale={width}:{height}:flags={scale_flags}", f"format={pix_fmt}"]
     # -an: only the picture is wanted, so ffmpeg never decodes the audio track.
     return [
-        ffmpeg, "-v", "error", "-i", cs_proc.ffmpeg_file(path),
+        ffmpeg, "-v", "error", *cs_probe.input_args(path), "-i", cs_proc.ffmpeg_file(path),
         "-an", "-vf", ",".join(steps),
         "-f", "rawvideo", "-pix_fmt", pix_fmt, "pipe:1",
     ]  # fmt: skip

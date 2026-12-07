@@ -28,6 +28,7 @@ import cs_locate
 import cs_plan
 import cs_probe
 import cs_report
+import cs_scratch
 import cs_signals
 from cs_types import (
     AudioSample,
@@ -198,5 +199,8 @@ def analyze_tape(
     )
     cs_plan.save_plan(run / PLAN_NAME, plan)
     stages.report(run, plan, tape)
+    cs_scratch.record_caches(
+        work, (run / CLOCK_SCRATCH.parts[0], run / cs_report.THUMBS_DIR)
+    )
     cs_area.confirm_unchanged(tape, before)
     return run

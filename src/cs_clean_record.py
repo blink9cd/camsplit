@@ -11,13 +11,11 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
-from cs_clean import CleanSettings, Deinterlace
+from cs_clean import AUDIO_BITRATE, AUDIO_CHAIN, CleanSettings, Deinterlace
 from cs_compare import IdetCounts, idet_verdict
 
 #: clean.json's layout version.
-SCHEMA = 1
-#: What every clip's audio went through: copied, never re-encoded.
-AUDIO = "copy"
+SCHEMA = 2
 
 
 @dataclass(frozen=True)
@@ -68,8 +66,15 @@ def _settings_doc(settings: CleanSettings) -> dict[str, object]:
         "denoise": settings.denoise,
         "crf": settings.crf,
         "preset": settings.preset,
-        "audio": AUDIO,
+        "audio": _audio_doc(settings),
     }
+
+
+def _audio_doc(settings: CleanSettings) -> dict[str, str | None]:
+    """What every clip's audio went through: copied, or filtered into AAC."""
+    if not settings.audio:
+        return {"codec": "copy", "filter": None, "bitrate": None}
+    return {"codec": "aac", "filter": AUDIO_CHAIN, "bitrate": AUDIO_BITRATE}
 
 
 def _idet_doc(counts: IdetCounts | None) -> dict[str, object] | None:

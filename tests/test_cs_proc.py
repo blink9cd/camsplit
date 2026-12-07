@@ -114,6 +114,9 @@ class FfmpegFileTests(unittest.TestCase):
 
 
 class StreamRawTests(unittest.TestCase):
+    def setUp(self) -> None:
+        _fakes.patch_windows_memory_limit(self)
+
     def test_yields_whole_frames_and_drops_partial_tail(self) -> None:
         code = "import sys; sys.stdout.buffer.write(b'abcdefg')"
         frames = list(cs_proc.stream_raw([sys.executable, "-c", code], 3, timeout=10))
@@ -139,14 +142,11 @@ class StreamRawTests(unittest.TestCase):
         self.assertTrue(message.endswith("END"))
 
     def test_the_wait_after_the_stream_ends_keeps_the_stated_bound(self) -> None:
-        # The child closes its stdout and lives on; with the watchdog silent, the wait
-        # for its exit must still end at the deadline, not a full timeout after the read.
+        # The child closes its stdout and lives on: the wait for its exit must still end
+        # at the deadline, not a full timeout after the read.
         code = "import os, time; os.close(1); time.sleep(30)"
         started = time.monotonic()
-        with (
-            mock.patch.object(cs_proc.threading, "Timer", _SilentTimer),
-            self.assertRaisesRegex(ProcessError, "timed out after 0.5 s"),
-        ):
+        with self.assertRaisesRegex(ProcessError, "timed out after 0.5 s"):
             list(cs_proc.stream_raw([sys.executable, "-c", code], 3, SHORT_TIMEOUT_S))
         self.assertLess(time.monotonic() - started, SHORT_TIMEOUT_S + SLACK_S)
 
@@ -192,6 +192,24 @@ class StreamRawTests(unittest.TestCase):
 
 
 class WatchedTests(unittest.TestCase):
+    def test_the_wait_keeps_the_stated_bound_with_the_watchdog_silent(self) -> None:
+        # The child closes its stdout and lives on; with the watchdog silent, the wait
+        # for its exit must still end at the deadline.
+        code = "import os, time; os.close(1); time.sleep(30)"
+        started = time.monotonic()
+        with mock.patch.object(cs_proc.threading, "Timer", _SilentTimer):
+            child = cs_proc.Watched(
+                [sys.executable, "-c", code],
+                SHORT_TIMEOUT_S,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+            )
+            child.wait()
+            child.reap()
+        with self.assertRaisesRegex(ProcessError, "timed out after 0.5 s"):
+            child.check()
+        self.assertLess(time.monotonic() - started, SHORT_TIMEOUT_S + SLACK_S)
+
     def test_reap_leaves_an_exited_child_alone(self) -> None:
         child = cs_proc.Watched(
             [sys.executable, "-c", "pass"],

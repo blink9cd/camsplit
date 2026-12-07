@@ -7,20 +7,22 @@ cleans each clip in name order: probe it, measure it with idet, choose whether t
 deinterlace it, run the chain into a part file clean created exclusively, probe the
 result against the source, confirm the source unchanged, and publish the result under
 the clip's own name through cs_publish, which never overwrites. Every pass reads the
-clip as mp4, whatever its content says. A clip that fails, camsplit's own errors and an
-OSError alike (a full disk, a refused permission), is recorded with a one-line reason
-naming files only, never a folder, its part file removed while it is still clean's, and
-the next one runs. clean.json is written last, and every clip is confirmed unchanged on
-every way out.
+clip as mp4, whatever its content says, under cs_probe's demuxer whitelist. A clip that
+fails, camsplit's own errors and an OSError alike (a full disk, a refused permission),
+is recorded with a one-line reason naming files only, never a folder, its part file
+removed while it is still clean's, and the next one runs. clean.json is written last,
+and every clip is confirmed unchanged on every way out.
 
-The entry point assumes ffmpeg and ffprobe are on PATH unless a test passes its own
-runner and prober.
+Every ffmpeg call runs under run_clean's memory bound, and every ffprobe read of a clip
+or its cleaned part under cs_compare_parts.run_compare's: it is the same command line as
+compare's clip probe. The entry point assumes ffmpeg and ffprobe are on PATH unless a
+test passes its own runner and prober.
 """
 
 from __future__ import annotations
 
-import functools
 import os
+import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +30,7 @@ from pathlib import Path
 import cs_area
 import cs_clean
 import cs_compare
+import cs_compare_parts
 import cs_probe
 import cs_proc
 from cs_clean import CleanSettings, Deinterlace
@@ -40,8 +43,14 @@ from cs_types import ProbeFacts
 type Prober = Callable[[Path], ProbeFacts]
 type Report = Callable[[ClipResult], None]
 
-#: How clean probes a clip and its cleaned part: as CLIP_DEMUXER, never as its content.
-CLIP_PROBER = functools.partial(cs_probe.probe, demuxer=cs_clean.CLIP_DEMUXER)
+#: The memory one clean ffmpeg call's process tree may use: far over what it needs, so
+#: only a runaway trips it. Measured on ffmpeg 9 over a 20 s 720x480 clip with the full
+#: chain (bwdif, the band, the chroma shift, hqdn3d): the encode at x264 medium with the
+#: audio copied peaked at 176 MiB plainly and 245 MiB under guard malloc, at veryslow
+#: with --audio's chain 277 / 398 MiB; the idet pass at 42 / 92 MiB. A clip larger than
+#: standard definition costs more; the bound leaves room for that without having been
+#: measured there.
+CLEAN_MEMORY_LIMIT = 4 << 30
 
 
 @dataclass(frozen=True)
@@ -63,6 +72,29 @@ class _Progress:
     idet: IdetCounts | None = None
     deinterlace: Deinterlace | None = None
     chain: str | None = None
+
+
+def run_clean(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run one clean ffmpeg call as cs_proc.run does, under its memory bound."""
+    return cs_proc.run_bounded(argv, timeout, memory_limit=CLEAN_MEMORY_LIMIT)
+
+
+#: The runners that start the real programs, so are given each program's path on PATH.
+_REAL_RUNNERS: tuple[cs_proc.Runner, ...] = (cs_proc.run, run_clean)
+
+
+def probe_clip(
+    path: Path, *, runner: cs_proc.Runner = cs_compare_parts.run_compare
+) -> ProbeFacts:
+    """How clean probes a clip and its cleaned part: as CLIP_DEMUXER, never as its content.
+
+    By default through compare's runner, whose bound and stress test cover this very
+    command line (compare's clip probe forces the same demuxer).
+    """
+    return cs_probe.probe(
+        path, runner=runner, demuxer=cs_clean.CLIP_DEMUXER,
+        ffprobe=cs_compare_parts.program("ffprobe", runner),
+    )  # fmt: skip
 
 
 def _ignore(_result: ClipResult) -> None:
@@ -90,8 +122,8 @@ def find_clips(clips_dir: Path) -> tuple[list[Path], list[Skipped]]:
 
 
 def _program(name: str, runner: cs_proc.Runner) -> str:
-    """The program `name` to run: its absolute path for the real runner, else its name."""
-    return cs_proc.require_tool(name) if runner is cs_proc.run else name
+    """The program `name` to run: its absolute path for a real runner, else its name."""
+    return cs_proc.require_tool(name) if runner in _REAL_RUNNERS else name
 
 
 def _make_part(part: Path) -> None:
@@ -143,7 +175,7 @@ def _encode(
     try:
         argv = cs_clean.encode_argv(job.ffmpeg, clip, chain, job.settings, part)
         job.runner(argv, cs_clean.run_timeout(facts.duration))
-        cs_clean.check_cleaned(facts, job.prober(part))
+        cs_clean.check_cleaned(facts, job.prober(part), audio=job.settings.audio)
         cs_area.confirm_unchanged(clip, before)
         # publish_file removes the part on every route, so from here the name may be
         # another program's: clean stops owning it before the handover.
@@ -222,8 +254,8 @@ def clean_clips(
     settings: CleanSettings,
     *,
     tool_version: str,
-    runner: cs_proc.Runner = cs_proc.run,
-    prober: Prober = CLIP_PROBER,
+    runner: cs_proc.Runner = run_clean,
+    prober: Prober = probe_clip,
     report: Report = _ignore,
 ) -> tuple[Path, CleanRun]:
     """Clean every clip in `clips_dir`; return the new folder and the run's record.

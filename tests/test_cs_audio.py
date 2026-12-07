@@ -22,6 +22,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
 import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_audio  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_probe  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_synth_write  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_junk import JunkConfig  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_synth import Segment  # noqa: E402 - import follows the sys.path bootstrap above
@@ -123,7 +124,8 @@ class StreamAudioTests(unittest.TestCase):
         argv, frame_bytes, timeout = calls[0]
         self.assertEqual(
             list(argv),
-            ["/x/ff", "-v", "error", "-i", "file:in.mp4", "-vn", "-ac", "1", "-ar", "8000",
+            ["/x/ff", "-v", "error", "-format_whitelist", cs_probe.FORMAT_WHITELIST, "-f", "mp4",
+             "-i", "file:in.mp4", "-vn", "-ac", "1", "-ar", "8000",
              "-f", "s16le", "pipe:1"],
         )  # fmt: skip
         self.assertEqual(frame_bytes, 1600)

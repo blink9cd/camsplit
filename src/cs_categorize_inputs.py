@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import cs_cut
+import cs_names
 import cs_plan
 import cs_signals
 from cs_categorize_types import ClipSource, TapeInputs
@@ -29,8 +30,8 @@ from cs_evaluate import natural_key
 PLAN_NAME, SIGNALS_NAME = "plan.json", "signals.json"
 #: Every splits file cut writes beside a plan: splits.csv, splits-2.csv, and so on.
 SPLITS_GLOB = f"{cs_cut.SPLITS_STEM}*{cs_cut.SPLITS_SUFFIX}"
-#: What a splits file cell's name may not hold: a path separator, or a climb out.
-_UNSAFE = ("/", "\\", "..")
+#: What a splits file cell's name may not hold: a path separator, climb out, or drive colon.
+_UNSAFE = ("/", "\\", "..", ":")
 #: Far more clips than any tape holds; a larger index is a damaged cell, not a clip.
 MAX_INDEX = 1_000_000
 #: The latest a span may end, in seconds: no tape is a week long, and the bound keeps
@@ -137,7 +138,8 @@ def read_splits(path: Path) -> tuple[SplitsRow, ...]:
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise InputError(f"cannot read splits file {path}: {exc}") from exc
+        text = cs_names.error_text(exc)
+        raise InputError(f"cannot read splits file {path}: {text}") from exc
     try:
         return parse_splits(text)
     except InputError as exc:

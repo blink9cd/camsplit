@@ -26,6 +26,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE.parent), str(_HERE)]
 import _fakes  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_glyphs  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_locate  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_probe  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_errors import (  # noqa: E402 - import follows the sys.path bootstrap above
     MissingToolError,
 )
@@ -417,7 +418,8 @@ class LocateStampTests(_fakes.FakeToolsCase):
         self.assertAlmostEqual(float(first[4]), cs_locate.sample_times(10.0, 30)[0], 3)
         self.assertEqual(
             first[5:],
-            ["-i", f"file:{TAPE}", "-frames:v", "1", "-pix_fmt", "gray",
+            ["-format_whitelist", cs_probe.FORMAT_WHITELIST, "-f", "mp4",
+             "-i", f"file:{TAPE}", "-frames:v", "1", "-pix_fmt", "gray",
              f"file:{self.scratch / 'locate_01.pgm'}"],
         )  # fmt: skip
         self.assertTrue((self.scratch / "locate_30.pgm").is_file())

@@ -31,7 +31,9 @@ class PackTest(unittest.TestCase):
         st.integers(1, 12),
         st.integers(0, 2**32 - 1),
     )
-    def test_fuzz_unpack(self, rows: int, cols: int, seed: int) -> None:
+    def test_unpack_restores_any_packed_picture(
+        self, rows: int, cols: int, seed: int
+    ) -> None:
         picture = np.random.default_rng(seed).random((rows, cols)) > 0.5
         back = cs_bits.unpack(cs_bits.pack(picture), (rows, cols))
         np.testing.assert_array_equal(back, picture)

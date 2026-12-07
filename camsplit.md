@@ -11,7 +11,9 @@ hand-made split of the same tape, a reviewed boundary list for it, or both;
 `categorize`, which sorts the cut clips into dated and undated folders by their date
 stamp and writes a text record beside each; `compare`, which renders an excerpt of a
 clip before and after each candidate cleanup filter, so the filters can be chosen by
-eye; and `clean`, which cleans every clip of a clips folder into a new folder beside it.
+eye; `clean`, which cleans every clip of a clips folder into a new folder beside it;
+and `keep`, which copies chosen outputs out of a work area without overwriting and marks
+the work area ready for retirement.
 
 ## Prerequisites
 
@@ -55,7 +57,9 @@ dependency is added for it.
 camsplit works in an **area**: a folder holding an `inputs` folder with the tapes, and a
 `work` folder it creates beside it. The area is the parent of the nearest folder named
 `inputs` above a tape, and every output of a tape goes under `work/<slug>/run-NN/` there
-(see *analyze* for the slug), or under `--work` when it is given:
+(see *analyze* for the slug), or under `--work` when it is given. `analyze` records each
+run's regenerable `.scratch` and `thumbs` folders in `<work>/.scratch-caches`, and `keep`
+writes `<work>/.scratch-done` after copying chosen outputs out:
 
 ```text
 <area>/
@@ -106,6 +110,7 @@ python camsplit.py evaluate --input area/inputs/tape.mp4 --truth area/reviewed/t
 python camsplit.py categorize --clips-dir area/work/tape/run-01/clips
 python camsplit.py compare --input area/inputs/tape.mp4 --start 60 --seconds 10
 python camsplit.py clean --clips-dir area/work/tape/run-01/clips
+python camsplit.py keep --work area/work --from categorized/run-01 --dest keepers
 ```
 
 Every argument is a named option, and `--help` shows each optional argument's default.
@@ -130,6 +135,8 @@ positional arguments:
     compare     render a clip's excerpt before and after each cleanup filter
     clean       clean every clip of a clips folder into a new clean folder
                 beside it
+    keep        copy chosen work outputs into a destination folder and retire
+                the work area
 
 options:
   -h, --help    show this help message and exit
@@ -218,6 +225,10 @@ made one underscore (`Family Tape 1.mp4` is `family_tape_1`), and `NN` is the ne
 folder inside an input folder is refused, and every tape's work folder is checked, and
 every program looked up, before any tape is read, so a usage error (exit 2) touches
 nothing.
+
+A tape named `.mp4`, in any case, is read as MP4 whatever its content says, so a `.mp4`
+that is really another container fails to open; any other tape is read as its
+content's format, within the demuxer whitelist (see *Folders*).
 
 The tapes are only read. Each is fingerprinted (size, modification time, SHA-256) before
 any stage runs and again after the last; a tape that changed fails. A tape that fails,
@@ -597,6 +608,9 @@ video and AAC audio, starting at the clip's `start` and lasting to its `end`. Th
 on the input side and the clip is re-encoded, so each cut lands on the frame. `start`
 and `end` already exclude the trims (`trim_head` and `trim_tail` record what was taken
 off); a hand-moved `start` or `end` is cut as written.
+A tape named `.mp4`, in any case, is read as MP4 whatever its content says, so a
+`.mp4` that is really another container fails the cut; any other tape is read as its
+content's format, within the demuxer whitelist (see *Folders*).
 
 Before anything is written, the plan's folder is checked against the tape's input folder
 (a plan inside one is refused, since the clips go beside it), the plan is validated, the
@@ -1027,13 +1041,17 @@ clips folder's nearest ancestor named `work`; with neither, the run exits 2.
 The clips are the `.mp4` files in the folder, taken in natural name order. Each is read
 as MP4 (`-f mp4`) by every frame grab and the audio extraction, whatever the file holds:
 a `.mp4` that is really an `ffconcat` script fails that read rather than pulling in a
-file `categorize` never listed. Every check
+file `categorize` never listed, and the demuxer whitelist every read carries (see
+*Folders*) stands behind it. Every check
 runs before any write: the folders and the files beside the plan, the settings, the
 programs and models, that no two folders hold clips of one tape, and that the run folder
 is not inside an input. Then each clip is done in tape order, and the next clip still
 runs when one fails. Each clip's line is printed as soon as it is done: `OK <clip> ->
 <copy> (<flags>)`, with the flags left out when none were raised, or `FAIL <clip>:
-<reason>`, then `<n> clips: <p> passed, <f> failed -> <run folder>`.
+<reason>`, then `<n> clips: <p> passed, <f> failed -> <run folder>`. A failed copy,
+link, folder, or text record's reason names files only, here and in `categorize.json`:
+every path under the clips folder, the run folder, the temporary folder, or the home
+folder is cut to the part below it.
 
 ### Options
 
@@ -1155,7 +1173,9 @@ cleans nothing; the clip is only read, fingerprinted first and confirmed unchang
 last. Run it on a clip under an area's `inputs` folder, or pass `--work`. A clip named
 `.mp4`, in any case, is read as MP4 (`-f mp4`) by its probe and every pass, whatever
 the file holds, so one that is really an `ffconcat` script fails rather than pulling in
-a file never named; a clip or tape in any other container is read by its content. With
+a file never named; a clip or tape in any other container is read by its content, but
+only as one of the containers camsplit accepts (the demuxer whitelist, see *Folders*),
+so an `ffconcat` script of any name fails the same way. With
 `--audio` it compares the clip's sound instead, with a pair of audio players per filter,
 so the audio filters can be chosen by ear (see *Comparing the sound*); everything up to
 that heading describes a picture run.
@@ -1658,7 +1678,8 @@ other kind of file. A folder that does not exist or holds no clip is refused wit
 cleaned copies go beside it. Every clip is read as MP4, its probe, `idet` pass and
 encode all forcing the demuxer (`-f mp4`) whatever the file holds: a `.mp4` that is
 really an `ffconcat` script, or any other format `ffmpeg` would recognize by its
-content, fails as a clip rather than pulling in a file `clean` never listed.
+content, fails as a clip rather than pulling in a file `clean` never listed. The demuxer
+whitelist every read carries (see *Folders*) stands behind the forced demuxer.
 
 ### The chain
 
@@ -1702,9 +1723,10 @@ clip's rate and length are unchanged.
 ### The encode
 
 The video is encoded as `cut` encodes a clip: H.264 at `--crf` (default 18, 0 to 51)
-and `--preset` (default `medium`), `yuv420p`, with `+faststart`. Every audio stream is
-copied as it is, packet for packet, so a transcript made from the cleaned clip hears
-the source; a clip with no audio cleans too. Each clip is encoded into a `.part.mp4`
+and `--preset` (default `medium`), `yuv420p`, with `+faststart`. Every audio stream
+comes through: copied as it is, packet for packet, so a transcript made from the
+cleaned clip hears the source, or with `--audio` filtered (*The audio*, below); a clip
+with no audio cleans too. Each clip is encoded into a `.part.mp4`
 that `clean` created empty and exclusively, then probed: it must have the source's
 width and height, sound when the source has it, and lie within one frame (plus 2 ms)
 of its length. The source is confirmed unchanged, and only then is the part published
@@ -1718,6 +1740,34 @@ removed while it is still `clean`'s, never after it is handed to be published, a
 next clip runs. A part name another program already holds fails the
 clip and is left as it is.
 
+### The audio
+
+`--audio` runs every audio stream of each clip through one fixed chain, in this order,
+and encodes it as AAC at 192k, the format and bitrate `cut` gives every clip, so a
+cleaned clip stays the size of its source and plays everywhere:
+
+```text
+highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm
+```
+
+An 80 Hz high-pass takes out rumble, `adeclip` repairs clipped peaks before the
+denoiser changes the waveform, a medium `afftdn` takes the tape hiss down, and
+`dynaudnorm` evens the volume last, so it lifts no noise already removed. The chain was
+chosen by ear on two real tapes, one filter at a time against the original and then as
+a whole, and holds the original's level. Hum notches, the declicker, lighter and
+stronger hiss removal, and `loudnorm` were heard and left out; `loudnorm` made the
+tapes about 13 to 22 dB louder, lifting the hiss with the voices. Every audio stream is
+filtered, never the first alone, so no clip comes out with two treatments. The chain is
+a plain flag, not text typed on the command line: a new chain is a code change with its
+tests, as the picture defaults are. To judge a chain before cleaning with it, run
+`compare --audio` on a moment of the tape (*compare*). The filtered clip is probed as a
+copied one is: sound when the source has it, and a length within one frame (plus
+2 ms) of the source's. One cost to know: `adeclip` slows steeply as more of the sound is
+clipped, so a clip whose audio is heavily overdriven can run past `clean`'s time bound and
+fail with `ffmpeg timed out`, its part file removed and the other clips still run. Real
+tapes ran the chain at under 0.2 times real time; saturated test audio ran up to 16
+times.
+
 ### The folder it writes
 
 A run claims a new `clean` folder beside the clips folder, the next free `clean-2`,
@@ -1728,11 +1778,12 @@ last:
 
 ```json
 {
-  "schema": 1,
+  "schema": 2,
   "tool_version": "0.1.0",
   "source": "clips",
   "settings": {"deinterlace": "auto", "band_lines": 8, "chroma_shift": 4,
-               "denoise": "light", "crf": 18, "preset": "medium", "audio": "copy"},
+               "denoise": "light", "crf": 18, "preset": "medium",
+               "audio": {"codec": "copy", "filter": null, "bitrate": null}},
   "clips": [
     {"file": "<slug>_clip01.mp4", "status": "OK", "reason": null,
      "idet": {"tff": 3, "bff": 2810, "progressive": 40, "undetermined": 61,
@@ -1744,7 +1795,10 @@ last:
 }
 ```
 
-`source` is the clips folder's name. A failed clip has `"status": "FAIL"` and its
+`source` is the clips folder's name. `settings.audio` is the copy shown, or, with
+`--audio`,
+`{"codec": "aac", "filter": "highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm", "bitrate": "192k"}`.
+A failed clip has `"status": "FAIL"` and its
 `reason`; its `idet`, `deinterlace` and `filter` are whatever was known when it failed,
 each null before then.
 
@@ -1768,13 +1822,13 @@ clips folder exits 2. The `clean --help` output:
 usage: camsplit.py clean [-h] --clips-dir DIR [--deinterlace {auto,on,off}]
                          [--band-lines LINES] [--chroma-shift PIXELS]
                          [--denoise {light,none}] [--crf CRF]
-                         [--preset PRESET]
+                         [--preset PRESET] [--audio]
 
 Clean each clip of a clips folder: deinterlace it when idet reads it
 interlaced, mask the head-switching band along the bottom, shift the chroma
 left, and take the grain down, re-encoding the video and copying the audio
-unchanged. The clips are only read; a clip that fails is reported and the rest
-still run.
+unchanged unless --audio asks for the chosen audio chain. The clips are only
+read; a clip that fails is reported and the rest still run.
 
 options:
   -h, --help            show this help message and exit
@@ -1794,6 +1848,10 @@ options:
                         (default: 18)
   --preset PRESET       x264 speed preset, ultrafast to placebo: slower packs
                         smaller (default: medium)
+  --audio               filter every audio stream through the chosen chain
+                        (highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm) into
+                        AAC at 192k; omitted, the audio is copied unchanged
+                        (default: False)
 
 Prerequisites: ffmpeg, built with libx264, and ffprobe on PATH; clean exits 2
 naming a missing one. The cleaned clips keep their names, in a new clean
@@ -1801,40 +1859,110 @@ folder beside the clips folder (clean-2 when clean is taken), with clean.json
 beside them. Exits 1 when any clip failed or changed during the run.
 ```
 
+## keep
+
+`keep` copies one or more chosen clip, categorized, or run files or folders out of a
+camsplit `--work` area into `--dest`, preserving each `--from` path's relative structure
+under `--work`, and then writes `.scratch-done` atomically at `--work`'s root so the work
+area may be retired once idle. Pass `--no-retire` to copy without writing `.scratch-done`.
+
+Every check runs before any folder is created or any file is copied: `--work` must be an
+existing non-symlink folder; `--dest` must not be a symlink, an existing file, inside
+`--work`, or inside an `inputs` folder; every `--from` path must exist inside `--work`
+with no `..` escape and no symlink anywhere along the path or inside a copied folder; and
+no target file may already exist in `--dest`. If any target already exists, `keep` exits
+2 without copying anything or writing `.scratch-done`. Each file is published through the
+same never-overwrite route as every other camsplit output, so a concurrent writer cannot
+be overwritten either.
+
+The `keep --help` output:
+
+```text
+usage: camsplit.py keep [-h] --work DIR --from PATH --dest DIR [--no-retire]
+
+Copy one or more chosen clip, categorized, or run files or folders out of a
+camsplit work area into a destination folder, preserving their relative paths
+under --work. Refuses before writing anything if any target file already
+exists or if any source escapes --work or follows a symlink.
+
+options:
+  -h, --help   show this help message and exit
+  --work DIR   root of the camsplit work area
+  --from PATH  chosen file or folder inside --work to keep; repeat for more
+  --dest DIR   destination folder where keepers are copied
+  --no-retire  copy keepers without writing .scratch-done at --work's root
+               (default: False)
+
+Prerequisites: none beyond Python. On success, writes .scratch-done at
+--work's root so the work area may be retired once idle; pass --no-retire to
+skip writing the marker.
+```
+
 ## Folders
 
 - `src/`: the modules every command shares. `cs_types.py` holds the frozen records one
   stage hands the next, `cs_errors.py` the error classes and their exit codes, and
   `cs_proc.py` every subprocess call, each under a timeout, and `ffmpeg_file`, which
-  hands every path to `ffmpeg` and `ffprobe` as a `file:` URL, input or output, so a tape
-  named `-x.mp4` or `concat:x.mp4` is read as the file it is, never as an option or
+  hands every path to `ffmpeg` and `ffprobe` as a `file:` URL, input or output, so a
+  tape named `-x.mp4` or `concat:x.mp4` is read as the file it is, never as an option or
   another protocol. `cs_cuts.py` gives PySceneDetect the tape's absolute path for the
-  same reason, since OpenCV reads its own input name. `cs_probe.py` reads an
-  input's facts from `ffprobe`. `cs_synth.py` describes synthetic tapes (frames,
-  audio, and ground truth) from a recipe `cs_recipe.py` parses out of `--recipe`, and
-  `cs_synth_write.py` encodes one through `ffmpeg` and publishes it with its truth.
-  `cs_analyze.py` runs one tape through every detector and `cs_decide.py`, and writes
-  its run folder; each stage is a seam the tests replace. `cs_signals.py` writes and
-  reads a run's `signals.json`, and `cs_replan.py` decides again from one. `cs_cut.py` encodes, confirms
-  and publishes a plan's clips and its `splits.csv`. `cs_evaluate.py` locates hand clips
-  in a tape and scores a plan against them, `cs_truth.py` reads a reviewed boundary list
-  and scores a plan by it, `cs_match.py` holds the one-to-one pairing both use, and
-  `cs_commands.py` holds every command's runner and help epilog, and the dispatch that
-  `camsplit.py` hands the parsed command to (the parser and its options stay in
-  `camsplit.py`, but for the stage commands'); `cs_stdio_path.py` finds the shared UTF-8 stdio library for it.
+  same reason, since OpenCV reads its own input name. `cs_probe.py` reads an input's
+  facts from `ffprobe`, and its `input_args` gives every `ffmpeg` and `ffprobe` read of
+  a tape or clip, by every command, its input flags: the demuxer whitelist
+  `FORMAT_WHITELIST`, the demuxers of the containers camsplit accepts
+  (`-format_whitelist mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi,mpeg,mpegts,dv`), and
+  `-f mp4` for a file named `.mp4`. Unwhitelisted,
+  `ffmpeg` reads a file as whatever format its content says, so a tape of any name that
+  is really an `ffconcat` script would read the files it lists; under the whitelist it
+  fails to open ("Format not on whitelist"). The cut detectors read the tape through
+  PySceneDetect, whose OpenCV opens it with its own bundled FFmpeg, which never sees
+  those flags, so `cs_opencv_open.py`, which opens every video a detector reads, sets
+  `OPENCV_FFMPEG_CAPTURE_OPTIONS` to
+  `format_whitelist;` and the same list for the detector's pass (`opencv_whitelisted`),
+  and OpenCV's FFmpeg backend refuses an `ffconcat` script too. That option binds only
+  the FFmpeg backend: PySceneDetect opens with `CAP_ANY`, so when FFmpeg refuses a file
+  OpenCV tries its other backends, and its image reader would open a PNG named
+  `still.mkv`, or `tape001.mkv` beside `tape002.mkv` as a numbered sequence, opening
+  every numbered sibling (a FIFO among them would block the open for good). So both
+  detectors first open the file through FFmpeg alone (`require_ffmpeg_open`) and refuse
+  it, "FFmpeg cannot open it as a video", before any other backend sees it; as a
+  backstop for a file swapped between the two opens they read only a capture OpenCV
+  opened through its FFmpeg backend (`ffmpeg_backend_only`) and refuse any other
+  before a frame is decoded; the
+  `scenedetect` detector opens and runs its video the way `scenedetect.detect` does, so
+  the check covers it as well. The `.wav` files `compare --audio` writes and reads back
+  are its own, and are read as `-f wav`, outside the whitelist.
+  `tests/test_cs_input_reads_scan.py` fails when an input under `src/` is opened without
+  `input_args` ahead of it, after the input before it; a literal holding a `-show_`
+  flag, `-count_frames`, `-count_packets` or `-read_intervals` is an `ffprobe` call; a
+  file whose preceding flag cannot be read (a parameter, a call) is flagged; and each
+  allowlisted function names how many reads it covers. `cs_synth.py` describes synthetic tapes (frames, audio, and ground
+  truth) from a recipe `cs_recipe.py` parses out of `--recipe`, and `cs_synth_write.py`
+  encodes one through `ffmpeg` and publishes it with its truth. `cs_analyze.py` runs one
+  tape through every detector and `cs_decide.py`, and writes its run folder; each stage
+  is a seam the tests replace. `cs_signals.py` writes and reads a run's `signals.json`,
+  and `cs_replan.py` decides again from one. `cs_cut.py` encodes, confirms and publishes
+  a plan's clips and its `splits.csv`. `cs_evaluate.py` locates hand clips in a tape and
+  scores a plan against them, `cs_truth.py` reads a reviewed boundary list and scores a
+  plan by it, `cs_match.py` holds the one-to-one pairing both use, and `cs_commands.py`
+  holds every command's runner and help epilog, and the dispatch that `camsplit.py`
+  hands the parsed command to (the parser and its options stay in `camsplit.py`, but for
+  the stage commands'); `cs_stdio_path.py` finds the shared UTF-8 stdio library for it.
   `cs_categorize.py` runs `categorize`: `cs_categorize_inputs.py` finds its inputs,
+  `cs_categorize_place.py` copies or links each clip, publishes its text record, and
+  gives each read its own scratch folder,
   `cs_vote.py` votes each date, `cs_titles.py` reads the title overlay, `cs_transcribe.py`
   makes the transcript, and `cs_clip_txt.py` renders the text record;
   `cs_categorize_record.py` holds its settings and `categorize.json`, and
   `cs_categorize_cli.py` registers the command.
-  `compare` keeps to modules of its own: `cs_compare_variants.py`
-  holds the built-in variants, picture and audio, and parses and validates `--variants`
-  and `--baseline` against the run's filter allowlist; `cs_compare_baseline.py` builds the pass measuring the
-  picture after a baseline and reads it; `cs_compare.py` works out the excerpt, the still picks, the idet verdict,
-  the one-line failure reasons, the checks on each rendered video, and every `ffmpeg`
-  and `ffprobe` argv, all pure; `cs_compare_page.py` writes
-  `compare.json` and `compare.html`; `cs_compare_parts.py` holds what both kinds of run
-  share, the part files, their publishing, and the claimed folder; and
+  `compare` keeps to modules of its own: `cs_compare_variants.py` holds the built-in
+  variants, picture and audio, and parses and validates `--variants` and `--baseline`
+  against the run's filter allowlist; `cs_compare_baseline.py` builds the pass measuring
+  the picture after a baseline and reads it; `cs_compare.py` works out the excerpt, the
+  still picks, the idet verdict, the one-line failure reasons, the checks on each
+  rendered video, and every `ffmpeg` and `ffprobe` argv, all pure; `cs_compare_page.py`
+  writes `compare.json` and `compare.html`; `cs_compare_parts.py` holds what both kinds
+  of run share, the part files, their publishing, and the claimed folder; and
   `cs_compare_cli.py` holds the command's parser, its runner, and the picture run
   itself. An audio run has three more: `cs_compare_audio.py` works out the audio
   excerpt, reads the stream, length and level probes, checks each file's length, and
@@ -2266,9 +2394,13 @@ the README's commands up to `categorize`. The aging and `compare` lines it check
 text and parses, without running them, since `compare` renders every built-in filter.
 
 `samples/clean.md` carries on from that run: it ages a copy of each demo clip the same
-way and runs `clean` over them, showing the lines it prints. `tests/test_cs_clean_samples.py`
-checks its lines as text and parses its `clean` line; the live clean suite runs `clean`
-itself.
+way and runs `clean` over them, then again with `--audio`, showing the lines each run
+prints. `tests/test_cs_clean_samples.py` checks its lines as text and parses its two
+`clean` lines; the live clean suite runs `clean` itself.
+`tests/test_cs_samples_paths.py` reads every shell command line of every
+`samples/*.md` and checks that each relative path it names exists in the folder the lines
+run from, the root of the repository that holds camsplit, whether that is a larger
+repository or camsplit's own. Its module docstring states which tokens count as paths.
 
 ## Tests
 
@@ -2281,6 +2413,31 @@ into one run. Each shared library camsplit imports has one test file of its own 
 it, which runs that library's whole suite the same way. The unit suites fake every program on `PATH` through `tests/_fakes.py`. The live suites, which
 render synthetic tapes and run the real `ffmpeg`, `ffprobe`, and `tesseract`, skip when
 the programs they need are missing; the samples suite is one of them.
+
+**Native-tool stress.** The calls that hand a program input camsplit did not make run
+under a memory bound as well as a timeout, through `cs_proc.run_bounded`: `tesseract`
+reading the stamp's line images (`cs_clock.OCR_MEMORY_LIMIT`) and a clip's frames for
+its title (`cs_titles.OCR_MEMORY_LIMIT`), the title read's `ffmpeg` frame grab
+(`cs_titles.FRAME_MEMORY_LIMIT`), the transcript's `ffmpeg` extract and
+`whisper-cli` (`cs_transcribe.EXTRACT_MEMORY_LIMIT` and `WHISPER_MEMORY_LIMIT`), every
+`ffmpeg` and `ffprobe` call of a picture `compare`, whose default runner is
+`cs_compare_parts.run_compare` (`COMPARE_MEMORY_LIMIT`), with the clip probe of both
+kinds of `compare` and of `clean`, the rest of `compare --audio`'s, through
+`cs_compare_parts.run_compare_audio` (`COMPARE_AUDIO_MEMORY_LIMIT`), and `clean`'s
+`ffmpeg` calls, through `cs_clean_run.run_clean` (`CLEAN_MEMORY_LIMIT`). The raw stream
+`ffmpeg` decodes a whole tape into, its feature and stamp planes and its sound, is read
+as it comes through `bounded_run`'s streaming entry point, under
+`cs_proc.STREAM_MEMORY_LIMIT`. Past its bound a program's whole process tree is killed,
+and the run fails as a timed-out one does, naming the bound. Each bound's comment
+records the footprint it was set from, measured plainly and under macOS guard malloc.
+The bound is watched on macOS and Linux only: on Windows each
+bounded call is refused before it starts, and is reported as its program's failure.
+There every tape's analysis fails, since it streams the tape's frames and sound;
+`compare`, `compare --audio`, and `clean` cannot run, the clock-stamp reading and the
+transcript fail, and every title read is recorded as failed.
+
+Each bounded call is stress-tested under guard malloc over malformed synthetic inputs
+where camsplit is developed; that stress harness and its tests are not shipped here.
 
 ## Limitations
 

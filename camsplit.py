@@ -1,14 +1,11 @@
 """camsplit: split a long home-video tape into standalone clips at every camera stop.
 
-Offline: every program it runs (ffmpeg, ffprobe, tesseract) and every library it uses
-works on this machine alone. Commands: ``synth`` writes a synthetic test tape,
-``analyze`` finds each tape's recordings and writes its signals, plan, and review page,
-``replan`` decides again from a run's saved signals, ``cut``
-encodes one clip per recording a plan names, ``split`` runs analyze then cut, and
-``evaluate`` scores a plan against a hand-made split of the same tape, a
-reviewed boundary list for it, or both. Each is added through a ``register_<command>``
-function below, which adds its options; each command's help text, the runners behind
-them and the dispatch are in src/cs_commands.py.
+Offline: every program it runs (ffmpeg, ffprobe, tesseract, whisper-cli) and every library
+it uses works on this machine alone. Commands: ``synth``, ``analyze``, ``replan``, ``cut``,
+``split``, ``evaluate``, ``categorize``, ``compare``, ``clean``, and ``keep``. The first
+six register through ``register_<command>`` below (with help, runners, and dispatch in
+src/cs_commands.py); ``categorize`` registers through src/cs_categorize_cli.py, and
+``compare``, ``clean``, and ``keep`` through src/cs_stage_commands.py.
 
 Exit codes: 0 success; 1 a run failed (a program it ran failed or timed out, an input changed
 during the run, or ``evaluate`` found the recall below ``--min-recall``); 2 a usage
@@ -23,7 +20,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-__version__ = "0.1.0"
+__version__ = "0.3.0"
 
 # This project's modules live in src/, which is not what a script's sys.path[0] points
 # at (that is this file's own directory). Inserted unconditionally: the suites insert

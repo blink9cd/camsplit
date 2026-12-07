@@ -321,6 +321,18 @@ def library_content_vals(video: Path) -> list[float]:
     return [stats.get_metrics(t, ["content_val"])[0] for t in range(1, count)]
 
 
+def library_detect(video: Path) -> list[float]:
+    """Each scene start past the first, as scenedetect.detect finds them at the defaults."""
+    import scenedetect
+
+    detector = scenedetect.AdaptiveDetector(
+        adaptive_threshold=cs_cuts.DEFAULT_CUT_THRESHOLD,
+        min_scene_len=cs_cuts.MIN_SCENE_LEN,
+    )
+    scenes = scenedetect.detect(str(video), detector)
+    return [float(start.seconds) for start, _ in scenes[1:]]
+
+
 def fresh_skip_scores(video: Path) -> list[float]:
     """For each frame t inside the tape, a fresh ContentDetector's score of frame t+1
     against frame t-1, its first frame: the skip score the pair seam must give at t.
@@ -360,6 +372,8 @@ class PairCutsLiveTests(unittest.TestCase):
 
     # Each detector's cut times, in seconds: the shipped one, pairs, and pairs' single half.
     shipped: list[float]
+    # The shipped detector's cut times as scenedetect.detect finds them.
+    detected: list[float]
     pairs: list[float]
     single: list[float]
     # The pair seam's own pass, and the library's scores to check it against.
@@ -373,6 +387,7 @@ class PairCutsLiveTests(unittest.TestCase):
             out = Path(tmp) / "demo.mp4"
             cs_synth_write.write_tape(out, cs_synth.DEFAULT_RECIPE, width=W, height=H)
             cls.shipped = [c.t for c in cs_cuts.SceneDetectCuts().detect(out)]
+            cls.detected = library_detect(out)
             cls.pairs = [c.t for c in cs_cuts.PairCuts().detect(out)]
             # The pair rule turned off: no pair ratio reaches past the 255 cap.
             single = cs_cuts.PairCuts(pair_threshold=math.inf)
@@ -434,6 +449,10 @@ class PairCutsLiveTests(unittest.TestCase):
         self.assertTrue(
             all(v is math.nan for t, v in enumerate(motion) if t not in found)
         )
+
+    def test_the_shipped_detector_finds_what_scenedetect_detect_finds(self) -> None:
+        self.assertTrue(self.detected)
+        self.assertEqual(self.shipped, self.detected)
 
     def test_the_single_frame_half_agrees_with_the_shipped_detector(self) -> None:
         self.assertTrue(self.shipped)

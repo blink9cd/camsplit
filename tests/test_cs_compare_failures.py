@@ -132,8 +132,8 @@ class ReasonPathTests(CompareCase):
         self.assertEqual(
             [r.reason for r in results],
             ["ffmpeg exited 1: Tape One.mp4: Invalid data",
-             "stills/shake_01.part.png is taken by another program; it is left as "
-             "it is"],
+             f"{Path('stills/shake_01.part.png')} is taken by another program; it is "
+             "left as it is"],
         )  # fmt: skip
         page = (folder / "compare.json").read_text(encoding="utf-8")
         for path in (str(self.tmp), str(self.tmp.resolve())):
@@ -196,7 +196,8 @@ class DiskErrorTests(CompareCase):
             folder, results = self._compare()
         self.assertEqual([r.ok for r in results], [False, True])
         self.assertEqual(
-            results[0].reason, "[Errno 28] No space left on device: 'videos/soft.mp4'"
+            results[0].reason,
+            f"[Errno 28] No space left on device: '{Path('videos/soft.mp4')}'",
         )
         self.assertIn("compare.json", folder_files(folder))
 

@@ -133,7 +133,7 @@ class CategorizeCliTests(fx.CategorizeCase):
         self.assertTrue((self.run_dir / "categorize.json").is_file())
 
     def test_no_transcript_needs_neither_whisper_nor_its_models(self) -> None:
-        (self.bin / "whisper-cli").unlink()
+        self._remove_fake("whisper-cli")
         self.model.unlink()
         code, _out, err = self.run_categorize("--no-transcript")
         self.assertEqual(code, 0, err)
@@ -161,7 +161,7 @@ class CategorizeCliTests(fx.CategorizeCase):
 
     def test_each_missing_program_exits_2_naming_it(self) -> None:
         for tool in fx.TOOLS:
-            path = self.bin / tool
+            path = fx.fake_tool_path(self.bin, tool)
             body = path.read_bytes()
             path.unlink()
             self.assertIn(tool, self.assert_refused())

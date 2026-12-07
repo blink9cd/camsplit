@@ -335,7 +335,7 @@ class FailingVariantTests(AudioCase):
         self.assertEqual([r.ok for r in results], [False, True])
         self.assertEqual(
             results[0].reason,
-            "audio/hp.part.wav is taken by another program; it is left as it is",
+            f"{Path('audio/hp.part.wav')} is taken by another program; it is left as it is",
         )
         self.assertEqual(held.read_bytes(), b"changed")
         self.assertEqual(
@@ -402,7 +402,8 @@ class DiskErrorTests(AudioCase):
             folder, results = self._run()
         self.assertEqual([r.ok for r in results], [False, True])
         self.assertEqual(
-            results[0].reason, "[Errno 28] No space left on device: 'audio/hp.wav'"
+            results[0].reason,
+            f"[Errno 28] No space left on device: '{Path('audio/hp.wav')}'",
         )
         self.assertIn("compare.json", folder_files(folder))
 

@@ -14,6 +14,8 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
 import _fuzz_profile  # noqa: E402, F401 - loads the deterministic Hypothesis profile
 import cs_clean  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_clean import CleanSettings, Deinterlace  # noqa: E402 - same bootstrap
+import cs_compare_variants  # noqa: E402 - same bootstrap
+import cs_cut  # noqa: E402 - same bootstrap
 from cs_compare import IdetCounts  # noqa: E402 - same bootstrap
 from cs_errors import ProcessError, UsageError  # noqa: E402 - same bootstrap
 from cs_types import ProbeFacts  # noqa: E402 - same bootstrap
@@ -227,9 +229,47 @@ class ArgvTests(unittest.TestCase):
             self.assertIn(piece, joined)
         self.assertNotIn("aac", argv)
 
+    def _argv(self, settings: CleanSettings) -> list[str]:
+        return cs_clean.encode_argv(
+            "ffmpeg", Path("c.mp4"), "null", settings, Path("o.part.mp4")
+        )
+
+    def test_audio_chain_is_the_owners_chain(self) -> None:
+        self.assertEqual(
+            cs_clean.AUDIO_CHAIN, "highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm"
+        )
+
+    def test_audio_bitrate_matches_cut(self) -> None:
+        self.assertEqual(cs_clean.AUDIO_BITRATE, cs_cut.EncodeSettings().audio_bitrate)
+
+    def test_audio_chain_passes_compare_audio_rules(self) -> None:
+        # A later edit must not slip in a filter compare --audio would refuse.
+        cs_compare_variants.parse_baseline(
+            cs_clean.AUDIO_CHAIN, cs_compare_variants.AUDIO_RULES
+        )
+
+    def test_encode_filters_audio_when_asked(self) -> None:
+        argv = self._argv(cs_clean.CleanSettings(audio=True))
+        joined = " ".join(argv)
+        self.assertIn("-af " + cs_clean.AUDIO_CHAIN, joined)
+        self.assertIn("-c:a aac -b:a 192k", joined)
+        self.assertNotIn("-c:a copy", joined)
+        self.assertIn("-map 0:a?", joined)  # every audio stream, not only the first
+
+    def test_encode_copies_audio_by_default(self) -> None:
+        argv = self._argv(cs_clean.CleanSettings())
+        self.assertIn("-c:a copy", " ".join(argv))
+        self.assertNotIn("-af", argv)
+
     def test_the_timeout_grows_with_the_clip(self) -> None:
         self.assertEqual(cs_clean.run_timeout(0.0), cs_clean.TIMEOUT_BASE_S)
         self.assertGreater(cs_clean.run_timeout(600.0), cs_clean.run_timeout(10.0))
+
+    def test_the_timeout_is_capped_for_a_huge_claimed_duration(self) -> None:
+        self.assertEqual(cs_clean.run_timeout(1e9), cs_clean.TIMEOUT_MAX_S)
+        self.assertEqual(cs_clean.run_timeout(float("inf")), cs_clean.TIMEOUT_MAX_S)
+        self.assertEqual(cs_clean.run_timeout(-5.0), cs_clean.TIMEOUT_BASE_S)
+        self.assertEqual(cs_clean.run_timeout(float("nan")), cs_clean.TIMEOUT_BASE_S)
 
 
 class CheckTests(unittest.TestCase):
@@ -255,6 +295,57 @@ class CheckTests(unittest.TestCase):
     def test_a_silent_source_may_clean_silent(self) -> None:
         silent = ProbeFacts(10.0, 30.0, 720, 480, has_audio=False)
         cs_clean.check_cleaned(silent, silent)
+        cs_clean.check_cleaned(silent, silent, audio=True)
+
+    def test_under_audio_each_audio_stream_must_keep_its_length(self) -> None:
+        two = ProbeFacts(
+            10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0, 9.5)
+        )
+        within = ProbeFacts(
+            10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.08, 9.42)
+        )
+        cs_clean.check_cleaned(two, within, audio=True)
+        bad_cases = (
+            (
+                ProbeFacts(
+                    10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0, 4.5)
+                ),
+                "audio stream 1 lasts 4.500 s, not the source's 9.500 s",
+            ),
+            (
+                ProbeFacts(
+                    10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0,)
+                ),
+                "1 audio stream(s), not the source's 2",
+            ),
+            (
+                ProbeFacts(
+                    10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0, None)
+                ),
+                "audio stream 1 has no duration",
+            ),
+        )
+        for cleaned, words in bad_cases:
+            with self.subTest(words=words), self.assertRaises(ProcessError) as e:
+                cs_clean.check_cleaned(two, cleaned, audio=True)
+            self.assertIn(words, str(e.exception))
+        unknown_source = ProbeFacts(
+            10.0, 30.0, 720, 480, has_audio=True, audio_durations=(None,)
+        )
+        known_cleaned = ProbeFacts(
+            10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0,)
+        )
+        with self.assertRaisesRegex(ProcessError, "audio stream 0 has no duration"):
+            cs_clean.check_cleaned(unknown_source, known_cleaned, audio=True)
+
+    def test_without_audio_flag_stream_durations_are_not_checked(self) -> None:
+        source = ProbeFacts(
+            10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0,)
+        )
+        short_audio = ProbeFacts(
+            10.0, 30.0, 720, 480, has_audio=True, audio_durations=(4.0,)
+        )
+        cs_clean.check_cleaned(source, short_audio)
 
     def test_a_band_as_tall_as_the_picture_is_refused(self) -> None:
         cs_clean.check_band_fits(CleanSettings(band_lines=64), SOURCE)

@@ -20,6 +20,7 @@ import camsplit  # noqa: E402 - same bootstrap
 import cs_analyze  # noqa: E402 - same bootstrap
 import cs_area  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
+import cs_scratch  # noqa: E402 - same bootstrap
 from cs_errors import InputError  # noqa: E402 - same bootstrap
 
 #: Every program analyze looks up, each faked on PATH by AnalyzeCliCase.
@@ -27,9 +28,13 @@ TOOLS = ("ffmpeg", "ffprobe", "tesseract")
 
 
 def run_main(argv: list[str]) -> tuple[int, str, str]:
-    """Run camsplit.main(argv); return its exit code, stdout, and stderr."""
+    """Run camsplit.main(argv) isolated from the host fstab; return code, stdout, stderr."""
     out, err = io.StringIO(), io.StringIO()
-    with redirect_stdout(out), redirect_stderr(err):
+    with (
+        mock.patch.object(cs_scratch, "LIVE_FSTAB", None),
+        redirect_stdout(out),
+        redirect_stderr(err),
+    ):
         code = camsplit.main(argv)
     return code, out.getvalue(), err.getvalue()
 

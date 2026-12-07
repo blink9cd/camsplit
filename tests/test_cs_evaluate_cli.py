@@ -24,6 +24,7 @@ import cs_area  # noqa: E402 - same bootstrap
 import cs_cut  # noqa: E402 - same bootstrap
 import cs_evaluate  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
+import cs_scratch  # noqa: E402 - same bootstrap
 import cs_synth  # noqa: E402 - same bootstrap
 import cs_synth_write  # noqa: E402 - same bootstrap
 from cs_errors import InputChangedError  # noqa: E402 - same bootstrap
@@ -154,7 +155,7 @@ class EvaluateCliTests(EvaluateCliCase):
         self.assertEqual(self.calls, [])
 
     def test_a_missing_ffprobe_exits_2_naming_it(self) -> None:
-        (self.bin / "ffprobe").unlink()
+        self._remove_fake("ffprobe")
         code, _, err = self.run_evaluate()
         self.assertEqual(code, 2)
         self.assertIn("ffprobe", err)
@@ -264,7 +265,10 @@ class EvaluateLiveTests(unittest.TestCase):
             cs_synth_write.write_tape(
                 tape, cs_synth.DEFAULT_RECIPE, width=720, height=480
             )
-            with redirect_stdout(io.StringIO()):
+            with (
+                mock.patch.object(cs_scratch, "LIVE_FSTAB", None),
+                redirect_stdout(io.StringIO()),
+            ):
                 camsplit.main(["analyze", "--input", str(tape)])
             plan_path = area / "work" / "demo" / "run-01" / "plan.json"
             hand = cls._cut_by_hand(tape, plan_path, Path(tmp) / "handwork")

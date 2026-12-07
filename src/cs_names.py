@@ -7,7 +7,9 @@ leaving each file's name. A file name is the user's to choose and may hold any c
 but `/` and NUL, a line break or a terminal's escape among them, so a name printed as it
 is could forge a line of the command's own output; `printable` escapes every such
 character. A stderr tail cut to its last characters can begin partway through a path,
-which `drop_cut_start` and `drop_cut_path` keep out of a reason. All are pure.
+which `drop_cut_start` and `drop_cut_path` keep out of a reason. str(OSError) shows a
+file name as its repr, escaped, so `error_text` spells it as it is for hide_folders to
+find. All are pure.
 """
 
 from __future__ import annotations
@@ -38,6 +40,9 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 _SPELLINGS_KEPT = 16
 # The `[name @ 0x...] ` context prefixes ffmpeg puts before a log line, one or more.
 _LOG_CONTEXT = re.compile(r"(?:\[[^\]]*\]\s*)+")
+# Path separators recognized in tool output: POSIX `/` always, plus `os.sep` on Windows.
+_SEPS = frozenset(("/", os.sep))
+_SEP_RE = "[" + "".join(re.escape(s) for s in sorted(_SEPS)) + "]"
 
 
 def _escape(found: re.Match[str]) -> str:
@@ -58,7 +63,7 @@ def _cut(text: str, folder: str) -> str:
     The `file:` form ffmpeg is handed each path in goes with it.
     """
     prefix = f"(?:{re.escape(FILE_PROTOCOL)})?{re.escape(folder)}"
-    text = re.sub(prefix + re.escape(os.sep), "", text)
+    text = re.sub(prefix + _SEP_RE, "", text)
     return re.sub(prefix, lambda _m: Path(folder).name, text)
 
 
@@ -75,6 +80,41 @@ def hide_folders(text: str, folders: Sequence[Path]) -> str:
     while any(folder in text for folder in hidden):
         for folder in hidden:
             text = _cut(text, folder)
+    return text
+
+
+def _quoted(name: object) -> str:
+    """A file name of an OSError as str(OSError) puts it, but spelled as it is.
+
+    A bytes name is decoded as the file system spells it (os.fsdecode), so it reads as
+    its str would; any other name that is not a str (a descriptor) keeps its repr.
+    """
+    if isinstance(name, bytes):
+        raw = name
+        try:
+            name = os.fsdecode(raw)
+        except (
+            UnicodeDecodeError
+        ):  # pragma: no cover - Windows fsdecode is strict UTF-8
+            name = raw.decode("utf-8", "surrogateescape")
+    return f"'{name}'" if isinstance(name, str) else repr(name)
+
+
+def error_text(exc: BaseException) -> str:
+    """str(exc), but an OSError's file names spelled as they are, not as their repr.
+
+    str(OSError) shows `[Errno N] strerror: 'f'`, or `... 'f' -> 'f2'` with two names,
+    each name its repr: a no-break space, a zero-width space, a backslash, or a quote
+    beside the other kind is escaped, so a folder in it no longer matches the folder
+    hide_folders cuts. The same shape is kept, each name in plain quotes; a bytes name
+    is decoded first, a name of any other type (a descriptor) keeps its repr, and any
+    other error is str(exc).
+    """
+    if not isinstance(exc, OSError) or exc.filename is None:
+        return str(exc)
+    text = f"[Errno {exc.errno}] {exc.strerror}: {_quoted(exc.filename)}"
+    if exc.filename2 is not None:
+        text += f" -> {_quoted(exc.filename2)}"
     return text
 
 
@@ -119,7 +159,15 @@ _PIPE_CHANGES = (
 
 def _spellings(folders: Sequence[Path]) -> frozenset[str]:
     """Each absolute folder but the root, as named and as each pipe may print it."""
-    return _spelled(tuple(str(f) for f in folders if f.is_absolute() and f.name))
+    named: list[str] = []
+    for folder in folders:
+        if (folder.is_absolute() or folder.root) and folder.name:
+            raw = str(folder)
+            named.append(raw)
+            posix = folder.as_posix()
+            if posix != raw:  # pragma: no cover - Windows spells paths with backslashes
+                named.append(posix)
+    return _spelled(tuple(named))
 
 
 @functools.lru_cache(maxsize=_SPELLINGS_KEPT)
@@ -142,7 +190,9 @@ def _cut_piece(text: str, folder: str) -> int:
     start = whole.find(text[:1]) if text else -1
     while start >= 0:
         piece = whole[start:]
-        if text.startswith(piece) and os.sep in piece + text[len(piece) :][:1]:
+        if text.startswith(piece) and any(
+            sep in piece + text[len(piece) :][:1] for sep in _SEPS
+        ):
             return len(piece)
         start = whole.find(text[0], start + 1)
     return 0
@@ -164,7 +214,7 @@ def drop_cut_start(text: str, folders: Sequence[Path]) -> str:
     rest = text[longest:]
     if not longest:
         return text
-    return rest[len(os.sep) :] if rest.startswith(os.sep) else name + rest
+    return rest[1:] if rest[:1] in _SEPS else name + rest
 
 
 def drop_cut_path(line: str) -> str:
@@ -175,7 +225,7 @@ def drop_cut_path(line: str) -> str:
     """
     words = line.split()
     for index, word in enumerate(words):
-        if os.sep in word:
+        if any(sep in word for sep in _SEPS):
             return " ".join(words[index + 1 :])
     return line
 

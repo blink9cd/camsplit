@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
 
-import cs_clean_record  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_clean  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_clean_record  # noqa: E402 - same bootstrap
 from cs_clean import CleanSettings, Deinterlace  # noqa: E402 - same bootstrap
 from cs_clean_record import CleanRun, ClipResult, Skipped  # noqa: E402 - same bootstrap
 from cs_compare import IdetCounts  # noqa: E402 - same bootstrap
@@ -35,7 +36,7 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(
             cs_clean_record.clean_doc(RUN),
             {
-                "schema": 1,
+                "schema": 2,
                 "tool_version": "9.9.9",
                 "source": "clips",
                 "settings": {
@@ -45,7 +46,7 @@ class RecordTests(unittest.TestCase):
                     "denoise": "light",
                     "crf": 18,
                     "preset": "medium",
-                    "audio": "copy",
+                    "audio": {"codec": "copy", "filter": None, "bitrate": None},
                 },
                 "clips": [
                     {
@@ -77,6 +78,19 @@ class RecordTests(unittest.TestCase):
                 ],
                 "skipped": [{"file": "n.txt", "reason": "why"}],
             },
+        )
+
+    def test_the_schema_is_2(self) -> None:
+        self.assertEqual(cs_clean_record.SCHEMA, 2)
+        self.assertEqual(cs_clean_record.clean_doc(RUN)["schema"], 2)
+
+    def test_an_audio_run_records_the_chain_the_codec_and_the_bitrate(self) -> None:
+        run = CleanRun("1", "clips", CleanSettings(audio=True), (), ())
+        settings = cs_clean_record.clean_doc(run)["settings"]
+        assert isinstance(settings, dict)
+        self.assertEqual(
+            settings["audio"],
+            {"codec": "aac", "filter": cs_clean.AUDIO_CHAIN, "bitrate": "192k"},
         )
 
     def test_the_bytes_are_that_record_as_utf8_json_with_a_final_newline(self) -> None:

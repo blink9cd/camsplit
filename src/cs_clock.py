@@ -41,6 +41,11 @@ READ_TIMEOUT_MIN_S = 300.0
 #: What tesseract may read: the stamps' characters, and a space, without which
 #: tesseract 5 runs a line's words together ("JUN141997").
 OCR_WHITELIST = "0123456789:.-ABCDEFGJLMNOPRSTUVY "
+#: The memory tesseract's process tree may use: far over what it needs, so only a runaway
+#: trips it. Measured over cs_synth stamp lines on tesseract 5.5: 42 to 43 MiB reading 100
+#: or 1,500 lines (cs_bootstrap.BOOTSTRAP_MAX) plainly, 444 to 471 MiB under guard malloc,
+#: which stress campaigns run it under and which costs a page per allocation.
+OCR_MEMORY_LIMIT = 2 << 30
 #: Rounds of retraining from neighbor-confirmed lines after the first decode.
 RETRAIN_ROUNDS = 2
 #: The run's clock log, inside the scratch folder.
@@ -456,12 +461,18 @@ def _tesseract(
     list_file = scratch / _LIST_NAME
     with open(list_file, "x", encoding="utf-8", newline="\n") as f:
         f.write("".join(f"{p}\n" for p in paths))
-    argv = [
-        tesseract, str(list_file), "stdout", "--psm", "7",
+    argv = ocr_argv(tesseract, str(list_file))
+    done = cs_proc.run_bounded(argv, timeout, memory_limit=OCR_MEMORY_LIMIT)
+    pages = _pages_for(split_pages(done.stdout), len(paths))
+    return [page.strip() for page in pages]
+
+
+def ocr_argv(tesseract: str, source: str) -> list[str]:
+    """The tesseract call reading `source`, an image or a list of them, a line each."""
+    return [
+        tesseract, source, "stdout", "--psm", "7",
         "-c", f"tessedit_char_whitelist={OCR_WHITELIST}",
     ]  # fmt: skip
-    pages = _pages_for(split_pages(cs_proc.run(argv, timeout).stdout), len(paths))
-    return [page.strip() for page in pages]
 
 
 def _pages_for(pages: list[str], crops: int) -> list[str]:

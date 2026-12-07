@@ -26,6 +26,7 @@ from cs_types import ClockReading, Signals  # noqa: E402 - same bootstrap
 
 #: The programs categorize looks up, each faked by CategorizeCase.
 TOOLS = ("ffmpeg", "tesseract", "whisper-cli")
+fake_tool_path = _fakes.fake_tool_path
 #: The year every test judges a vote against, so none depends on the calendar.
 THIS_YEAR = 2026
 

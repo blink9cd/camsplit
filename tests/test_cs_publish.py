@@ -98,7 +98,8 @@ class PublishBytesTests(PublishCase):
         with mock.patch.object(os, "link", side_effect=NO_LINKS):
             cs_publish.publish_bytes(self.target, b"data")
         self.assertEqual(self.target.read_bytes(), b"data")
-        self.assertEqual(self.target.stat().st_mode & 0o777, 0o644 & ~_umask())
+        if sys.platform != "win32":
+            self.assertEqual(self.target.stat().st_mode & 0o777, 0o644 & ~_umask())
         self.assert_only("out.bin")
 
     def test_fallback_refuses_an_existing_name(self) -> None:

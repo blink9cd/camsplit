@@ -6,8 +6,9 @@ bright-on-dark strokes: a stamp's ink sits over a dark outline in the same place
 after frame, while the picture under it moves. The strongest region of strokes that keep
 recurring is the stamp, and the median gray of its steady strokes, in the frames that
 show it, is its level, which the reader bands ink around. No OCR runs here. Every scratch
-file is created exclusively and none is ever deleted. ffmpeg must be on PATH; a missing
-one raises MissingToolError.
+file is created exclusively and none is ever deleted. Each grab opens the tape through
+cs_probe.input_args, so only as a container camsplit accepts. ffmpeg must be on PATH; a
+missing one raises MissingToolError.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import cv2
 import numpy as np
 
 import cs_glyphs
+import cs_probe
 import cs_proc
 from cs_types import ProbeFacts, StampBox
 
@@ -247,7 +249,8 @@ def locate_stamp(path: Path, facts: ProbeFacts, scratch: Path) -> StampBox | Non
         # -n: never overwrite an existing file; a name already present fails the grab.
         cs_proc.run(
             [ffmpeg, "-v", "error", "-n", "-ss", f"{t:.3f}",
-             "-i", cs_proc.ffmpeg_file(path), "-frames:v", "1", "-pix_fmt", "gray",
+             *cs_probe.input_args(path), "-i", cs_proc.ffmpeg_file(path),
+             "-frames:v", "1", "-pix_fmt", "gray",
              cs_proc.ffmpeg_file(image)],
             LOCATE_TIMEOUT_S,
         )  # fmt: skip

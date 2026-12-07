@@ -106,9 +106,9 @@ class ForcedDemuxerTests(CleanCase):
             return subprocess.CompletedProcess(list(argv), 0, NO_DURATION, "")
 
         default = inspect.signature(cs_clean_run.clean_clips).parameters["prober"]
-        self.assertIs(default.default, cs_clean_run.CLIP_PROBER)
+        self.assertIs(default.default, cs_clean_run.probe_clip)
         with self.assertRaises(InputError):
-            cs_clean_run.CLIP_PROBER(self.first, runner=runner)
+            cs_clean_run.probe_clip(self.first, runner=runner)
         self.assertEqual(seen[0][-3:], ["-f", "mp4", f"file:{self.first}"])
 
 

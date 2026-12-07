@@ -17,8 +17,9 @@ each output is written into a part file made exclusively and published, never
 overwriting, into a new `compare` folder under the clip's work folder; the clip is only
 read, fingerprinted first and confirmed unchanged on every way out.
 
-The entry point assumes ffmpeg and ffprobe are on PATH unless a test passes its own
-runner and prober.
+Every ffmpeg and ffprobe call runs under cs_compare_parts.run_compare_audio's memory
+bound, and the clip probe under run_compare's. The entry point assumes ffmpeg and
+ffprobe are on PATH unless a test passes its own runner and prober.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ import cs_compare
 import cs_compare_audio
 import cs_compare_audio_page
 import cs_compare_parts
+import cs_names
 import cs_proc
 from cs_compare import CompareSettings
 from cs_compare_audio import AudioExcerpt, AudioFacts, AudioResult, AudioRun, Levels
@@ -101,7 +103,9 @@ def _reason(job: _Job, exc: Exception) -> str:
     and made absolute, and the compare folder are cut out as the line is chosen.
     """
     folders = (job.clip.parent, Path(os.path.abspath(job.clip)).parent, job.folder)
-    return cs_compare.failure_reason(str(exc), (job.ffmpeg, job.ffprobe), folders)
+    return cs_compare.failure_reason(
+        cs_names.error_text(exc), (job.ffmpeg, job.ffprobe), folders
+    )
 
 
 def _duration(job: _Job, audio: Path) -> float | None:
@@ -292,7 +296,7 @@ def compare_audio_clip(
     settings: CompareSettings,
     *,
     tool_version: str,
-    runner: cs_proc.Runner = cs_proc.run,
+    runner: cs_proc.Runner = cs_compare_parts.run_compare_audio,
     prober: Prober = cs_compare_parts.probe_clip,
     clock: Clock = time.monotonic,
     report: Report = _ignore,

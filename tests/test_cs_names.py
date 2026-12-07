@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -14,7 +15,7 @@ import cs_names  # noqa: E402 - import follows the sys.path bootstrap above
 from hypothesis import given  # noqa: E402 - same bootstrap
 from hypothesis import strategies as st  # noqa: E402 - same bootstrap
 
-RUN = Path("/area/work/tape/run-01")
+RUN = Path(os.path.abspath("/area/work/tape/run-01"))
 CLIPS = RUN / "clips"
 CLEAN = RUN / "clean"
 #: Every character a terminal may act on: C0, DEL, and C1.
@@ -26,14 +27,14 @@ _NAMES = st.lists(st.one_of(st.characters(), _ODD), max_size=60).map("".join)
 
 class HideFoldersTests(unittest.TestCase):
     def test_a_path_under_a_folder_keeps_only_its_part_below_it(self) -> None:
-        text = f"cannot read {CLIPS}/tape_clip01.mp4: 'duration'"
+        text = f"cannot read {CLIPS / 'tape_clip01.mp4'}: 'duration'"
         self.assertEqual(
             cs_names.hide_folders(text, [RUN, CLIPS, CLEAN]),
             "cannot read tape_clip01.mp4: 'duration'",
         )
 
     def test_the_file_protocol_form_goes_with_its_path(self) -> None:
-        text = f"file:{CLEAN}/tape_clip01.part.mp4: No space left on device"
+        text = f"file:{CLEAN / 'tape_clip01.part.mp4'}: No space left on device"
         self.assertEqual(
             cs_names.hide_folders(text, [RUN, CLIPS, CLEAN]),
             "tape_clip01.part.mp4: No space left on device",
@@ -51,16 +52,18 @@ class HideFoldersTests(unittest.TestCase):
         self.assertEqual(cs_names.hide_folders(text, [Path("."), Path("/")]), text)
 
     def test_a_folder_the_cut_puts_back_together_is_cut_again(self) -> None:
-        # Cutting `/area/work/` out of the middle rebuilds `/area/work` around it.
-        text = "/area/area/work//work/x"
-        hidden = cs_names.hide_folders(text, [Path("/area/work")])
-        self.assertNotIn("/area/work", hidden)
+        # Cutting the folder out of the middle rebuilds it around the cut.
+        work = Path(os.path.abspath("/area/work"))
+        sep = os.sep
+        text = f"{work.parent}{sep}{work}{sep}work{sep}x"
+        hidden = cs_names.hide_folders(text, [work])
+        self.assertNotIn(str(work), hidden)
 
     @given(st.text(max_size=40), st.text(max_size=40))
     def test_fuzz_hide_folders(self, before: str, after: str) -> None:
         # Whatever surrounds it, no folder's path is left in the text.
         folders = [RUN, CLIPS, CLEAN]
-        text = f"{before}file:{CLIPS}/x{after}{RUN}{before}"
+        text = f"{before}file:{CLIPS / 'x'}{after}{RUN}{before}"
         hidden = cs_names.hide_folders(text, folders)
         for folder in folders:
             self.assertNotIn(str(folder), hidden)
@@ -68,7 +71,7 @@ class HideFoldersTests(unittest.TestCase):
 
 class CutTailTests(unittest.TestCase):
     def test_text_begun_partway_through_a_folder_loses_the_rest_of_it(self) -> None:
-        text = f"{str(CLIPS)[7:]}/x.mp4: bad"
+        text = f"{str(CLIPS)[7:]}{os.sep}x.mp4: bad"
         self.assertEqual(cs_names.drop_cut_start(text, [RUN, CLIPS]), "x.mp4: bad")
 
     def test_a_cut_through_a_folder_named_alone_leaves_its_name(self) -> None:
@@ -141,6 +144,63 @@ class PrintableTests(unittest.TestCase):
         self.assertFalse([c for c in shown if 0xD800 <= ord(c) <= 0xDFFF])
         self.assertLessEqual(len(shown.splitlines()), 1)
         shown.encode("utf-8")
+
+
+class ErrorTextTests(unittest.TestCase):
+    """An OSError's text with its file names as they are, so hide_folders can find them.
+
+    str(OSError) shows each file name as its repr, which escapes a no-break space, a
+    zero-width space, a backslash, and a quote when the name holds both kinds.
+    """
+
+    def test_each_odd_file_name_is_spelled_as_it_is(self) -> None:
+        for name in ("a\u00a0b", "a\u200bb", "a\\b", "a'b\"c"):
+            with self.subTest(name=name):
+                exc = OSError(5, "Input/output error", f"/area/{name}/f.mp4")
+                self.assertNotIn(f"/area/{name}/", str(exc))
+                self.assertEqual(
+                    cs_names.error_text(exc),
+                    f"[Errno 5] Input/output error: '/area/{name}/f.mp4'",
+                )
+
+    def test_both_file_names_are_spelled_as_they_are(self) -> None:
+        exc = OSError(18, "Cross-device link", "/a\\b/c.mp4", None, "/d\u00a0e/f.mp4")
+        self.assertEqual(
+            cs_names.error_text(exc),
+            "[Errno 18] Cross-device link: '/a\\b/c.mp4' -> '/d\u00a0e/f.mp4'",
+        )
+
+    def test_a_bytes_name_is_decoded_as_the_file_system_spells_it(self) -> None:
+        exc = OSError(2, "No such file or directory", b"/area/caf\xc3\xa9.mp4")
+        self.assertEqual(
+            cs_names.error_text(exc),
+            "[Errno 2] No such file or directory: '/area/caf\u00e9.mp4'",
+        )
+        odd = b"/a/\xff.mp4"
+        both = OSError(18, "Cross-device link", odd, None, b"/c/d.mp4")
+        expected_odd = odd.decode("utf-8", "surrogateescape")
+        self.assertEqual(
+            cs_names.error_text(both),
+            f"[Errno 18] Cross-device link: '{expected_odd}' -> '/c/d.mp4'",
+        )
+
+    def test_an_ordinary_name_reads_as_str_of_the_error(self) -> None:
+        errors: list[BaseException] = [
+            OSError(2, "No such file or directory", "/area/clip.mp4"),
+            OSError(9, "Bad file descriptor", 3),
+            OSError(5, "Input/output error"),
+            OSError("no errno at all"),
+            ValueError("not an OSError"),
+        ]
+        if sys.platform != "win32":
+            # On Windows, passing None as the 4th arg (winerror) makes str(exc) render
+            # `[WinError None]`, whereas error_text consistently uses `[Errno N]`.
+            errors.append(
+                OSError(18, "Cross-device link", "/a/b.mp4", None, "/c/d.mp4")
+            )
+        for exc in errors:
+            with self.subTest(exc=exc):
+                self.assertEqual(cs_names.error_text(exc), str(exc))
 
 
 if __name__ == "__main__":

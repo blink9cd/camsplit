@@ -17,6 +17,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
 import cs_compare  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_compare_baseline  # noqa: E402 - same bootstrap
+import cs_probe  # noqa: E402 - same bootstrap
 from cs_compare import Excerpt, IdetCounts  # noqa: E402 - same bootstrap
 from cs_compare_variants import Variant  # noqa: E402 - same bootstrap
 from cs_errors import ProcessError, UsageError  # noqa: E402 - same bootstrap
@@ -25,7 +26,8 @@ FPS = 30000 / 1001
 EXCERPT = Excerpt(start=1.0, seconds=2.0, fps=FPS, width=720, height=480, frames=59)
 BASED = dataclasses.replace(EXCERPT, baseline="bwdif")
 CLIP = Path("c.mp4")
-SOURCE = ["-ss", "1.000", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4"]
+WL = ["-format_whitelist", cs_probe.FORMAT_WHITELIST]
+SOURCE = ["-ss", "1.000", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4"]
 #: The measuring pass's log over a baseline that halves the width and doubles the rate.
 LOG = (
     "Input #0, mov,mp4,m4a,3gp,3g2,mj2, from 'file:c.mp4':\n"

@@ -316,7 +316,9 @@ def _reason(job: _Job, exc: Exception) -> str:
     and the compare folder are cut out as the line is chosen.
     """
     folders = (job.clip.parent, Path(os.path.abspath(job.clip)).parent, job.folder)
-    return cs_compare.failure_reason(str(exc), (job.ffmpeg, job.ffprobe), folders)
+    return cs_compare.failure_reason(
+        cs_names.error_text(exc), (job.ffmpeg, job.ffprobe), folders
+    )
 
 
 def _run_variant(job: _Job, variant: Variant) -> VariantResult:
@@ -409,7 +411,7 @@ def compare_clip(
     settings: CompareSettings,
     *,
     tool_version: str,
-    runner: cs_proc.Runner = cs_proc.run,
+    runner: cs_proc.Runner = cs_compare_parts.run_compare,
     prober: Prober = cs_compare_parts.probe_clip,
     clock: Clock = time.monotonic,
     report: Report = _ignore,

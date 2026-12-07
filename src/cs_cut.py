@@ -14,8 +14,9 @@ the check keeps its `.part.mp4` for inspection. The only file camsplit removes i
 temporary one, which includes a confirmed part whose final name another program took
 mid-encode (cs_publish).
 
-The tape is only read, never changed: fingerprinted first and confirmed unchanged last.
-The entry point assumes ffmpeg and ffprobe are on PATH unless a test passes its own runner
+The tape is only read, never changed: fingerprinted first and confirmed unchanged last,
+and opened through cs_probe.input_args, so only as a container camsplit accepts. The
+entry point assumes ffmpeg and ffprobe are on PATH unless a test passes its own runner
 and prober.
 """
 
@@ -115,7 +116,8 @@ def clip_argv(
     duration = clip.end - clip.start
     return [
         ffmpeg, "-v", "error", "-n",
-        "-ss", f"{clip.start:.3f}", "-i", cs_proc.ffmpeg_file(tape),
+        "-ss", f"{clip.start:.3f}", *cs_probe.input_args(tape),
+        "-i", cs_proc.ffmpeg_file(tape),
         "-t", f"{duration:.3f}",
         "-map", "0:v:0", "-map", "0:a:0?",
         "-c:v", "libx264", "-crf", str(enc.crf), "-preset", enc.preset,

@@ -26,6 +26,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
 import cs_cut  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_plan  # noqa: E402 - same bootstrap
+import cs_probe  # noqa: E402 - same bootstrap
 from cs_errors import (  # noqa: E402 - same bootstrap
     InputChangedError,
     InputError,
@@ -52,7 +53,8 @@ class ArgvTests(unittest.TestCase):
         )
         self.assertEqual(
             argv,
-            ["ffmpeg", "-v", "error", "-n", "-ss", "7.500", "-i", "file:t.mp4",
+            ["ffmpeg", "-v", "error", "-n", "-ss", "7.500",
+             "-format_whitelist", cs_probe.FORMAT_WHITELIST, "-f", "mp4", "-i", "file:t.mp4",
              "-t", "5.000", "-map", "0:v:0", "-map", "0:a:0?", "-c:v", "libx264",
              "-crf", "18", "-preset", "medium", "-pix_fmt", "yuv420p", "-c:a", "aac",
              "-b:a", "192k", "-movflags", "+faststart",

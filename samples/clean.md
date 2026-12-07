@@ -49,3 +49,26 @@ source's size and length, and its sound is the source's, packet for packet. A se
 each clip runs through `bwdif` too, in the field order idet's counts lean to; the grain
 leaves idet calling no frame of the demo clips either field order, so the counts tie
 and each line reads `bwdif tff, by default: idet's counts tie`.
+
+Clean them again with `--audio`, which filters every audio stream through the chain
+`clean` holds for tape sound (`highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm`) into
+AAC at 192k rather than copying it:
+
+```bash
+"$PY" camsplit.py clean --clips-dir "$DEMO/work/demo_aged/run-01/clips" --audio
+```
+
+It prints the same lines, into the next free folder:
+
+```text
+OK demo_clip01.mp4 (not deinterlaced: idet read it undetermined)
+OK demo_clip02.mp4 (not deinterlaced: idet read it undetermined)
+OK demo_clip03.mp4 (not deinterlaced: idet read it undetermined)
+OK demo_clip04.mp4 (not deinterlaced: idet read it undetermined)
+-> $DEMO/work/demo_aged/run-01/clean-2
+```
+
+Its `clean.json` records the audio under `settings` as `"codec": "aac"`, the chain as
+its `filter` and `"bitrate": "192k"`, where the first run's reads `"codec": "copy"` with
+a null `filter` and `bitrate`. Each cleaned clip's sound is now AAC, and its length is
+still within a frame of its source's.

@@ -6,12 +6,17 @@ overwrites, into a folder claimed here: the first free `compare` folder (`compar
 when that is taken) under the clip's slug in the work folder. Every kind of compare run
 holds its outputs to these rules by calling this one module.
 
-Only probe_clip runs a program, ffprobe, reading the clip as both runs' passes read it;
-`program` only chooses the name a runner is given.
+run_compare is compare's default runner, every ffmpeg and ffprobe call of a picture
+compare and the clip probe of both kinds going through it under one memory bound;
+run_compare_audio is compare --audio's, the rest of a sound compare's calls going
+through it under a bound of their own.
+probe_clip runs ffprobe, reading the clip as both runs' passes read it; `program` only
+chooses the name a runner is given.
 """
 
 from __future__ import annotations
 
+import subprocess
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -24,13 +29,55 @@ from cs_publish import publish_bytes, publish_file
 from cs_types import ProbeFacts
 
 
-def probe_clip(clip: Path, *, runner: cs_proc.Runner = cs_proc.run) -> ProbeFacts:
-    """The clip's ProbeFacts, read as cs_probe.demuxer_for names: as MP4 when `.mp4`.
+#: The memory one compare ffmpeg or ffprobe call's process tree may use: far over what it
+#: needs, so only a runaway trips it. Measured on ffmpeg 9 rendering a 10 s excerpt with
+#: three stills: 295 to 324 MiB at 720x480 plainly (bwdif, fftdnoiz, bm3d, nlmeans,
+#: deshake) and 363 to 394 MiB under guard malloc, which stress campaigns run it under at
+#: a page or more per allocation; bm3d at 1920x1080 with eight stills, 1.66 GiB plainly
+#: and 1.75 GiB guarded. The clip probe peaked at 14 MiB either way.
+COMPARE_MEMORY_LIMIT = 4 << 30
+
+
+def run_compare(
+    argv: Sequence[str], timeout: float
+) -> subprocess.CompletedProcess[str]:
+    """Run one compare ffmpeg or ffprobe call as cs_proc.run does, under its memory bound."""
+    return cs_proc.run_bounded(argv, timeout, memory_limit=COMPARE_MEMORY_LIMIT)
+
+
+#: The memory one compare --audio ffmpeg or ffprobe call's process tree may use: far over
+#: what it needs, so only a runaway trips it. Measured on ffmpeg 9 over a 120 s stereo
+#: 48 kHz excerpt, the longest compare takes: each built-in variant's render peaked at
+#: 24 to 127 MiB plainly (loudnorm the most) and 45 to 96 MiB under guard malloc; the
+#: level pass at 21 / 41 MiB, and the two ffprobe reads under 40 MiB either way.
+COMPARE_AUDIO_MEMORY_LIMIT = 2 << 30
+
+
+def run_compare_audio(
+    argv: Sequence[str], timeout: float
+) -> subprocess.CompletedProcess[str]:
+    """Run one compare --audio ffmpeg or ffprobe call as cs_proc.run does, under its bound."""
+    return cs_proc.run_bounded(argv, timeout, memory_limit=COMPARE_AUDIO_MEMORY_LIMIT)
+
+
+#: The runners that start the real programs, so are given each program's path on PATH.
+_REAL_RUNNERS: tuple[cs_proc.Runner, ...] = (
+    cs_proc.run,
+    run_compare,
+    run_compare_audio,
+)
+
+
+def probe_clip(clip: Path, *, runner: cs_proc.Runner = run_compare) -> ProbeFacts:
+    """The clip's ProbeFacts, read as cs_probe.input_args reads it: as MP4 when `.mp4`.
 
     Both compare runs probe the clip with this by default, so each reads it as its
-    passes do.
+    passes do, through run_compare's bound.
     """
-    return cs_probe.probe(clip, runner=runner, demuxer=cs_probe.demuxer_for(clip))
+    return cs_probe.probe(
+        clip, runner=runner, demuxer=cs_probe.demuxer_for(clip),
+        ffprobe=program("ffprobe", runner),
+    )  # fmt: skip
 
 
 def publish(part: Path, final: Path) -> None:
@@ -125,8 +172,8 @@ def claim_folder(root: Path, clip: Path, subfolders: Sequence[str]) -> Path:
 
 
 def program(name: str, runner: cs_proc.Runner) -> str:
-    """The program `name` to run: its absolute path for the real runner, else its name."""
-    return cs_proc.require_tool(name) if runner is cs_proc.run else name
+    """The program `name` to run: its absolute path for a real runner, else its name."""
+    return cs_proc.require_tool(name) if runner in _REAL_RUNNERS else name
 
 
 def raise_if_changed(clip: Path, before: cs_area.InputPrint, exc: Exception) -> None:

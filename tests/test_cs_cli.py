@@ -23,6 +23,7 @@ import cs_area  # noqa: E402 - same bootstrap
 import cs_commands  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
 import cs_replan  # noqa: E402 - same bootstrap
+import cs_scratch  # noqa: E402 - same bootstrap
 import cs_signals  # noqa: E402 - same bootstrap
 import cs_synth  # noqa: E402 - same bootstrap
 import cs_synth_write  # noqa: E402 - same bootstrap
@@ -166,7 +167,7 @@ class AnalyzeCliTests(AnalyzeCliCase):
         self.assertEqual(self.calls, [])
 
     def test_a_missing_ffmpeg_exits_2_naming_it(self) -> None:
-        (self.bin / "ffmpeg").unlink()
+        self._remove_fake("ffmpeg")
         code, _, err = _run(["analyze", "--input", str(self.a)])
         self.assertEqual(code, 2)
         self.assertIn("ffmpeg", err)
@@ -257,7 +258,10 @@ class AnalyzeLiveTests(unittest.TestCase):
                 tape, cs_synth.DEFAULT_RECIPE, width=720, height=480
             )
             before = cs_area.fingerprint(tape)
-            with redirect_stdout(io.StringIO()):
+            with (
+                mock.patch.object(cs_scratch, "LIVE_FSTAB", None),
+                redirect_stdout(io.StringIO()),
+            ):
                 cls.code = camsplit.main(["analyze", "--input", str(tape)])
             run = Path(tmp) / "area" / "work" / "demo" / "run-01"
             cls.plan = cs_plan.load_plan(run / "plan.json")

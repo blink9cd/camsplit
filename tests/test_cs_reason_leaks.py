@@ -10,6 +10,7 @@ cases run the real ffprobe, skipped without it.
 
 from __future__ import annotations
 
+import os
 import shutil
 import sys
 import tempfile
@@ -33,7 +34,7 @@ from cs_types import ProbeFacts  # noqa: E402 - same bootstrap
 FFMPEG, FFPROBE = "/opt/bin/ffmpeg", "/opt/bin/ffprobe"
 CLIP = "tape_clip01.mp4"
 #: The folder above the deep part: a space in it, so a cut path spans two words.
-HEAD = Path("/area/qxowner/Vq Tapes")
+HEAD = Path(os.path.abspath("/area/qxowner/Vq Tapes"))
 #: The longest padding component; a real file system caps one at 255 bytes.
 PAD_COMPONENT = 120
 #: A run of this many of a folder's characters in a reason is a leak.
@@ -142,24 +143,30 @@ class CutTailTests(unittest.TestCase):
 
     def test_a_cut_line_through_an_unknown_folder_loses_its_path(self) -> None:
         # A path no folder names is still cut off, up to its first separator.
-        tail = "x" * 590 + " /elsewhere/deep/thing.mp4: Invalid data\n"
-        reason = clean_reason(Path("/other/clips"), exited(FFPROBE, tail))
+        tail = (
+            "x" * 590
+            + f" {os.path.abspath('/elsewhere/deep/thing.mp4')}: Invalid data\n"
+        )
+        reason = clean_reason(
+            Path(os.path.abspath("/other/clips")), exited(FFPROBE, tail)
+        )
         self.assertEqual(reason, "ffprobe exited 1: Invalid data")
 
 
 class ControlCharacterTests(unittest.TestCase):
     def test_a_folder_ffprobe_prints_with_question_marks_is_cut(self) -> None:
         # ffprobe 9 prints bytes 0x01-0x07 and 0x0e-0x1f as `?`; this is its real line.
-        clips = Path("/area/Tape\x1b[31m\x07 Box/clips")
-        message = exited(FFPROBE, f"file:/area/Tape?[31m? Box/clips/{CLIP}: Invalid\n")
+        clips = Path(os.path.abspath("/area/Tape\x1b[31m\x07 Box/clips"))
+        logged = str(clips).replace("\x1b", "?").replace("\x07", "?")
+        message = exited(FFPROBE, f"file:{logged}{os.sep}{CLIP}: Invalid\n")
         self.assertEqual(
             clean_reason(clips, message), f"ffprobe exited 1: {CLIP}: Invalid"
         )
 
     def test_a_folder_holding_characters_ffprobe_passes_on_is_cut(self) -> None:
         # Backspace to carriage return, DEL and C1 reach stderr as they are.
-        clips = Path("/area/Tape\x7f\x85\x08 Box/clips")
-        message = exited(FFPROBE, f"file:{clips}/{CLIP}: Invalid\n")
+        clips = Path(os.path.abspath("/area/Tape\x7f\x85\x08 Box/clips"))
+        message = exited(FFPROBE, f"file:{clips / CLIP}: Invalid\n")
         self.assertEqual(
             clean_reason(clips, message), f"ffprobe exited 1: {CLIP}: Invalid"
         )

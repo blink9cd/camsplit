@@ -28,6 +28,7 @@ import cs_frames  # noqa: E402 - same bootstrap
 import cs_junk  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
 import cs_probe  # noqa: E402 - same bootstrap
+import cs_scratch  # noqa: E402 - same bootstrap
 import cs_synth  # noqa: E402 - same bootstrap
 import cs_synth_write  # noqa: E402 - same bootstrap
 from cs_decide import DecideConfig  # noqa: E402 - same bootstrap
@@ -144,7 +145,7 @@ class CutCliTests(CutCliCase):
         self.assertEqual(self.calls, [])
 
     def test_a_missing_ffprobe_exits_2_naming_it(self) -> None:
-        (self.bin / "ffprobe").unlink()
+        self._remove_fake("ffprobe")
         code, _, err = self.cut()
         self.assertEqual(code, 2)
         self.assertIn("ffprobe", err)
@@ -243,7 +244,7 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
         self.assertEqual((self.calls, self.cuts), ([], []))
 
     def test_a_missing_tesseract_exits_2_before_any_tape(self) -> None:
-        (self.bin / "tesseract").unlink()
+        self._remove_fake("tesseract")
         code, _, err = self.split()
         self.assertEqual(code, 2)
         self.assertIn("tesseract", err)
@@ -321,7 +322,10 @@ class SplitLiveTests(unittest.TestCase):
                 tape, cs_synth.DEFAULT_RECIPE, width=720, height=480
             )
             before = cs_area.fingerprint(tape)
-            with redirect_stdout(io.StringIO()):
+            with (
+                mock.patch.object(cs_scratch, "LIVE_FSTAB", None),
+                redirect_stdout(io.StringIO()),
+            ):
                 cls.code = camsplit.main(["split", "--input", str(tape)])
             run = Path(tmp) / "area" / "work" / "demo" / "run-01"
             cls._read_results(run)

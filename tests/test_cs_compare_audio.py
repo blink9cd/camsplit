@@ -20,6 +20,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_compare  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_compare_audio  # noqa: E402 - same bootstrap
+import cs_probe  # noqa: E402 - same bootstrap
 import cs_proc  # noqa: E402 - same bootstrap
 from cs_compare_audio import (  # noqa: E402 - same bootstrap
     AudioExcerpt,
@@ -42,8 +43,12 @@ CLIP = Path("c.mp4")
 PART = Path("audio") / "a.part.wav"
 VARIANT = Variant("a", "afftdn=nr=12")
 #: The opening every pass shares: the excerpt, sought on the input side.
-#: A clip named `.mp4` is read as MP4 whatever it holds (cs_probe.demuxer_for).
-INPUT = ["-ss", "1.000", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4"]
+#: A clip is read only as a whitelisted demuxer, and as MP4 when named `.mp4`
+#: (cs_probe.input_args).
+WL = ["-format_whitelist", cs_probe.FORMAT_WHITELIST]
+INPUT = ["-ss", "1.000", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4"]
+# The seek to the millisecond, and the clip's opening, are pinned per pass in
+# test_cs_compare_audio_probe (ForcedDemuxerTests).
 #: The stream every pass takes: the clip's first audio stream, and nothing else.
 STREAM = ["-vn", "-sn", "-dn", "-map", "0:a:0"]
 #: How a WAV part is written: the clip's own rate and channels, as 16-bit PCM, its size
@@ -162,17 +167,6 @@ class ArgvTests(unittest.TestCase):
         )  # fmt: skip
         self.assertNotIn("-y", argv)
 
-    def test_every_pass_seeks_on_the_input_side_to_the_millisecond(self) -> None:
-        ex = dataclasses.replace(EXCERPT, start=1.23456, seconds=0.5)
-        seek = ["-ss", "1.235", "-t", "0.500", "-f", "mp4", "-i", "file:c.mp4"]
-        for argv in (
-            cs_compare_audio.original_audio_argv("ffmpeg", CLIP, ex, PART),
-            cs_compare_audio.audio_render_argv("ffmpeg", CLIP, ex, VARIANT, PART),
-            cs_compare_audio.audio_timing_argv("ffmpeg", CLIP, ex, VARIANT),
-        ):
-            with self.subTest(argv=argv):
-                self.assertEqual(argv[argv.index("-ss") :][: len(seek)], seek)
-
     def test_every_file_written_is_bounded_by_its_estimate_and_the_margin(
         self,
     ) -> None:
@@ -223,7 +217,8 @@ class DurationTests(unittest.TestCase):
         self.assertEqual(
             cs_compare_audio.duration_probe_argv("ffprobe", Path("a.wav")),
             ["ffprobe", "-v", "error", "-select_streams", "a:0",
-             "-show_entries", "stream=duration", "-of", "csv=p=0", "file:a.wav"],
+             "-show_entries", "stream=duration", "-of", "csv=p=0",
+             "-f", "wav", "file:a.wav"],
         )  # fmt: skip
 
     def test_a_length_is_read(self) -> None:
@@ -345,7 +340,8 @@ class LevelsTests(unittest.TestCase):
     def test_the_measure_logs_at_info_level_into_null(self) -> None:
         self.assertEqual(
             cs_compare_audio.levels_argv("ffmpeg", Path("a.wav")),
-            ["ffmpeg", "-hide_banner", "-nostats", "-nostdin", "-i", "file:a.wav",
+            ["ffmpeg", "-hide_banner", "-nostats", "-nostdin",
+             "-f", "wav", "-i", "file:a.wav",
              "-af", "volumedetect", "-f", "null", "-"],
         )  # fmt: skip
 

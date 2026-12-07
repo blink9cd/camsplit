@@ -226,7 +226,9 @@ def content_tapes(draw: st.DrawFn) -> Signals:
 class FlashProperties(unittest.TestCase):
     @settings(deadline=None)
     @given(content_tapes(), st.sampled_from([0.5, 0.885, 1.5]))
-    def test_fuzz_flash_rule(self, sig: Signals, share_max: float) -> None:
+    def test_the_flash_rule_only_ever_removes_cuts(
+        self, sig: Signals, share_max: float
+    ) -> None:
         cfg = DecideConfig(flash_skip_share_max=share_max)
         on, off = decide(sig, cfg), decide(sig, replace(cfg, flash_skip_share_max=0.0))
         self.assertLessEqual(set(cut_starts(on)), set(cut_starts(off)))

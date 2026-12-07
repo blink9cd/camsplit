@@ -3,7 +3,8 @@
 Tape hiss between recordings is broadband noise, so its power spectrum is flat
 (flatness near 1); a recording's sound is tonal or structured (flatness near 0); a
 silent window is neither, and reads as the loudness floor with flatness 0. The stream
-is decoded by one ffmpeg call to 8 kHz mono 16-bit PCM, which keeps the windows small.
+is decoded by one ffmpeg call to 8 kHz mono 16-bit PCM, which keeps the windows small,
+the tape opened through cs_probe.input_args, so only as a container camsplit accepts.
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
+import cs_probe
 import cs_proc
 from cs_types import AudioSample
 
@@ -62,6 +64,15 @@ def _flatness(signal: npt.NDArray[np.float64]) -> float:
     return min(1.0, geometric / float(np.mean(power)))
 
 
+def audio_argv(ffmpeg: str, path: Path) -> list[str]:
+    """The ffmpeg argv that decodes `path`'s sound to raw mono AUDIO_RATE samples."""
+    return [
+        ffmpeg, "-v", "error",
+        *cs_probe.input_args(path), "-i", cs_proc.ffmpeg_file(path), "-vn",
+        "-ac", "1", "-ar", str(AUDIO_RATE), "-f", "s16le", "pipe:1",
+    ]  # fmt: skip
+
+
 def stream_audio(
     path: Path, duration: float, has_audio: bool
 ) -> tuple[AudioSample, ...]:
@@ -73,11 +84,7 @@ def stream_audio(
     """
     if not has_audio:
         return ()
-    argv = [
-        cs_proc.require_tool("ffmpeg"), "-v", "error",
-        "-i", cs_proc.ffmpeg_file(path), "-vn",
-        "-ac", "1", "-ar", str(AUDIO_RATE), "-f", "s16le", "pipe:1",
-    ]  # fmt: skip
+    argv = audio_argv(cs_proc.require_tool("ffmpeg"), path)
     timeout = max(MIN_TIMEOUT_S, duration * TIMEOUT_PER_TAPE_SECOND)
     return tuple(
         samples_of(np.frombuffer(frame, dtype="<i2"), index * WINDOW_S)

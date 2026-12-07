@@ -139,6 +139,18 @@ class TrainTest(unittest.TestCase):
         self.assertEqual(model.labels, ("1",))
         self.assertEqual(model.templates.shape, (1, 16))
 
+    def test_identical_glyphs_produce_no_duplicate_kmeans_centroids(self) -> None:
+        # Duplicate centroids for identical glyphs let 1-ULP BLAS differences split a
+        # 3-member cluster below CLUSTER_MIN_MEMBERS (seen on Linux x86_64 OpenBLAS).
+        a = np.zeros((4, 4), np.float64)
+        a[:, :2] = 1.0
+        b = np.zeros((4, 4), np.float64)
+        b[:2, :] = 1.0
+        vectors = cs_glyphs._unit_rows(np.array([a.ravel()] * 3 + [b.ravel()] * 3))
+        labels = np.array(["1"] * 3 + ["7"] * 3)
+        centroids = cs_glyphs._kmeans(vectors, labels, seed=0)
+        self.assertEqual(len(centroids), 2)
+
     def test_blank_only_labels_train_no_templates(self) -> None:
         model = cs_glyphs.train([np.zeros((3, 3))], [" "], [(0, 0)])
         self.assertEqual(model.labels, ())

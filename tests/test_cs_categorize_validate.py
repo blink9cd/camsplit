@@ -48,6 +48,14 @@ class ValidateTests(OrchestratorCase):
         message = self.assert_refused(UsageError, moved / "clips")
         self.assertIn("--work", message)
 
+    def test_a_clips_folder_under_a_scratch_work_area_stays_inside_it(self) -> None:
+        area = self.tmp.resolve() / "scratch" / "work" / "camsplit-family_tapes"
+        run = area / "family" / "run-01"
+        shutil.copytree(self.tape.run, run)
+        outcome = self.run_on(run / "clips")
+        self.assertEqual(outcome.run_dir, area / "categorized" / "run-01")
+        self.assertFalse((area.parent / "categorized").exists())
+
     def test_an_explicit_work_folder_is_used(self) -> None:
         other = self.tmp / "other"
         outcome = self.run_on(work=other)
@@ -74,7 +82,7 @@ class ValidateTests(OrchestratorCase):
 
     def test_each_missing_program_is_named(self) -> None:
         for tool in fx.TOOLS:
-            path = self.bin / tool
+            path = fx.fake_tool_path(self.bin, tool)
             body = path.read_bytes()
             path.unlink()
             message = self.assert_refused(MissingToolError)
@@ -89,10 +97,24 @@ class ValidateTests(OrchestratorCase):
 
     def test_an_unreadable_clip_is_refused_before_any_write(self) -> None:
         clip = self.tape.clips / "family_clip01.mp4"
-        clip.chmod(0)
-        self.addCleanup(clip.chmod, 0o644)
-        with self.assertRaises(InputError) as caught:
-            self.run_on()
+        if sys.platform == "win32":
+            real_open = Path.open
+
+            def deny(path: Path, *args: object, **kwargs: object) -> object:
+                if path.resolve() == clip.resolve():
+                    raise PermissionError("denied")
+                return real_open(path, *args, **kwargs)  # type: ignore[call-overload]
+
+            with (
+                mock.patch.object(Path, "open", deny),
+                self.assertRaises(InputError) as caught,
+            ):
+                self.run_on()
+        else:
+            clip.chmod(0)
+            self.addCleanup(clip.chmod, 0o644)
+            with self.assertRaises(InputError) as caught:
+                self.run_on()
         self.assertIn(str(clip), str(caught.exception))
         self.assertFalse(self.categorized().exists())
 

@@ -45,11 +45,20 @@ FILLER = "WQ "
 _LETTERS = "fileohmz"
 _LOGGED_AS_QUESTION = "\x01\x07\x0e\x1b\x1f"
 _SURROGATES = "\udc80\udce2\udc82\udce9"
-FOLDER_CHARS = _LETTERS + " :?\r\n\x0b\x7f\x85" + _LOGGED_AS_QUESTION + _SURROGATES
+# On Windows, ":" is illegal in folder names and "<char>:" is parsed by WindowsPath as a
+# drive prefix, which drops the parent path and yields a relative drive-only path.
+_COLON = "" if sys.platform == "win32" else ":"
+FOLDER_CHARS = (
+    _LETTERS + " ?" + _COLON + "\r\n\x0b\x7f\x85" + _LOGGED_AS_QUESTION + _SURROGATES
+)
 #: The folder characters a reason may not hold, with what the pipe turns them into.
 #: Space and colon are ffmpeg's framing too, and textwrap folds line breaks to spaces.
 MARKERS = (set(FOLDER_CHARS) - set(" :\r\n\x0b")) | {"/", "�"}
-_FRAGMENTS = ["file:", "file", "e:", ":", "?", " ", "\r", "\r\n", "\n", "\x01"]
+_FRAGMENTS = [
+    item
+    for item in ("file:", "file", "e:", ":", "?", " ", "\r", "\r\n", "\n", "\x01")
+    if _COLON or ":" not in item
+]
 _COMPONENT = st.one_of(
     st.text(alphabet=FOLDER_CHARS, min_size=1, max_size=6),
     st.sampled_from(_FRAGMENTS),
@@ -153,9 +162,10 @@ def folder_path(parts: list[str], repeat: int, echo: int) -> Path:
 
     A `repeat` of 0 repeats them until the folder is longer than the kept tail.
     """
-    once = len(str(Path("/", *parts)))
+    anchor = Path.cwd().anchor
+    once = len(str(Path(anchor, *parts)))
     times = repeat or -(-_DEEP_CHARS // once)
-    return Path("/", *(parts * times), *parts[:echo])
+    return Path(anchor, *(parts * times), *parts[:echo])
 
 
 CaseBuilder = Callable[[Path, list[str]], tuple[tuple[Path, ...], Path, Path]]
@@ -194,7 +204,7 @@ class MarkerAlphabetTests(unittest.TestCase):
         lines=st.sampled_from([probe_lines, open_lines]),
         drawn=st.lists(st.integers(0, 10_000), max_size=8),
     )
-    def test_fuzz_failure_reason_markers(
+    def test_no_folder_marker_survives_in_a_failure_reason(
         self,
         parts: list[str],
         names: list[str],

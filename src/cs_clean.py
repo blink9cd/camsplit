@@ -46,13 +46,24 @@ BWDIF = "bwdif=mode=send_frame:parity={parity}:deint=all"
 TOP_FIRST, BOTTOM_FIRST = "tff", "bff"
 #: What runs when every step is off: the picture unchanged, still re-encoded.
 NULL_FILTER = "null"
-#: Every pass over a clip is bounded by a fixed allowance plus this much per clip second:
-#: the default chain and an x264 medium encode run near real time on SD video, so this
-#: only stops a hang.
-TIMEOUT_BASE_S, TIMEOUT_PER_SECOND = 120.0, 20.0
+#: Every pass over a clip is bounded by a fixed allowance plus this much per clip second,
+#: capped at TIMEOUT_MAX_S (four hours) so a container claiming a huge duration cannot
+#: buy an unbounded run: the default chain and an x264 medium encode run near real time
+#: on SD video, so on picture alone this only stops a hang. Under --audio, adeclip's cost
+#: grows steeply with how much of the sound is clipped (measured up to 16 times real time
+#: on saturated test audio, against under 0.2 on real tapes), so a heavily clipped clip
+#: can fail this bound.
+TIMEOUT_BASE_S, TIMEOUT_PER_SECOND, TIMEOUT_MAX_S = 120.0, 20.0, 14400.0
 #: How far past one frame a cleaned clip's duration may stray from its source's: the
 #: container's duration rounded to the millisecond, on either side.
 ROUNDING_ALLOWANCE_S = 0.002
+#: How far a cleaned audio stream's duration may stray from its source's under --audio:
+#: AAC framing and the audio filter chain's flush shift length by tens of milliseconds.
+AUDIO_DURATION_SLACK_S = 0.1
+#: --audio's chain, picked by the owner by ear; every audio stream goes through it.
+AUDIO_CHAIN = "highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm"
+#: cut's audio bitrate, so a cleaned clip's audio is the size of its source's.
+AUDIO_BITRATE = "192k"
 
 
 @dataclass(frozen=True)
@@ -60,7 +71,8 @@ class CleanSettings:
     """One run's checked choices: each step's setting and the x264 encode.
 
     Constructed only from values in range, so the chain built from it holds no free
-    text; UsageError otherwise, whatever built it.
+    text; UsageError otherwise, whatever built it. `audio` is a plain flag,
+    choosing AUDIO_CHAIN or a copy, so it has no range to check.
     """
 
     deinterlace: str = DEFAULT_DEINTERLACE
@@ -69,6 +81,7 @@ class CleanSettings:
     denoise: str = DEFAULT_DENOISE
     crf: int = cs_cut.DEFAULT_CRF
     preset: str = "medium"
+    audio: bool = False
 
     def __post_init__(self) -> None:
         """Refuse any value out of range or not one of the listed words."""
@@ -181,15 +194,15 @@ def filter_chain(settings: CleanSettings, deinterlace: Deinterlace) -> str:
 
 
 def run_timeout(seconds: float) -> float:
-    """The bound on one ffmpeg pass over a clip `seconds` long."""
-    return TIMEOUT_BASE_S + TIMEOUT_PER_SECOND * seconds
+    """The bound on one ffmpeg pass over a clip `seconds` long, capped at TIMEOUT_MAX_S."""
+    return min(TIMEOUT_MAX_S, TIMEOUT_BASE_S + TIMEOUT_PER_SECOND * max(0.0, seconds))
 
 
 def idet_argv(ffmpeg: str, clip: Path) -> list[str]:
     """The interlace measure over the whole clip, read as mp4, logged at info level."""
     return [
         ffmpeg, "-hide_banner", "-nostats", "-nostdin",
-        "-f", CLIP_DEMUXER, "-i", cs_proc.ffmpeg_file(clip),
+        *cs_probe.input_args(clip, demuxer=CLIP_DEMUXER), "-i", cs_proc.ffmpeg_file(clip),
         "-an", "-vf", "idet", "-f", "null", "-",
     ]  # fmt: skip
 
@@ -197,28 +210,59 @@ def idet_argv(ffmpeg: str, clip: Path) -> list[str]:
 def encode_argv(
     ffmpeg: str, clip: Path, chain: str, settings: CleanSettings, part: Path
 ) -> list[str]:
-    """The call cleaning `clip` into the part file clean made: video re-encoded, audio copied.
+    """The call cleaning `clip` into a part: video re-encoded, audio copied or filtered.
 
-    The first video stream goes through `chain` and is encoded as cut encodes a clip;
-    every audio stream is copied unchanged, and the trailing `?` lets a clip with no
-    audio clean too. The clip is read as CLIP_DEMUXER. `-y` lets ffmpeg write into the
-    part, which clean created exclusively, so it never writes over a file clean did not
-    make.
+    The first video stream goes through `chain` and is encoded as cut encodes a clip.
+    Every audio stream comes through: copied unchanged, or with `settings.audio` each
+    filtered through AUDIO_CHAIN into AAC (`_audio_args`); the trailing `?` lets a clip
+    with no audio clean too. The clip is read as CLIP_DEMUXER. `-y` lets ffmpeg write
+    into the part, which clean created exclusively, so it never writes over a file clean
+    did not make.
     """
     return [
         ffmpeg, "-v", "error", "-nostdin", "-y",
-        "-f", CLIP_DEMUXER, "-i", cs_proc.ffmpeg_file(clip),
+        *cs_probe.input_args(clip, demuxer=CLIP_DEMUXER), "-i", cs_proc.ffmpeg_file(clip),
         "-map", "0:v:0", "-map", "0:a?", "-vf", chain,
         "-c:v", "libx264", "-crf", str(settings.crf), "-preset", settings.preset,
-        "-pix_fmt", "yuv420p", "-c:a", "copy", "-movflags", "+faststart",
+        "-pix_fmt", "yuv420p", *_audio_args(settings), "-movflags", "+faststart",
         cs_proc.ffmpeg_file(part),
     ]  # fmt: skip
 
 
-def check_cleaned(source: ProbeFacts, cleaned: ProbeFacts) -> None:
+def _audio_args(settings: CleanSettings) -> list[str]:
+    """Copy every audio stream, or filter each through AUDIO_CHAIN into AAC."""
+    if not settings.audio:
+        return ["-c:a", "copy"]
+    return ["-af", AUDIO_CHAIN, "-c:a", "aac", "-b:a", AUDIO_BITRATE]
+
+
+def _check_audio_durations(
+    source: Sequence[float | None], cleaned: Sequence[float | None]
+) -> None:
+    """ProcessError unless every audio stream kept its source's duration within slack."""
+    if len(cleaned) != len(source):
+        raise ProcessError(
+            f"the cleaned clip has {len(cleaned)} audio stream(s), "
+            f"not the source's {len(source)}"
+        )
+    for index, (want, got) in enumerate(zip(source, cleaned, strict=True)):
+        if want is None or got is None:
+            raise ProcessError(f"audio stream {index} has no duration to compare")
+        if abs(got - want) > AUDIO_DURATION_SLACK_S:
+            raise ProcessError(
+                f"cleaned audio stream {index} lasts {got:.3f} s, "
+                f"not the source's {want:.3f} s"
+            )
+
+
+def check_cleaned(
+    source: ProbeFacts, cleaned: ProbeFacts, *, audio: bool = False
+) -> None:
     """ProcessError unless the cleaned clip has its source's size, sound, and length.
 
     The length must lie within one frame, plus ROUNDING_ALLOWANCE_S, of the source's.
+    With `audio`, every audio stream must also keep its length within
+    AUDIO_DURATION_SLACK_S of its source stream's.
     """
     size, want = (cleaned.width, cleaned.height), (source.width, source.height)
     if size != want:
@@ -235,6 +279,8 @@ def check_cleaned(source: ProbeFacts, cleaned: ProbeFacts) -> None:
             f"the cleaned clip lasts {cleaned.duration:.3f} s, not the source's "
             f"{source.duration:.3f} s"
         )
+    if audio and source.has_audio:
+        _check_audio_durations(source.audio_durations, cleaned.audio_durations)
 
 
 def check_rate(source: ProbeFacts) -> None:

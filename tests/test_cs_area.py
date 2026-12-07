@@ -12,6 +12,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cs_area  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_scratch  # noqa: E402 - same bootstrap
 from cs_errors import InputChangedError, InputError, UsageError  # noqa: E402 - same bootstrap
 
 
@@ -25,7 +26,7 @@ class SlugTests(unittest.TestCase):
 
 class AreaTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.raw = self.tmp / "area" / "inputs" / "video1" / "raw" / "t.mp4"
         self.raw.parent.mkdir(parents=True)
         self.raw.write_bytes(b"data")
@@ -38,9 +39,19 @@ class AreaTests(unittest.TestCase):
         loose.write_bytes(b"x")
         self.assertIsNone(cs_area.find_area(loose))
 
-    def test_work_root_defaults_beside_inputs(self) -> None:
-        got = cs_area.work_root(self.raw, None)
+    def test_work_root_defaults_beside_inputs_when_scratch_unconfigured(self) -> None:
+        with mock.patch.object(cs_scratch, "default_work_dir", return_value=None):
+            got = cs_area.work_root(self.raw, None)
         self.assertEqual(got, (self.tmp / "area" / "work").resolve())
+
+    def test_work_root_routes_to_scratch_area_when_configured(self) -> None:
+        routed = self.tmp / "scratch" / "work" / "camsplit-area"
+        with mock.patch.object(
+            cs_scratch, "default_work_dir", return_value=routed
+        ) as lookup:
+            got = cs_area.work_root(self.raw, None)
+        lookup.assert_called_once_with("area")
+        self.assertEqual(got, routed.resolve())
 
     def test_work_root_explicit_wins_and_is_resolved(self) -> None:
         explicit = self.tmp / "elsewhere" / ".." / "chosen"
@@ -80,7 +91,7 @@ class AreaTests(unittest.TestCase):
 
 class CaseVariantTests(unittest.TestCase):
     def test_case_variant_of_inputs_is_refused(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         raw = tmp / "area" / "inputs" / "v" / "t.mp4"
         raw.parent.mkdir(parents=True)
         raw.write_bytes(b"x")
@@ -95,7 +106,7 @@ class CaseSpelledInputsTests(unittest.TestCase):
     """An inputs folder is known by what is on disk, not by how it was typed."""
 
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         real = self.tmp / "area" / "inputs" / "v" / "t.mp4"
         real.parent.mkdir(parents=True)
         real.write_bytes(b"x")
@@ -122,7 +133,7 @@ class CaseSpelledInputsTests(unittest.TestCase):
 
 class InputsFolderAsTargetTests(unittest.TestCase):
     def test_a_target_that_is_itself_an_inputs_folder_is_refused(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         raw = tmp / "area" / "inputs" / "t.mp4"
         raw.parent.mkdir(parents=True)
         raw.write_bytes(b"x")
@@ -135,7 +146,7 @@ class InputsFolderAsTargetTests(unittest.TestCase):
 
 class SymlinkLayoutTests(unittest.TestCase):
     def setUp(self) -> None:
-        self.tmp = Path(tempfile.mkdtemp())
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.footage = self.tmp / "ext" / "footage"
         self.footage.mkdir(parents=True)
         (self.footage / "tape.mp4").write_bytes(b"data")
@@ -159,7 +170,8 @@ class SymlinkLayoutTests(unittest.TestCase):
         area.mkdir()
         (area / "inputs").symlink_to(self.footage)
         given = area / "inputs" / "tape.mp4"
-        self.assertEqual(cs_area.work_root(given, None), (area / "work").resolve())
+        with mock.patch.object(cs_scratch, "default_work_dir", return_value=None):
+            self.assertEqual(cs_area.work_root(given, None), (area / "work").resolve())
         with self.assertRaises(UsageError):
             cs_area.check_output_allowed(self.footage / "x", [given])
         cs_area.check_output_allowed(area / "work" / "t", [given])
@@ -191,11 +203,12 @@ class NestedInputsTests(unittest.TestCase):
     def test_every_inputs_ancestor_is_protected(self) -> None:
         # a4/inputs/x/inputs/t.mp4. The nearest inputs decides the area, so the
         # default work folder lands inside the outer inputs and is refused.
-        tmp = Path(tempfile.mkdtemp())
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         raw = tmp / "a4" / "inputs" / "x" / "inputs" / "t.mp4"
         raw.parent.mkdir(parents=True)
         raw.write_bytes(b"x")
-        default = cs_area.work_root(raw, None)
+        with mock.patch.object(cs_scratch, "default_work_dir", return_value=None):
+            default = cs_area.work_root(raw, None)
         self.assertEqual(default, (tmp / "a4" / "inputs" / "x" / "work").resolve())
         for target in (default / "t", tmp / "a4" / "inputs" / "y"):
             with self.subTest(target=target), self.assertRaises(UsageError):
@@ -203,7 +216,7 @@ class NestedInputsTests(unittest.TestCase):
         cs_area.check_output_allowed(tmp / "a4" / "work" / "t", [raw])
 
     def test_any_target_under_a_folder_named_inputs_is_refused(self) -> None:
-        tmp = Path(tempfile.mkdtemp())
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
         raw = tmp / "area" / "inputs" / "t.mp4"
         raw.parent.mkdir(parents=True)
         raw.write_bytes(b"x")
@@ -213,24 +226,24 @@ class NestedInputsTests(unittest.TestCase):
 
 class NumberingTests(unittest.TestCase):
     def test_next_free_skips_a_dangling_symlink(self) -> None:
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (folder / "clips").symlink_to(folder / "missing" / "newdir")
         self.assertEqual(cs_area.next_free(folder, "clips"), folder / "clips-2")
 
     def test_next_free_returns_the_bare_name_when_free(self) -> None:
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.assertEqual(
             cs_area.next_free(folder, "plan", ".json"), folder / "plan.json"
         )
 
     def test_next_free_skips_used_names(self) -> None:
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (folder / "clips").mkdir()
         (folder / "clips-2").mkdir()
         self.assertEqual(cs_area.next_free(folder, "clips"), folder / "clips-3")
 
     def test_claim_first_free_asks_again_when_a_name_is_taken_first(self) -> None:
-        folder = Path(tempfile.mkdtemp())
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
         taken, free = folder / "clips", folder / "clips-2"
         taken.mkdir()
         proposals = iter([taken, free])
@@ -239,20 +252,22 @@ class NumberingTests(unittest.TestCase):
         self.assertTrue(free.is_dir())
 
     def test_new_run_dir_counts_up_and_creates(self) -> None:
-        tape = Path(tempfile.mkdtemp())
+        tape = Path(self.enterContext(tempfile.TemporaryDirectory()))
         first = cs_area.new_run_dir(tape)
         second = cs_area.new_run_dir(tape)
         self.assertEqual([first.name, second.name], ["run-01", "run-02"])
         self.assertTrue(second.is_dir())
 
     def test_new_run_dir_creates_a_missing_tape_folder(self) -> None:
-        tape = Path(tempfile.mkdtemp()) / "work" / "my_tape"
+        tape = (
+            Path(self.enterContext(tempfile.TemporaryDirectory())) / "work" / "my_tape"
+        )
         self.assertEqual(cs_area.new_run_dir(tape), tape / "run-01")
 
     def test_new_run_dir_skips_a_run_another_process_already_made(self) -> None:
         # A concurrent run that created run-01 first, as a folder or even as a file, must
         # never be shared: mkdir itself is the test, so the existing name is skipped.
-        tape = Path(tempfile.mkdtemp())
+        tape = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tape / "run-01").mkdir()
         (tape / "run-02").write_bytes(b"")
         got = cs_area.new_run_dir(tape)
@@ -265,7 +280,7 @@ class NumberingTests(unittest.TestCase):
         # exists() answering False for a taken name is what a racing creator looks like to
         # a check-then-mkdir: the name was free when checked and taken by the mkdir. An
         # exists()-based version raises FileExistsError here; mkdir-as-test moves on.
-        tape = Path(tempfile.mkdtemp())
+        tape = Path(self.enterContext(tempfile.TemporaryDirectory()))
         (tape / "run-01").mkdir()
         with mock.patch.object(Path, "exists", return_value=False):
             got = cs_area.new_run_dir(tape)
@@ -274,12 +289,12 @@ class NumberingTests(unittest.TestCase):
 
 class FingerprintTests(unittest.TestCase):
     def test_unchanged_file_passes(self) -> None:
-        path = Path(tempfile.mkdtemp()) / "f.bin"
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "f.bin"
         path.write_bytes(b"abc")
         cs_area.confirm_unchanged(path, cs_area.fingerprint(path))
 
     def test_fingerprint_records_size_mtime_and_hash(self) -> None:
-        path = Path(tempfile.mkdtemp()) / "empty.bin"
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "empty.bin"
         path.write_bytes(b"")
         got = cs_area.fingerprint(path)
         self.assertEqual(got.size, 0)
@@ -302,7 +317,7 @@ class FingerprintTests(unittest.TestCase):
         self.assertNotIsInstance(caught.exception, InputChangedError)
 
     def test_changed_content_fails_loudly(self) -> None:
-        path = Path(tempfile.mkdtemp()) / "f.bin"
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "f.bin"
         path.write_bytes(b"abc")
         before = cs_area.fingerprint(path)
         path.write_bytes(b"abd")
@@ -311,7 +326,7 @@ class FingerprintTests(unittest.TestCase):
             cs_area.confirm_unchanged(path, before)
 
     def test_changed_input_raises_the_exit_1_error(self) -> None:
-        path = Path(tempfile.mkdtemp()) / "f.bin"
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "f.bin"
         path.write_bytes(b"abc")
         before = cs_area.fingerprint(path)
         path.write_bytes(b"abcd")
@@ -320,7 +335,7 @@ class FingerprintTests(unittest.TestCase):
         self.assertEqual(caught.exception.exit_code, 1)
 
     def test_input_deleted_mid_run_raises_the_exit_1_error(self) -> None:
-        path = Path(tempfile.mkdtemp()) / "f.bin"
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "f.bin"
         path.write_bytes(b"abc")
         before = cs_area.fingerprint(path)
         path.unlink()

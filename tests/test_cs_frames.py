@@ -111,7 +111,20 @@ class FrameArgvTests(unittest.TestCase):
 
     def test_quiet_input_then_raw_output_to_the_pipe(self) -> None:
         argv = self._argv()
-        self.assertEqual(argv[:5], ["ffmpeg", "-v", "error", "-i", f"file:{TAPE}"])
+        self.assertEqual(
+            argv[:9],
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-format_whitelist",
+                cs_probe.FORMAT_WHITELIST,
+                "-f",
+                "mp4",
+                "-i",
+                f"file:{TAPE}",
+            ],
+        )
         self.assertEqual(argv[-5:], ["-f", "rawvideo", "-pix_fmt", "yuv444p", "pipe:1"])
 
 
@@ -136,6 +149,7 @@ class FakeFfmpegCase(unittest.TestCase):
         self.bin = tmp / "bin"
         self.bin.mkdir()
         self.enterContext(mock.patch.dict(os.environ, {"PATH": str(self.bin)}))
+        _fakes.patch_windows_memory_limit(self)
 
     def _fake(self, body: str) -> None:
         _fakes.write_fake_tool(self.bin, "ffmpeg", body)

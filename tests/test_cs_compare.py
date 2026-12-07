@@ -15,6 +15,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
 import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_compare  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_probe  # noqa: E402 - same bootstrap
 import cs_proc  # noqa: E402 - same bootstrap
 from cs_compare import Excerpt, IdetCounts  # noqa: E402 - same bootstrap
 from cs_compare_variants import Variant  # noqa: E402 - same bootstrap
@@ -25,6 +26,8 @@ FPS = 30000 / 1001
 FACTS = ProbeFacts(duration=20.0, fps=FPS, width=720, height=480, has_audio=True)
 EXCERPT = Excerpt(start=1.0, seconds=2.0, fps=FPS, width=720, height=480, frames=59)
 CLIP = Path("c.mp4")
+#: The demuxer whitelist every read of the clip carries (cs_probe.input_args).
+WL = "-format_whitelist", cs_probe.FORMAT_WHITELIST
 
 
 class OptionTypeTests(unittest.TestCase):
@@ -155,27 +158,29 @@ class ArgvTests(unittest.TestCase):
         ex = Excerpt(start=1.23456, seconds=2.0, fps=FPS, width=8, height=6, frames=59)
         self.assertEqual(
             cs_compare.input_args(CLIP, ex),
-            ["-ss", "1.235", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4"],
+            ["-ss", "1.235", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4"],
         )
 
-    def test_a_clip_named_mp4_is_read_as_mp4_and_any_other_as_its_content(self) -> None:
-        # Unforced, ffmpeg sniffs the content: an ffconcat script named `.mp4` would be
-        # read as one. compare also takes a whole tape, in any container, so a name
-        # that is not `.mp4` keeps ffmpeg's own reading.
+    def test_a_clip_named_mp4_is_read_as_mp4_and_any_other_within_the_whitelist(
+        self,
+    ) -> None:
+        # Unforced, ffmpeg sniffs the content: an ffconcat script would be read as one.
+        # compare also takes a whole tape, in any accepted container, so a name that is
+        # not `.mp4` keeps ffmpeg's own reading, but only as a whitelisted demuxer.
         self.assertEqual(
-            cs_compare.input_args(Path("C.MP4"), EXCERPT)[-4:],
-            ["-f", "mp4", "-i", "file:C.MP4"],
+            cs_compare.input_args(Path("C.MP4"), EXCERPT)[-6:],
+            [*WL, "-f", "mp4", "-i", "file:C.MP4"],
         )
         self.assertEqual(
             cs_compare.input_args(Path("tape.mkv"), EXCERPT),
-            ["-ss", "1.000", "-t", "2.000", "-i", "file:tape.mkv"],
+            ["-ss", "1.000", "-t", "2.000", *WL, "-i", "file:tape.mkv"],
         )
 
     def test_the_idet_pass_logs_at_info_level_into_null(self) -> None:
         self.assertEqual(
             cs_compare.idet_argv("ffmpeg", CLIP, EXCERPT),
             ["ffmpeg", "-hide_banner", "-nostats", "-nostdin",
-             "-ss", "1.000", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4",
+             "-ss", "1.000", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4",
              "-an", "-vf", "idet", "-f", "null", "-"],
         )  # fmt: skip
 
@@ -183,7 +188,7 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(
             cs_compare.timing_argv("ffmpeg", CLIP, EXCERPT, Variant("a", "hqdn3d=4")),
             ["ffmpeg", "-v", "error", "-nostdin",
-             "-ss", "1.000", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4",
+             "-ss", "1.000", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4",
              "-an", "-vf", "hqdn3d=4", "-f", "null", "-"],
         )  # fmt: skip
 
@@ -199,7 +204,7 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(
             argv,
             ["ffmpeg", "-v", "error", "-nostdin", "-y",
-             "-ss", "1.000", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4",
+             "-ss", "1.000", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4",
              "-filter_complex", cs_compare.original_stills_graph((10, 30)),
              "-map", "[p0]", "-frames:v", "1", "-update", "1", "file:" + str(parts[0]),
              "-map", "[p1]", "-frames:v", "1", "-update", "1", "file:" + str(parts[1])],
@@ -223,7 +228,7 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(
             argv,
             ["ffmpeg", "-v", "error", "-nostdin", "-y",
-             "-ss", "1.000", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4",
+             "-ss", "1.000", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4",
              "-filter_complex", cs_compare.render_graph("deshake", (10,)),
              "-map", "[out]", "-an", "-c:v", "libx264", "-crf", "16",
              "-preset", "medium", "-pix_fmt", "yuv420p", "file:" + str(video),
@@ -329,7 +334,7 @@ class SizeProbeTests(unittest.TestCase):
         self.assertEqual(
             cs_compare.size_probe_argv("ffmpeg", CLIP, EXCERPT, Variant("a", "crop")),
             ["ffmpeg", "-hide_banner", "-nostats", "-nostdin",
-             "-ss", "1.000", "-t", "2.000", "-f", "mp4", "-i", "file:c.mp4",
+             "-ss", "1.000", "-t", "2.000", *WL, "-f", "mp4", "-i", "file:c.mp4",
              "-an", "-vf", "crop", "-frames:v", "1", "-f", "null", "-"],
         )  # fmt: skip
 

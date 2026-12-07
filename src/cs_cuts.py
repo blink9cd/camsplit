@@ -18,6 +18,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NamedTuple, Protocol
 
+import cs_names
+import cs_opencv_open
 import cs_pair_rule
 from cs_errors import InputError, UsageError
 from cs_types import CutCandidate, FrameScores
@@ -101,10 +103,11 @@ def _run_scenedetect(  # pragma: no cover - the real-library seam above
 ) -> list[tuple[Any, Any]]:
     """Run PySceneDetect's AdaptiveDetector over `video_path`; return its scene list.
 
-    The import is lazy so `--help` and the pure tests never load OpenCV. A missing file
-    already raises OSError inside scenedetect; VideoOpenFailure, for a file that exists but
-    cannot be decoded, derives only from Exception, so it is re-raised as OSError here and
-    no library exception type leaves this seam.
+    The import is lazy so `--help` and the pure tests never load OpenCV. The video is
+    opened by cs_opencv_open.open_video, so only through FFmpeg, and then run as scenedetect.detect
+    runs it (a SceneManager with no stats, no start or end time, not starting in a
+    scene), so the scenes are the ones detect returns. VideoOpenFailure is re-raised as
+    OSError, as in cs_opencv_open.open_video.
     """
     import scenedetect
 
@@ -114,12 +117,14 @@ def _run_scenedetect(  # pragma: no cover - the real-library seam above
     # In-process and offering no timeout parameter: its run time is bounded by the tape's
     # length, since it decodes each frame once. The per-call timeout every blocking call
     # carries is for subprocess and network calls, which this is not.
+    video = cs_opencv_open.open_video(video_path)
     try:
-        scenes: list[tuple[Any, Any]] = scenedetect.detect(
-            video_path, detector, show_progress=show_progress
-        )
+        manager = scenedetect.SceneManager()
+        manager.add_detector(detector)
+        manager.detect_scenes(video=video, show_progress=show_progress)
     except scenedetect.VideoOpenFailure as exc:
         raise OSError(str(exc)) from exc
+    scenes: list[tuple[Any, Any]] = manager.get_scene_list(start_in_scene=False)
     return scenes
 
 
@@ -151,14 +156,16 @@ class SceneDetectCuts:
         Raises InputError naming `video` when it cannot be opened or decoded.
         """
         try:
-            scenes = self._detect_fn(
-                opencv_path(video),
-                adaptive_threshold=self.adaptive_threshold,
-                min_scene_len=self.min_scene_len,
-                show_progress=False,
-            )
+            with cs_opencv_open.opencv_whitelisted():
+                scenes = self._detect_fn(
+                    opencv_path(video),
+                    adaptive_threshold=self.adaptive_threshold,
+                    min_scene_len=self.min_scene_len,
+                    show_progress=False,
+                )
         except OSError as exc:
-            raise InputError(f"cannot read video {video}: {exc}") from exc
+            text = cs_names.error_text(exc)
+            raise InputError(f"cannot read video {video}: {text}") from exc
         # The first scene starts the tape, not at a cut. FrameTimecode.seconds, because
         # PySceneDetect 0.7.2 deprecates get_seconds().
         return [
@@ -270,9 +277,10 @@ def _run_frame_scores(  # pragma: no cover - the real-library seam above
 ) -> FrameScores:
     """Score every frame of `video_path` in one PySceneDetect pass; see FrameScores.
 
-    Lazy import and OSError translation as in `_run_scenedetect`. The detector below hands
-    each frame to a FrameRecorder, giving it ContentDetector's own scorer and its record of
-    the frame before, so each score is the library's content_val exactly.
+    Lazy import, FFmpeg-only open and OSError translation as in `_run_scenedetect`. The
+    detector below hands each frame to a FrameRecorder, giving it ContentDetector's own
+    scorer and its record of the frame before, so each score is the library's content_val
+    exactly.
 
     The library's own downscale is turned off and done here instead, the way SceneManager
     does it, so the scores and the hold see the frame they always saw while the motion
@@ -310,8 +318,8 @@ def _run_frame_scores(  # pragma: no cover - the real-library seam above
 
     detector = _Detector()
     # Bounded by the tape's length, as in _run_scenedetect.
+    video = cs_opencv_open.open_video(video_path)
     try:
-        video = scenedetect.open_video(video_path)
         manager = scenedetect.SceneManager()
         manager.auto_downscale = False
         manager.add_detector(detector)
@@ -361,9 +369,13 @@ class PairCuts:
             min_scene_len=self.min_scene_len,
         )
         try:
-            frames = self._score_fn(opencv_path(video), rule=rule, show_progress=False)
+            with cs_opencv_open.opencv_whitelisted():
+                frames = self._score_fn(
+                    opencv_path(video), rule=rule, show_progress=False
+                )
         except OSError as exc:
-            raise InputError(f"cannot read video {video}: {exc}") from exc
+            text = cs_names.error_text(exc)
+            raise InputError(f"cannot read video {video}: {text}") from exc
         found = cs_pair_rule.cut_frames(frames.scores, frames.skips, rule)
         cuts = tuple(CutCandidate(frames.seconds[t], self.name) for t in found)
         return DetectedCuts(cuts, frames)

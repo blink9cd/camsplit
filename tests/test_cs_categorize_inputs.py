@@ -287,6 +287,13 @@ class SplitsReadTests(RunCase):
         with self.assertRaisesRegex(InputError, "absent.csv"):
             self.load(splits=self.run_dir / "absent.csv")
 
+    def test_an_odd_name_is_spelled_as_it_is(self) -> None:
+        # str(OSError) would show the no-break space escaped, as a backslash-x escape.
+        path = self.run_dir / "a\u00a0b.csv"
+        with self.assertRaises(InputError) as caught:
+            ci.read_splits(path)
+        self.assertIn(f": '{path}'", str(caught.exception))
+
     def test_not_utf8(self) -> None:
         path = self.run_dir / "bad.csv"
         path.write_bytes(b"\xff\xfe")
@@ -362,7 +369,7 @@ class SafeNameTests(unittest.TestCase):
     """A splits cell's name may not climb out of the folder."""
 
     def test_refused(self) -> None:
-        for cell in ("", "a/b", "a\\b", "..", "x..mp4"):
+        for cell in ("", "a/b", "a\\b", "..", "x..mp4", "0:"):
             with self.subTest(cell=cell), self.assertRaises(InputError):
                 ci.safe_name(cell)
 

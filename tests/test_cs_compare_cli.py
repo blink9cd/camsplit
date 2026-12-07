@@ -288,7 +288,7 @@ class CompareCliTests(CompareCliCase):
         )
 
     def test_a_missing_ffmpeg_exits_2_before_anything_runs(self) -> None:
-        (self.bin / "ffmpeg").unlink()
+        self._remove_fake("ffmpeg")
         code, _, err = self._main()
         self.assertEqual(code, 2)
         self.assertIn("ffmpeg", err)

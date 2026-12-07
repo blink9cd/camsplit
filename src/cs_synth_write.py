@@ -7,6 +7,7 @@ publishing both files without ever overwriting one already there.
 
 from __future__ import annotations
 
+import errno
 import json
 import subprocess
 import tempfile
@@ -84,6 +85,9 @@ def _feed(proc: subprocess.Popen[bytes], frames: Iterator[bytes]) -> None:
         proc.stdin.close()  # the end of the input, so the encoder finishes
     except BrokenPipeError:
         pass  # the encoder exited or was killed; its exit status reports why
+    except OSError as exc:  # pragma: no cover - Windows reports a broken pipe as EINVAL
+        if exc.errno != errno.EINVAL:
+            raise
 
 
 def _write_json(path: Path, doc: object) -> None:

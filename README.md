@@ -7,7 +7,7 @@ black fields between recordings, and from the camcorder's burned-in date stamp. 
 trims the junk, keeps the audio, and reports every cut it made and every one it
 turned down.
 
-It carries nine commands:
+It carries ten commands:
 
 | Command | What it does |
 | --- | --- |
@@ -20,6 +20,7 @@ It carries nine commands:
 | `categorize` | Sorts clips into dated and undated folders by their date stamp, with a text record and a local transcript of each |
 | `compare` | Renders a clip's excerpt before and after each candidate cleanup filter, as a side-by-side video and stills, or with `--audio` as a pair of audio players |
 | `clean` | Cleans every clip of a clips folder through one cleanup chain, into a new folder beside it |
+| `keep` | Copies chosen work outputs into a destination folder without overwriting, and retires the work area |
 
 This page is the front door. The reference for every command, option, file, and rule is
 [camsplit.md](camsplit.md).
@@ -194,4 +195,4 @@ when camsplit runs.
 
 ## License
 
-GNU Affero General Public License v3.0 or later; see `LICENSE`. This is version 0.1.0.
+GNU Affero General Public License v3.0 or later; see `LICENSE`.

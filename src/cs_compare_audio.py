@@ -32,6 +32,8 @@ from cs_types import ProbeFacts
 AUDIO_DIR, AUDIO_SUFFIX = "audio", ".wav"
 #: 16-bit PCM, so what is heard is the filter and not a codec.
 AUDIO_CODEC = "pcm_s16le"
+#: The format the WAVs are written as, and read back as: compare's own files, never a clip.
+WAV_DEMUXER = "wav"
 #: How far, in seconds, a variant's length may sit from the original's.
 DURATION_TOLERANCE_S = 0.1
 #: What a probed stream may claim; anything outside either range is unreadable.
@@ -135,13 +137,13 @@ def audio_probe_argv(ffprobe: str, clip: Path) -> list[str]:
     """The ffprobe call printing an `index,rate,channels` line per audio stream of `clip`.
 
     The index is asked for because a transport stream prints each stream again under its
-    program; the repeat carries the same index, so parse_audio_probe counts it once. A
-    clip named `.mp4` is read as MP4, as every pass reads it (_input_args).
+    program; the repeat carries the same index, so parse_audio_probe counts it once. The
+    clip is opened through cs_probe.input_args, as every pass opens it (_input_args).
     """
     return [
         ffprobe, "-v", "error", "-select_streams", "a",
         "-show_entries", "stream=index,sample_rate,channels",
-        "-of", "csv=p=0", *cs_probe.format_args(clip), cs_proc.ffmpeg_file(clip),
+        "-of", "csv=p=0", *cs_probe.input_args(clip), cs_proc.ffmpeg_file(clip),
     ]  # fmt: skip
 
 
@@ -219,12 +221,12 @@ def audio_excerpt_of(
 def _input_args(clip: Path, ex: AudioExcerpt) -> list[str]:
     """The excerpt as ffmpeg's input: an input-side seek and length, then the clip.
 
-    A clip named `.mp4` is read as MP4 whatever it holds, as a picture run reads it
-    (cs_compare.input_args); any other name is read by its content.
+    The clip is opened through cs_probe.input_args, as a picture run opens it
+    (cs_compare.input_args): only as a whitelisted container, and as MP4 when `.mp4`.
     """
     return [
         "-ss", f"{ex.start:.3f}", "-t", f"{ex.seconds:.3f}",
-        *cs_probe.format_args(clip), "-i", cs_proc.ffmpeg_file(clip),
+        *cs_probe.input_args(clip), "-i", cs_proc.ffmpeg_file(clip),
     ]  # fmt: skip
 
 
@@ -246,7 +248,7 @@ def _wav_output(ex: AudioExcerpt, part: Path) -> list[str]:
     # players would then differ in more than the filter.
     return [
         "-ar", str(ex.sample_rate), "-ac", str(ex.channels), "-c:a", AUDIO_CODEC,
-        "-fs", str(wav_cap(ex)), "-f", "wav",
+        "-fs", str(wav_cap(ex)), "-f", WAV_DEMUXER,
         cs_proc.ffmpeg_file(part),
     ]  # fmt: skip
 
@@ -290,11 +292,16 @@ def audio_render_argv(
 
 
 def duration_probe_argv(ffprobe: str, audio: Path) -> list[str]:
-    """The ffprobe call printing the length, in seconds, of `audio`'s first stream."""
+    """The ffprobe call printing the length, in seconds, of `audio`'s first stream.
+
+    `audio` is a WAV compare itself wrote, never the user's clip, so it is opened with no
+    whitelist: wav is not a container a tape comes in, and nothing else names it. It is
+    still read as `-f wav`, so not even that file is read as whatever its content says.
+    """
     return [
         ffprobe, "-v", "error", "-select_streams", "a:0",
         "-show_entries", "stream=duration", "-of", "csv=p=0",
-        cs_proc.ffmpeg_file(audio),
+        "-f", WAV_DEMUXER, cs_proc.ffmpeg_file(audio),
     ]  # fmt: skip
 
 
@@ -421,9 +428,13 @@ def check_duration(duration: float | None, original: float) -> None:
 
 
 def levels_argv(ffmpeg: str, audio: Path) -> list[str]:
-    """The level measure: volumedetect over `audio`, its summary logged at info level."""
+    """The level measure: volumedetect over `audio`, its summary logged at info level.
+
+    `audio` is compare's own WAV, opened unwhitelisted but as `-f wav`, as
+    duration_probe_argv says.
+    """
     return [
-        ffmpeg, "-hide_banner", "-nostats", "-nostdin",
+        ffmpeg, "-hide_banner", "-nostats", "-nostdin", "-f", WAV_DEMUXER,
         "-i", cs_proc.ffmpeg_file(audio), "-af", "volumedetect", "-f", "null", "-",
     ]  # fmt: skip
 

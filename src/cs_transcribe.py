@@ -37,6 +37,14 @@ WHISPER_TIMEOUT_PER_SECOND = 10.0
 # second per second of clip on top of a startup allowance only stops a hang.
 EXTRACT_TIMEOUT_BASE_S = 60.0
 EXTRACT_TIMEOUT_PER_SECOND = 1.0
+# The memory each program's process tree may use: far over what it needs, so only a
+# runaway trips it. Measured on ffmpeg 9 and whisper.cpp with ggml-large-v3-turbo, plainly
+# and under guard malloc (which stress campaigns run them under, at a page or more per
+# allocation): the extract of a 60 s 720x480 clip peaked at 20 MiB plainly and 24 MiB
+# guarded, and whisper-cli at 1.9 GiB plainly on 15 s of speech, 2.0 GiB on 5 minutes, and
+# 3.6 GiB guarded. Whisper's room also covers a larger model named with --whisper-model.
+EXTRACT_MEMORY_LIMIT = 1 << 30
+WHISPER_MEMORY_LIMIT = 8 << 30
 
 #: What ffmpeg prints when the clip has no audio stream for -vn to leave behind.
 NO_STREAM_MESSAGE = "does not contain any stream"
@@ -81,21 +89,21 @@ def tidy(text: str) -> str:
     return " ".join(text.split())
 
 
-def _extract_argv(ffmpeg: str, clip: Path, wav: Path) -> list[str]:
+def extract_argv(ffmpeg: str, clip: Path, wav: Path) -> list[str]:
     """The ffmpeg command writing `clip`'s audio to `wav` as Whisper's input format.
 
     `wav` is in the clip's scratch folder, which is fresh and empty for each clip, so
     `-n` refuses a file already there rather than writing over one that is not ours.
-    The clip is read as cs_probe.CLIP_DEMUXER whatever it holds, so a clip that is
-    really an ffconcat script fails rather than pulling in a file never listed.
+    The clip is read as cs_probe.CLIP_DEMUXER whatever it holds, under the demuxer
+    whitelist (cs_probe.input_args), so a clip that is really an ffconcat script fails
+    rather than pulling in a file never listed.
     """
     return [
         ffmpeg,
         "-v",
         "error",
         "-n",
-        "-f",
-        cs_probe.CLIP_DEMUXER,
+        *cs_probe.input_args(clip, demuxer=cs_probe.CLIP_DEMUXER),
         "-i",
         cs_proc.ffmpeg_file(clip),
         "-vn",
@@ -125,7 +133,7 @@ def _failed(
     return Transcript("", "failed", reason)
 
 
-def _whisper_argv(
+def whisper_argv(
     whisper: str, model: Path, vad_model: Path, language: str, prefix: Path, wav: Path
 ) -> list[str]:
     """The whisper-cli command writing `wav`'s text, untimed, to `prefix` plus .txt."""
@@ -169,14 +177,17 @@ def transcribe(
         _failed, programs=(ffmpeg, whisper), folders=(clip, wav, model, vad_model)
     )
     try:
-        cs_proc.run(_extract_argv(ffmpeg, clip, wav), extract_timeout)
+        argv = extract_argv(ffmpeg, clip, wav)
+        cs_proc.run_bounded(argv, extract_timeout, memory_limit=EXTRACT_MEMORY_LIMIT)
     except ProcessError as exc:
         if NO_STREAM_MESSAGE in str(exc):
             return Transcript("", "no-speech", NO_AUDIO_DETAIL)
         return failed(str(exc))
-    argv = _whisper_argv(whisper, model, vad_model, language, prefix, wav)
+    argv = whisper_argv(whisper, model, vad_model, language, prefix, wav)
     try:
-        cs_proc.run(argv, whisper_timeout(duration))
+        cs_proc.run_bounded(
+            argv, whisper_timeout(duration), memory_limit=WHISPER_MEMORY_LIMIT
+        )
     except ProcessError as exc:
         return failed(str(exc))
     written = Path(f"{prefix}{TEXT_SUFFIX}")

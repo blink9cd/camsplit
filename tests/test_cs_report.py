@@ -14,6 +14,7 @@ from unittest import mock
 _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
+import cs_probe  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_proc  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_report  # noqa: E402 - import follows the sys.path bootstrap above
 from _plan_fixtures import TempCase, sample_plan  # noqa: E402 - same bootstrap
@@ -225,7 +226,9 @@ class WriteReportTests(TempCase):
         thumb = self.dir / "thumbs" / "b01_before.jpg"
         self.assertEqual(
             argv,
-            ["ffmpeg", "-v", "error", "-ss", "9.500", "-i", f"file:{tape}"]
+            ["ffmpeg", "-v", "error", "-ss", "9.500"]
+            + ["-format_whitelist", cs_probe.FORMAT_WHITELIST, "-f", "mp4"]
+            + ["-i", f"file:{tape}"]
             + ["-frames:v", "1", "-vf", "scale=240:-1", "-n", f"file:{thumb}"],
         )
         self.assertEqual(timeout, cs_report.THUMB_TIMEOUT_S)

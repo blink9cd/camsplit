@@ -16,10 +16,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cs_clean_cli  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_compare_cli  # noqa: E402 - same bootstrap
+import cs_keep_cli  # noqa: E402 - same bootstrap
 import cs_stage_commands  # noqa: E402 - same bootstrap
 
 #: Each stage command, and the runner it must hand its parsed options to.
-RUNNERS = {"compare": cs_compare_cli.run_compare, "clean": cs_clean_cli.run_clean}
+RUNNERS = {
+    "compare": cs_compare_cli.run_compare,
+    "clean": cs_clean_cli.run_clean,
+    "keep": cs_keep_cli.run_keep,
+}
 
 
 def _registered(tool_version: str = "9.9.9") -> dict[str, argparse.ArgumentParser]:

@@ -20,6 +20,7 @@ from contextlib import redirect_stdout
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
@@ -27,6 +28,7 @@ sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
 import _cli_case  # noqa: E402 - import follows the sys.path bootstrap above
 import camsplit  # noqa: E402 - same bootstrap
 import cs_area  # noqa: E402 - same bootstrap
+import cs_scratch  # noqa: E402 - same bootstrap
 import cs_synth_write  # noqa: E402 - same bootstrap
 from cs_synth import Segment  # noqa: E402 - same bootstrap
 
@@ -74,7 +76,10 @@ class CategorizeLiveTests(unittest.TestCase):
             tape = area / "inputs" / "synth.mp4"
             tape.parent.mkdir(parents=True)
             cs_synth_write.write_tape(tape, RECIPE, width=720, height=480)
-            with redirect_stdout(io.StringIO()):
+            with (
+                mock.patch.object(cs_scratch, "LIVE_FSTAB", None),
+                redirect_stdout(io.StringIO()),
+            ):
                 camsplit.main(["split", "--input", str(tape)])
             run = area / "work" / "synth" / "run-01"
             watched = [tape, *sorted(p for p in run.rglob("*") if p.is_file())]

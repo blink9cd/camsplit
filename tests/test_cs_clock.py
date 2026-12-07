@@ -183,7 +183,7 @@ class ReadClockTests(_fakes.FakeToolsCase):
     def test_tesseract_gets_a_duration_scaled_timeout(self) -> None:
         long_tape = ProbeFacts(900.0, 29.97, FRAME_W, FRAME_H, True)
         with (
-            mock.patch.object(cs_clock.cs_proc, "run") as run,
+            mock.patch.object(cs_clock.cs_proc, "run_bounded") as run,
             mock.patch.object(
                 cs_clock.cs_frames, "iter_planes", return_value=_planes(1)
             ),

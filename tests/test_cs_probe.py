@@ -57,10 +57,31 @@ class ProbeTests(unittest.TestCase):
 
 
 class ProbeEdgeTests(unittest.TestCase):
+    def test_reads_each_audio_streams_duration(self) -> None:
+        doc = json.loads(SAMPLE)
+        doc["streams"][1]["duration"] = "3600.25"
+        doc["streams"].append({"codec_type": "audio", "duration": "3599.5"})
+        facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(json.dumps(doc)))
+        self.assertEqual(facts.audio_durations, (3600.25, 3599.5))
+
+    def test_missing_or_non_numeric_audio_stream_duration_is_none(self) -> None:
+        doc = json.loads(SAMPLE)
+        doc["streams"].extend(
+            [
+                {"codec_type": "audio", "duration": "N/A"},
+                {"codec_type": "audio", "duration": "nan"},
+                {"codec_type": "audio", "duration": "inf"},
+            ]
+        )
+        facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(json.dumps(doc)))
+        self.assertTrue(facts.has_audio)
+        self.assertEqual(facts.audio_durations, (None, None, None, None))
+
     def test_no_audio_stream_reports_no_audio(self) -> None:
         silent = SAMPLE.replace('{"codec_type": "audio"}', '{"codec_type": "data"}')
         facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(silent))
         self.assertFalse(facts.has_audio)
+        self.assertEqual(facts.audio_durations, ())
 
     def test_first_video_stream_wins(self) -> None:
         doc = json.loads(SAMPLE)
@@ -74,7 +95,7 @@ class ProbeEdgeTests(unittest.TestCase):
         with self.assertRaisesRegex(InputError, "cannot read x.mp4"):
             cs_probe.probe(Path("x.mp4"), runner=fake_runner(bad))
 
-    def test_a_demuxer_is_forced_only_when_asked(self) -> None:
+    def test_a_demuxer_is_forced_when_asked_or_named_mp4(self) -> None:
         seen: list[list[str]] = []
 
         def _run(
@@ -83,10 +104,15 @@ class ProbeEdgeTests(unittest.TestCase):
             seen.append(list(argv))
             return subprocess.CompletedProcess(list(argv), 0, SAMPLE, "")
 
-        cs_probe.probe(Path("x.mp4"), runner=_run)
-        cs_probe.probe(Path("x.mp4"), runner=_run, demuxer="mp4")
+        cs_probe.probe(Path("x.mkv"), runner=_run)
+        cs_probe.probe(Path("x.mkv"), runner=_run, demuxer="mp4")
+        cs_probe.probe(Path("x.MP4"), runner=_run)
         self.assertNotIn("-f", seen[0])
-        self.assertEqual(seen[1][-3:], ["-f", "mp4", "file:x.mp4"])
+        self.assertEqual(seen[1][-3:], ["-f", "mp4", "file:x.mkv"])
+        self.assertEqual(seen[2][-3:], ["-f", "mp4", "file:x.MP4"])
+        for argv in seen:
+            at = argv.index("-format_whitelist")
+            self.assertEqual(argv[at + 1], cs_probe.FORMAT_WHITELIST)
 
     def test_a_clip_named_mp4_is_read_as_mp4_whatever_its_case(self) -> None:
         self.assertEqual(cs_probe.CLIP_DEMUXER, "mp4")
@@ -124,9 +150,13 @@ class ProbeEdgeTests(unittest.TestCase):
                 "-v",
                 "error",
                 "-show_entries",
-                "format=duration:stream=codec_type,width,height,r_frame_rate",
+                "format=duration:stream=codec_type,width,height,r_frame_rate,duration",
                 "-of",
                 "json",
+                "-format_whitelist",
+                cs_probe.FORMAT_WHITELIST,
+                "-f",
+                "mp4",
                 "file:tape.mp4",
             ],
         )

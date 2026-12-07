@@ -7,7 +7,8 @@ never served: its CSS is inline, it names no external URL, and every value from 
 is HTML-escaped, since you may have hand-edited plan.json. Nothing is ever overwritten: an
 existing
 `thumbs/` or `report.html` is refused, and ffmpeg runs with `-n` so it refuses an
-existing JPEG.
+existing JPEG. Each grab opens the tape through cs_probe.input_args, so only as a
+container camsplit accepts.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ import os
 from collections.abc import Mapping
 from pathlib import Path
 
+import cs_probe
 import cs_proc
 from cs_errors import UsageError
 from cs_plan import Plan, PlanClip
@@ -225,7 +227,8 @@ def render_html(plan: Plan, thumbs: Mapping[str, str]) -> str:
 def _thumb_argv(ffmpeg: str, tape: Path, t: float, out: Path) -> list[str]:
     """The ffmpeg call grabbing one frame at `t`; `-n` refuses an existing output."""
     return [
-        ffmpeg, "-v", "error", "-ss", f"{t:.3f}", "-i", cs_proc.ffmpeg_file(tape),
+        ffmpeg, "-v", "error", "-ss", f"{t:.3f}",
+        *cs_probe.input_args(tape), "-i", cs_proc.ffmpeg_file(tape),
         "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-1",
         "-n", cs_proc.ffmpeg_file(out),
     ]  # fmt: skip

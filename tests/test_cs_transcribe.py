@@ -14,8 +14,9 @@ from unittest import mock
 _HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
+import cs_probe  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_transcribe  # noqa: E402 - import follows the sys.path bootstrap above
-from _fakes import FakeToolsCase  # noqa: E402 - same bootstrap
+from _fakes import FakeToolsCase, fake_tool_path  # noqa: E402 - same bootstrap
 from cs_errors import MissingToolError  # noqa: E402 - same bootstrap
 
 # A fake ffmpeg: writes its last argument (the output, after "file:") and records argv.
@@ -145,8 +146,8 @@ class TranscribeTests(FakeToolsCase):
         return cs_transcribe.transcribe(
             self.clip,
             duration=DURATION,
-            ffmpeg=str(self.bin / "ffmpeg"),
-            whisper=str(self.bin / "whisper-cli"),
+            ffmpeg=str(fake_tool_path(self.bin, "ffmpeg")),
+            whisper=str(fake_tool_path(self.bin, "whisper-cli")),
             model=self.model,
             vad_model=self.vad,
             language=LANGUAGE,
@@ -173,9 +174,20 @@ class TranscribeTests(FakeToolsCase):
         wav = self.work / "audio.wav"
         start = ffmpeg.index("-i")
         # -n: the scratch folder is fresh, so a file already at the wav is never ours.
-        # -f mp4: unforced, ffmpeg sniffs the content, and an ffconcat script named
-        # `.mp4` would be read as one, pulling in a file categorize never listed.
-        self.assertEqual(ffmpeg[:start], ["-v", "error", "-n", "-f", "mp4"])
+        # -f mp4 under the demuxer whitelist: unforced, ffmpeg sniffs the content, and
+        # an ffconcat script would be read as one, pulling in a file never listed.
+        self.assertEqual(
+            ffmpeg[:start],
+            [
+                "-v",
+                "error",
+                "-n",
+                "-format_whitelist",
+                cs_probe.FORMAT_WHITELIST,
+                "-f",
+                "mp4",
+            ],
+        )
         self.assertEqual(
             ffmpeg[start:],
             [
@@ -249,9 +261,9 @@ class TranscribeTests(FakeToolsCase):
     def test_whisper_is_bounded_by_the_scaled_timeout(self) -> None:
         self._fake("ffmpeg", FFMPEG_WRITES)
         self._whisper("words")
-        real_run = cs_transcribe.cs_proc.run
+        real_run = cs_transcribe.cs_proc.run_bounded
         with mock.patch.object(
-            cs_transcribe.cs_proc, "run", side_effect=real_run
+            cs_transcribe.cs_proc, "run_bounded", side_effect=real_run
         ) as run:
             self._transcribe()
         self.assertEqual(

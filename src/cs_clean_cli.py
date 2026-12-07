@@ -1,7 +1,8 @@
 """The `clean` command: its parser and options, and its runner, which prints each clip.
 
 The options are one per cleanup step, each checked by its type or its list of words
-before the run starts, plus cut's two x264 options; the run itself is cs_clean_run's.
+before the run starts, plus cut's two x264 options and the audio switch; the run itself
+is cs_clean_run's.
 """
 
 from __future__ import annotations
@@ -26,8 +27,9 @@ HELP = "clean every clip of a clips folder into a new clean folder beside it"
 DESCRIPTION = (
     "Clean each clip of a clips folder: deinterlace it when idet reads it interlaced, "
     "mask the head-switching band along the bottom, shift the chroma left, and take "
-    "the grain down, re-encoding the video and copying the audio unchanged. The clips "
-    "are only read; a clip that fails is reported and the rest still run."
+    "the grain down, re-encoding the video and copying the audio unchanged unless "
+    "--audio asks for the chosen audio chain. The clips are only read; a clip that "
+    "fails is reported and the rest still run."
 )
 EPILOG = (
     "Prerequisites: ffmpeg, built with libx264, and ffprobe on PATH; clean exits 2 "
@@ -81,7 +83,7 @@ def _add_step_options(parser: argparse.ArgumentParser) -> None:
 
 
 def _add_encode_options(parser: argparse.ArgumentParser) -> None:
-    """The two x264 options cut takes, with its defaults."""
+    """The two x264 options cut takes, with its defaults, and the audio switch."""
     parser.add_argument(
         "--crf", metavar="CRF", default=cs_cut.DEFAULT_CRF,
         type=cs_clean.whole_number_option(cs_cut.CRF_MIN, cs_cut.CRF_MAX),
@@ -91,6 +93,12 @@ def _add_encode_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--preset", choices=cs_cut.X264_PRESETS, metavar="PRESET", default="medium",
         help="x264 speed preset, ultrafast to placebo: slower packs smaller",
+    )  # fmt: skip
+    parser.add_argument(
+        "--audio", action="store_true",
+        help="filter every audio stream through the chosen chain "
+        f"({cs_clean.AUDIO_CHAIN}) into AAC at {cs_clean.AUDIO_BITRATE}; "
+        "omitted, the audio is copied unchanged",
     )  # fmt: skip
 
 
@@ -103,6 +111,7 @@ def settings_from(args: argparse.Namespace) -> CleanSettings:
         denoise=args.denoise,
         crf=args.crf,
         preset=args.preset,
+        audio=args.audio,
     )
 
 

@@ -2,6 +2,50 @@
 
 Notable changes to this project, newest first.
 
+## 0.3.0 - 2026-12-07
+
+### Added
+
+- `clean --audio`: filters every audio stream of a clip through the audio cleanup chain
+  (`highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm`) into AAC at 192 kbps instead of
+  copying it unchanged, and verifies every cleaned audio stream's duration stays within
+  0.1 s of its source. `clean.json` moves to schema `2`, adding an `audio` object
+  (`codec`, `filter`, `bitrate`) under `settings`. See `samples/clean.md` for a hand run.
+- `keep`: copies chosen clips, categorized folders, or run outputs out of a `--work` area
+  into `--dest`, preserving relative paths under `--work`, and writes `.scratch-done`
+  atomically at `--work`'s root unless `--no-retire` is given. Refuses before writing
+  anything if any target exists, if any source escapes `--work`, or if any symlink is
+  encountered. `analyze` also records regenerable `.scratch` and `thumbs` folders in
+  `<work>/.scratch-caches`.
+- Process-tree memory bounds across every native tool call that reads untrusted media or
+  images (`ffmpeg`, `ffprobe`, `tesseract`, `whisper-cli`) through the vendored
+  `bounded_run` library, including a new `stream_bounded` entry point for raw video and
+  audio decoding, failing closed when a child's process tree exceeds its memory limit.
+
+### Changed
+
+- `camsplit --version` and every generated `tool_version` field now match the package
+  version (`0.3.0`).
+- `README.md` lists all ten commands (including `keep`) and drops the stale version line;
+  `samples/README.md` corrects the baseline `compare` output folder name (`compare-2`).
+
+### Fixed
+
+- Every `ffmpeg` and `ffprobe` read of a tape or clip now passes a container demuxer
+  whitelist (`FORMAT_WHITELIST`) through one helper, and `compare --audio` forces the
+  `wav` demuxer when reading its rendered WAV files, preventing disguised `ffconcat` or
+  image-sequence inputs from reading unintended files.
+- Hard-cut detection (`analyze` and `split`) now passes the same demuxer whitelist to
+  OpenCV's FFmpeg backend, pre-opens the tape through FFmpeg alone before PySceneDetect's
+  `CAP_ANY` open, and rejects any capture opened by a non-FFmpeg backend.
+- `clean` caps per-clip `ffmpeg` timeouts at four hours so a container claiming a huge
+  duration cannot buy an unbounded run.
+- Failure reasons in `categorize` clip placement and `OSError` or scratch reads strip
+  machine folder paths before printing or recording.
+- Reliability and portability fixes in `bounded_run` and `camsplit`, including rejecting
+  non-finite or non-positive timeouts before spawning, bounded memory watchdog walks,
+  clean stream shutdown on interrupts, and Linux and Windows path and test fixes.
+
 ## 0.2.0 - 2026-11-17
 
 ### Added

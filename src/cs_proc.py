@@ -1,4 +1,8 @@
-"""The one place camsplit starts other programs: timeouts, tool lookup, watched children."""
+"""The one place camsplit starts other programs: timeouts, memory bounds, tool lookup.
+
+A child it streams from runs under bounded_run's streaming entry point, and one it
+streams into is watched here (Watched), so none outlives its bound.
+"""
 
 from __future__ import annotations
 
@@ -38,6 +42,17 @@ REAP_GRACE_S = 5.0
 DRAIN_GRACE_S = 1.0
 #: ffmpeg's protocol for a local file, prefixed to every path it is handed.
 FILE_PROTOCOL = "file:"
+# Bytes in a mebibyte, the unit a memory bound is named in.
+_MIB = 1 << 20
+#: The memory a raw stream's process tree may use: far over what it needs, so only a
+#: runaway trips it. Measured on ffmpeg 9, plainly and under guard malloc, decoding a
+#: 60 s 720x480 clip and a 20 s 1920x1080 one to the feature planes, a stamp read's gray
+#: crop, and the 8 kHz sound: the picture reads peaked at 39 / 95 MiB on the first and
+#: 109 / 164 MiB on the second, the sound at 21 / 40 MiB. A larger picture costs more;
+#: the bound leaves room for that without having been measured there.
+STREAM_MEMORY_LIMIT = 2 << 30
+# Where bounded_run refuses a memory bound before spawning: its module and function.
+_MEMORY_MODULE, _MEMORY_CHECK = "boundedrun_memory", "memory_bound"
 
 
 def ffmpeg_file(path: Path) -> str:
@@ -67,6 +82,79 @@ def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]
         done = bounded_run.run_bounded(list(argv), timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         raise ProcessError(f"{argv[0]} timed out after {timeout:g} s") from exc
+    return _succeeded(argv, done)
+
+
+def run_bounded(
+    argv: Sequence[str], timeout: float, *, memory_limit: int
+) -> subprocess.CompletedProcess[str]:
+    """Run argv as `run` does, its process tree also held under `memory_limit` bytes.
+
+    Past the bound the tree is killed and ProcessError says so; so it is when the bound
+    cannot be watched, since the child would otherwise run on with no bound at all.
+    """
+    with _bounded_errors(argv, timeout, memory_limit):
+        done = bounded_run.run_bounded(
+            list(argv), timeout=timeout, memory_limit=memory_limit
+        )
+    return _succeeded(argv, done)
+
+
+@contextlib.contextmanager
+def _bounded_errors(
+    argv: Sequence[str], timeout: float, memory_limit: int
+) -> Iterator[None]:
+    """Word each way a bounded run of argv can fail as a ProcessError naming its bound.
+
+    A timeout, a breach, a watch that failed, and a platform that cannot watch the bound;
+    any other ValueError is a defect of its own and propagates unchanged.
+    """
+    bound = f"{memory_limit // _MIB} MiB"
+    try:
+        yield
+    except subprocess.TimeoutExpired as exc:
+        raise ProcessError(f"{argv[0]} timed out after {timeout:g} s") from exc
+    except bounded_run.MemoryLimitExceeded as exc:
+        raise ProcessError(f"{argv[0]} passed its memory bound of {bound}") from exc
+    except bounded_run.MemoryWatchFailed as exc:
+        raise ProcessError(
+            f"{argv[0]} was stopped: {argv[0]}'s memory could not be watched against "
+            f"its bound of {bound}"
+        ) from exc
+    except ValueError as exc:
+        if not _refused_for_platform(exc, memory_limit):
+            raise
+        raise ProcessError(
+            f"{argv[0]} was not started: {argv[0]}'s memory bound of {bound} cannot be "
+            "enforced on this platform"
+        ) from exc
+
+
+def _refused_for_platform(exc: ValueError, memory_limit: int) -> bool:
+    """Whether `exc` is bounded_run refusing, before spawning, a platform it cannot watch.
+
+    bounded_run raises that refusal as a plain ValueError, with no type of its own, from
+    its pre-spawn check `memory_bound`; that check also refuses a limit that is not a
+    positive int. So the refusal is a ValueError whose innermost frame is that check, for
+    a limit the check accepts. Any other ValueError, Popen's refusal of an argument
+    holding a NUL say, is a defect of its own and is left to propagate unchanged.
+    """
+    frame = exc.__traceback__
+    while frame is not None and frame.tb_next is not None:
+        frame = frame.tb_next
+    raised_by_check = (
+        frame is not None
+        and frame.tb_frame.f_code.co_name == _MEMORY_CHECK
+        and frame.tb_frame.f_globals.get("__name__") == _MEMORY_MODULE
+    )
+    limit_ok = not isinstance(memory_limit, bool) and memory_limit > 0
+    return raised_by_check and limit_ok
+
+
+def _succeeded(
+    argv: Sequence[str], done: subprocess.CompletedProcess[str]
+) -> subprocess.CompletedProcess[str]:
+    """`done`, or ProcessError carrying its stderr's tail when it exited nonzero."""
     if done.returncode != 0:
         tail = done.stderr[-STDERR_TAIL_CHARS:]
         raise ProcessError(f"{argv[0]} exited {done.returncode}: {tail}")
@@ -76,25 +164,25 @@ def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]
 def stream_raw(
     argv: Sequence[str], frame_bytes: int, timeout: float
 ) -> Iterator[bytes]:
-    """Yield fixed-size frames from argv's stdout; the child is killed past `timeout`.
+    """Yield fixed-size frames from argv's stdout; the child is killed past its bounds.
 
-    `timeout` bounds the whole run, the reading and the wait for the exit together.
+    `timeout` bounds the whole run, the reading and the wait for the exit together, and
+    STREAM_MEMORY_LIMIT the memory of the child's whole process tree; either kill is a
+    ProcessError naming it, as is a nonzero exit, with its stderr's tail. A partial tail
+    frame is dropped, never padded.
     """
-    # stdin is DEVNULL so the child cannot swallow the operator's keystrokes, or stop on
-    # SIGTTIN in a background job, by reading the caller's terminal.
-    child = Watched(argv, timeout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
-    try:
-        assert child.proc.stdout is not None  # set by stdout=PIPE above
-        while chunk := child.proc.stdout.read(frame_bytes):
-            if len(chunk) < frame_bytes:
-                break  # a partial tail frame is dropped, never padded
-            yield chunk
-        child.wait()
-    finally:
-        # Runs on every exit, a reader that stopped early included, so the child never
-        # outlives the generator.
-        child.reap()
-    child.check()
+    with _bounded_errors(argv, timeout, STREAM_MEMORY_LIMIT):
+        # bounded_run gives the child an empty stdin, so it cannot swallow the operator's
+        # keystrokes, and kills its tree when the generator is closed early, so the child
+        # never outlives it.
+        with bounded_run.stream_bounded(
+            list(argv), timeout=timeout, memory_limit=STREAM_MEMORY_LIMIT
+        ) as stream:
+            while len(chunk := stream.read(frame_bytes)) == frame_bytes:
+                yield chunk
+    if stream.returncode != 0:
+        tail = stream.stderr.decode(errors="replace")[-STDERR_TAIL_CHARS:]
+        raise ProcessError(f"{argv[0]} exited {stream.returncode}: {tail}")
 
 
 class Watched:
@@ -164,7 +252,8 @@ class Watched:
         if self.proc.stdin is not None:
             # Closing flushes what is buffered into a pipe whose reader is gone; that data
             # has nowhere to go, and the exit status or the raised error already says why.
-            with contextlib.suppress(BrokenPipeError):
+            # Windows reports that closed pipe as EINVAL (OSError) rather than BrokenPipeError.
+            with contextlib.suppress(OSError):
                 self.proc.stdin.close()
 
     def check(self) -> None:

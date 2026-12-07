@@ -294,13 +294,13 @@ def run_timeout(seconds: float) -> float:
 def input_args(clip: Path, ex: Excerpt) -> list[str]:
     """The excerpt as ffmpeg's input: an input-side seek and length, then the clip.
 
-    A clip named `.mp4` is read as MP4 whatever it holds (cs_probe.demuxer_for), so one
-    that is really an ffconcat script fails rather than pulling in a file never named;
-    any other name, such as a whole tape in another container, is read by its content.
+    The clip is opened through cs_probe.input_args: only as a whitelisted container, and
+    as MP4 when named `.mp4`, so one that is really an ffconcat script fails rather than
+    pulling in a file never named, whatever its name.
     """
     return [
         "-ss", f"{ex.start:.3f}", "-t", f"{ex.seconds:.3f}",
-        *cs_probe.format_args(clip), "-i", cs_proc.ffmpeg_file(clip),
+        *cs_probe.input_args(clip), "-i", cs_proc.ffmpeg_file(clip),
     ]  # fmt: skip
 
 

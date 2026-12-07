@@ -25,6 +25,7 @@ class ProbeFacts:
     width: int
     height: int
     has_audio: bool
+    audio_durations: tuple[float | None, ...] = ()
 
 
 @dataclass(frozen=True)

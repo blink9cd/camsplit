@@ -16,7 +16,8 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT / "src"), str(ROOT), str(ROOT / "tests")]
 
-import cs_clean_run  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_clean  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_clean_run  # noqa: E402 - same bootstrap
 import cs_proc  # noqa: E402 - same bootstrap
 from _clean_case import (  # noqa: E402 - same bootstrap
     FIRST,
@@ -153,6 +154,21 @@ class CleanFailureTests(CleanCase):
                 self.setUp()
                 setattr(self.prober, field, {FIRST})
                 self._assert_first_failed(words)
+
+    def test_under_audio_a_truncated_audio_stream_fails_its_clip(self) -> None:
+        self.prober.short_audio = {FIRST}
+        folder, run = self._clean(CleanSettings(audio=True))
+        first, second = run.results
+        assert first.reason is not None
+        self.assertIn("audio stream 0", first.reason)
+        self.assertTrue(second.ok)
+        self.assertEqual(folder_files(folder), ["clean.json", SECOND])
+
+    def test_a_huge_claimed_duration_caps_the_ffmpeg_timeout(self) -> None:
+        self.prober.facts = dataclasses.replace(self.prober.facts, duration=1e9)
+        _, run = self._clean()
+        self.assertEqual([r.ok for r in run.results], [True, True])
+        self.assertEqual(set(self.ffmpeg.timeouts), {cs_clean.TIMEOUT_MAX_S})
 
     def test_a_band_as_tall_as_the_picture_fails_each_clip_before_ffmpeg(self) -> None:
         self.prober.facts = dataclasses.replace(self.prober.facts, width=64, height=64)

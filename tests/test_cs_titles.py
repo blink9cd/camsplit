@@ -232,8 +232,8 @@ class ReadTitlesTests(_fakes.FakeToolsCase):
         (self.tmp / "cfg.json").write_text(json.dumps(cfg), newline="\n")
         return cs_titles.read_titles(
             _clip(self.clip, 4.0, box),
-            ffmpeg=str(self.bin / "ffmpeg"),
-            tesseract=str(self.bin / "tesseract"),
+            ffmpeg=str(_fakes.fake_tool_path(self.bin, "ffmpeg")),
+            tesseract=str(_fakes.fake_tool_path(self.bin, "tesseract")),
             scratch=self.scratch,
         )
 
@@ -307,7 +307,7 @@ class ReadTitlesTests(_fakes.FakeToolsCase):
         got = self._run(["", "", "", ""])
         self.assertEqual((got.lines, got.status), ((), "failed"))
         # The reason ships in a text record: it names the scratch, never its folder.
-        self.assertIn(f"File exists: '{self.scratch.name}'", got.detail)
+        self.assertIn(f"'{self.scratch.name}'", got.detail)
         self.assertNotIn(str(self.scratch.parent), got.detail)
 
     def test_an_existing_ocr_file_fails_the_read_and_is_kept(self) -> None:

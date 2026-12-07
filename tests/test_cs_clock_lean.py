@@ -79,7 +79,9 @@ class LineRowsTest(unittest.TestCase):
         st.integers(1, 9),
         st.integers(0, 2**32 - 1),
     )
-    def test_fuzz_row_shares(self, count: int, rows: int, cols: int, seed: int) -> None:
+    def test_row_shares_matches_the_rows_stacked(
+        self, count: int, rows: int, cols: int, seed: int
+    ) -> None:
         rng = np.random.default_rng(seed)
         masks = [rng.random((rows, cols)) > 0.6 for _ in range(count)]
         np.testing.assert_array_equal(cs_glyphs.row_shares(masks), _stacked_rows(masks))

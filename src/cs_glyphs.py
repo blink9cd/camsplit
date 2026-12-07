@@ -1,13 +1,7 @@
 """Read a fixed-pitch camcorder stamp by its glyph shapes: the reader's pure core, no I/O.
 
-The stamp's character generator draws every glyph in a cell of one fixed pitch, so a stamp
-box is cut into cells and each cell is matched against templates learned from the tape
-itself. The pipeline, per tape: `row_blend` then `band_mask` on each crop, `on_screen` to
-keep crops showing the stamp, `line_spans` for the text lines, `align_shifts` and
-`shift_mask` for sideways drift, `joint_pitch` once, `line_phase` per line, `line_cells`
-per crop and line. `train` learns templates from labeled cells (the caller's bootstrap
-labels, one character per cell, a space for blank), and `decode_line` reads a line back.
-Every value here was measured on four of the owner's tapes.
+Pipeline per tape: `row_blend` -> `band_mask` -> `on_screen` -> `line_spans` -> `align_shifts`
+-> `shift_mask` -> `joint_pitch` -> `line_phase` -> `line_cells`, then `train` and `decode_line`.
 """
 
 from __future__ import annotations
@@ -19,18 +13,13 @@ from itertools import combinations
 
 import numpy as np
 
-#: Ink is gray in [level - BAND_BELOW, level + BAND_ABOVE]: the stamp's own luma band,
-#: which reads a gray stamp a fixed white threshold misses.
+#: Ink is gray in [level - BAND_BELOW, level + BAND_ABOVE].
 BAND_BELOW = 40.0
 BAND_ABOVE = 25.0
-#: A crop shows the stamp when its mask lights this share of the steady stroke pixels.
-ON_SCREEN_SHARE = 0.5
-#: A text row: the mean mask's row ink at least this share of the brightest row.
-LINE_ROW_SHARE = 0.35
-#: Dips of up to this many unlit rows inside a line are bridged (a dot's rows, combing).
-LINE_BRIDGE_ROWS = 2
-#: A text line is at least this many rows tall.
-LINE_MIN_ROWS = 8
+ON_SCREEN_SHARE = 0.5  # steady stroke share needed to count a crop as on-screen
+LINE_ROW_SHARE = 0.35  # row ink share of peak row to count as a text row
+LINE_BRIDGE_ROWS = 2  # unlit row gaps bridged inside a line
+LINE_MIN_ROWS = 8  # minimum text line height in rows
 #: A bar font's uprights light far fewer pixels than its bars, so a short run of bar
 #: rows can sit apart from its line across rows of uprights alone. A run under
 #: LINE_MIN_ROWS joins a run next to it across at most LINE_MIN_ROWS rows when every
@@ -366,21 +355,27 @@ def _allowed_classes(
 
 
 def _kmeans(vectors: np.ndarray, labels: np.ndarray, seed: int) -> np.ndarray:
-    """Spherical k-means centroids, seeded by each label's mean and sampled cells."""
+    """Spherical k-means centroids, seeded by distinct label means and sampled cells."""
     names = sorted(set(labels.tolist()))
-    means = np.array([vectors[labels == name].mean(axis=0) for name in names])
+    means = _unit_rows(
+        np.array([vectors[labels == name].mean(axis=0) for name in names])
+    )
     rng = np.random.default_rng(seed)
     extra = vectors[
         rng.choice(len(vectors), min(EXTRA_SEEDS, len(vectors)), replace=False)
     ]
-    centroids = np.vstack([_unit_rows(means), extra])
+    # Deduplicate near-identical seeds so BLAS tie-breaking cannot split identical glyphs.
+    kept = [means[0]]
+    for row in np.vstack([means[1:], extra]):
+        if float(np.max(np.array(kept) @ row)) < 1.0 - 1e-4:
+            kept.append(row)
+    centroids = np.array(kept)
     for _ in range(KMEANS_ITERATIONS):
         assigned = np.argmax(vectors @ centroids.T, axis=1)
         moved = [
             vectors[assigned == k].mean(axis=0)
-            if np.any(assigned == k)
-            else centroids[k]
             for k in range(len(centroids))
+            if np.any(assigned == k)
         ]
         centroids = _unit_rows(np.array(moved))
     return centroids
@@ -423,7 +418,9 @@ def train(
         return GlyphModel(
             np.zeros((0, shape[0] * shape[1]), np.float32), (), allowed, shape
         )
-    vectors = _unit_rows(np.array([fit_cell(cells[i], shape).ravel() for i in inked]))
+    vectors = _unit_rows(
+        np.array([fit_cell(cells[i], shape).ravel() for i in inked], np.float64)
+    )
     names = np.array([labels[i] for i in inked])
     templates, kept = _named_clusters(vectors, names, _kmeans(vectors, names, seed))
     return GlyphModel(templates.astype(np.float32), kept, allowed, shape)

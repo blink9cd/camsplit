@@ -22,11 +22,14 @@ import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile befor
 import cs_compare_audio  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_compare_audio_cli  # noqa: E402 - same bootstrap
 import cs_compare_parts  # noqa: E402 - same bootstrap
+import cs_probe  # noqa: E402 - same bootstrap
 from cs_compare_audio import AudioExcerpt, AudioFacts  # noqa: E402 - same bootstrap
 from cs_compare_variants import Variant  # noqa: E402 - same bootstrap
 from cs_errors import ProcessError  # noqa: E402 - same bootstrap
 
 CLIP = Path("c.mp4")
+#: The demuxer whitelist every read of the clip carries (cs_probe.input_args).
+WL = ["-format_whitelist", cs_probe.FORMAT_WHITELIST]
 # Captured from ffprobe over a one-second MPEG transport stream holding one mp2 audio
 # stream (sine, 44.1 kHz mono) and one mpeg2video stream. The transport stream prints
 # its one audio stream twice, once more under its program, which is why the index is
@@ -41,7 +44,7 @@ class AudioProbeTests(unittest.TestCase):
             cs_compare_audio.audio_probe_argv("ffprobe", CLIP),
             ["ffprobe", "-v", "error", "-select_streams", "a",
              "-show_entries", "stream=index,sample_rate,channels",
-             "-of", "csv=p=0", "-f", "mp4", "file:c.mp4"],
+             "-of", "csv=p=0", *WL, "-f", "mp4", "file:c.mp4"],
         )  # fmt: skip
 
     def test_a_transport_streams_program_repeat_is_one_stream(self) -> None:
@@ -159,11 +162,12 @@ class AudioProbeTests(unittest.TestCase):
 
 
 class ForcedDemuxerTests(unittest.TestCase):
-    """Every read of the user's clip, probe and pass alike, is forced to MP4 by name.
+    """Every read of the user's clip, probe and pass alike, is whitelisted, and MP4 by name.
 
-    Unforced, ffmpeg sniffs the content, so an ffconcat script named `.mp4` would be read
-    as one and pull in files never named. Any other name, such as a whole tape in another
-    container, keeps ffmpeg's own reading, as the picture run does.
+    Unforced, ffmpeg sniffs the content, so an ffconcat script would be read as one and
+    pull in files never named. Any other name than `.mp4`, such as a whole tape in another
+    container, keeps ffmpeg's own reading, but only as a whitelisted demuxer, as the
+    picture run does.
     """
 
     EX = AudioExcerpt(start=1.0, seconds=2.0, sample_rate=48000, channels=2)
@@ -178,6 +182,18 @@ class ForcedDemuxerTests(unittest.TestCase):
             cs_compare_audio.audio_timing_argv("ffmpeg", clip, self.EX, variant),
         ]
 
+    def test_every_pass_seeks_on_the_input_side_to_the_millisecond(self) -> None:
+        ex = AudioExcerpt(start=1.23456, seconds=0.5, sample_rate=48000, channels=2)
+        seek = ["-ss", "1.235", "-t", "0.500", *WL, "-f", "mp4", "-i", "file:c.mp4"]
+        variant, part = Variant("a", "afftdn"), Path("a.part.wav")
+        for argv in (
+            cs_compare_audio.original_audio_argv("ffmpeg", CLIP, ex, part),
+            cs_compare_audio.audio_render_argv("ffmpeg", CLIP, ex, variant, part),
+            cs_compare_audio.audio_timing_argv("ffmpeg", CLIP, ex, variant),
+        ):
+            with self.subTest(argv=argv):
+                self.assertEqual(argv[argv.index("-ss") :][: len(seek)], seek)
+
     def test_a_clip_named_mp4_in_any_case_is_read_as_mp4(self) -> None:
         for name in ("c.mp4", "C.MP4", "concat.Mp4"):
             for argv in self._reads(Path(name)):
@@ -185,13 +201,15 @@ class ForcedDemuxerTests(unittest.TestCase):
                     at = argv.index(f"file:{name}")
                     # ffmpeg takes its input after -i; ffprobe takes it bare.
                     opener = ["-i"] if argv[0] == "ffmpeg" else []
-                    start = at - 2 - len(opener)
-                    self.assertEqual(argv[start:at], ["-f", "mp4", *opener])
+                    start = at - 4 - len(opener)
+                    self.assertEqual(argv[start:at], [*WL, "-f", "mp4", *opener])
 
-    def test_any_other_name_is_read_by_its_content(self) -> None:
+    def test_any_other_name_is_read_by_its_content_within_the_whitelist(self) -> None:
         for argv in self._reads(Path("tape.mkv")):
             with self.subTest(argv=argv):
-                self.assertNotIn("mp4", argv[: argv.index("file:tape.mkv")])
+                head = argv[: argv.index("file:tape.mkv")]
+                self.assertNotIn("-f", head)
+                self.assertEqual(head[head.index("-format_whitelist") :][:2], WL)
 
     def test_the_run_probes_the_clip_as_compare_does_by_default(self) -> None:
         sig = inspect.signature(cs_compare_audio_cli.compare_audio_clip)
