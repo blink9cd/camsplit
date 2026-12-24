@@ -1,19 +1,19 @@
 # camsplit.py
 
 `camsplit.py` splits a long home-video tape into standalone clips at every camera stop,
-working offline. Its commands are `synth`, which writes the synthetic
-test tapes every stage is checked against; `analyze`, which finds every recording
-boundary on a tape and writes the plan to cut it by, with a review page; `replan`, which
-decides again from a run's saved signals; `cut`, which
-encodes one clip per recording a plan names; `split`, which runs `analyze` and then
-`cut` on each tape; `evaluate`, which scores a plan against your own
-hand-made split of the same tape, a reviewed boundary list for it, or both;
-`categorize`, which sorts the cut clips into dated and undated folders by their date
-stamp and writes a text record beside each; `compare`, which renders an excerpt of a
-clip before and after each candidate cleanup filter, so the filters can be chosen by
-eye; `clean`, which cleans every clip of a clips folder into a new folder beside it;
-and `keep`, which copies chosen outputs out of a work area without overwriting and marks
-the work area ready for retirement.
+using no network: the one connection it makes is to an Ollama server it starts itself on this machine's loopback address, with hosted models turned off, to caption clips. Its
+commands are `synth`, which writes the synthetic test tapes every stage is checked
+against; `analyze`, which finds every recording boundary on a tape and writes the plan to
+cut it by, with a review page; `replan`, which decides again from a run's saved signals;
+`cut`, which encodes one clip per recording a plan names; `split`, which runs `analyze`
+and then `cut` on each tape; `evaluate`, which scores a plan against your own hand-made
+split of the same tape, a reviewed boundary list for it, or both; `categorize`, which
+sorts the cut clips into dated and undated folders by their date stamp and writes a text
+record beside each; `compare`, which renders an excerpt of a clip before and after each
+candidate cleanup filter, so the filters can be chosen by eye; `clean`, which cleans
+every clip of a clips folder into a new folder beside it; and `keep`, which copies chosen
+outputs out of a work area without overwriting and marks the work area ready for
+retirement.
 
 ## Prerequisites
 
@@ -29,9 +29,10 @@ and exits 2. `synth`, `cut`, and `split` encode with `ffmpeg`'s `libx264` and `a
 encoders, and `clean` and a `compare` picture run with its `libx264` (a `compare
 --audio` run encodes no picture).
 
-`categorize` also makes a local Whisper transcript of each clip, which needs
-`whisper-cli` and two model files; `--no-transcript` skips both requirements. No Python
-dependency is added for it.
+`categorize` also makes a local Whisper transcript of each clip when `whisper-cli` and two
+model files are installed. When one is missing, each clip's text record says which and
+where it goes, and the run goes on; `--transcript` instead requires all three, and
+`--no-transcript` turns the transcript off. No Python dependency is added for it.
 
 - **whisper.cpp** installs with `brew install whisper.cpp`, which puts `whisper-cli` on
   `PATH`.
@@ -49,8 +50,35 @@ dependency is added for it.
   ```
 
   A model kept elsewhere is named with `--whisper-model` and `--vad-model` instead.
-- **camsplit never downloads a model.** A missing one stops `categorize` with exit 2,
-  naming the file and the option that sets it, before any clip is read.
+`categorize` also captions each clip in one sentence with a local vision model, which
+needs Ollama and a model pulled into the folder camsplit's own Ollama server reads. When
+either is missing each clip's text record says which, and the run goes on; `--scene`
+requires them, and `--no-scene` turns the caption off.
+
+- **Ollama** installs with `brew install ollama`, which puts `ollama` on `PATH`.
+  camsplit starts its own `ollama serve` for each run, on a free port of the loopback
+  address, with `OLLAMA_NO_CLOUD=1` so no hosted model can be reached, and stops it when
+  the run ends; it never uses a server you started yourself.
+- **The model** is `qwen2.5vl:3b` unless `--caption-model` names another local vision
+  model. camsplit asks the server for a context of 8,192 tokens (Ollama's `num_ctx`),
+  since the five frames each caption reads take about 5,500, so another model must
+  support that context. A name Ollama runs on its hosted service (ending `-cloud`, or
+  holding `:cloud`) is refused with exit 2.
+- **The Ollama models folder** is the `ollama` folder inside the models folder above
+  (`--ollama-models` names another). To use the models you already pulled, link it to
+  the folder they are in, with `<your Ollama models folder>` its real path:
+
+  ```bash
+  ln -s "<your Ollama models folder>" "<models folder>/ollama"
+  ```
+
+  To pull the model into it instead, run `ollama pull qwen2.5vl:3b` against a server
+  started with `OLLAMA_MODELS` set to that folder.
+- **No camsplit command downloads a model.** Only the macOS apps' **Setup Models** action
+  does (`dock/dock.md`, `app/app.md`). A missing Whisper model leaves the transcript
+  out, and a missing caption model the caption, each text record naming the file and
+  where it goes; under `--transcript` or `--scene` the missing one stops `categorize`
+  with exit 2 before any clip is read.
 
 ## Work area
 
@@ -85,6 +113,14 @@ writes `<work>/.scratch-done` after copying chosen outputs out:
       run-01/               by_year/, undated/, and categorize.json
 ```
 
+The `inputs` folder name is only a default-location convention, not a requirement. When
+`analyze` or `split` is given `--input-dir DIR` outside an `inputs` folder and `--work` is
+omitted, the default work folder is derived from `DIR`: the scratch work area for `DIR`'s
+name when configured, or a sibling `<DIR>-work` folder otherwise. Every work folder receives
+a hidden `.camsplit-work` marker at its root so recursive folder discovery skips it, and
+`--work` is refused inside any `--input-dir` tree as well as inside any `inputs` ancestor or
+tape parent folder.
+
 Two rules hold everywhere. **Inputs are only read**: no code path opens a tape or a hand
 clip for writing, or moves, renames, or deletes one, and each run fingerprints its inputs
 before and after and fails (exit 1) when one changed. **camsplit never overwrites and
@@ -102,9 +138,11 @@ python camsplit.py --version
 python camsplit.py --help
 python camsplit.py synth --out demo.mp4
 python camsplit.py analyze --input area/inputs/tape.mp4
+python camsplit.py analyze --input-dir tapes/1998 --recursive
 python camsplit.py replan --signals area/work/tape/run-01/signals.json --work area/work
 python camsplit.py cut --input area/inputs/tape.mp4 --plan area/work/tape/run-01/plan.json
 python camsplit.py split --input area/inputs/tape.mp4
+python camsplit.py split --input-dir tapes/1998 --recursive
 python camsplit.py evaluate --input area/inputs/tape.mp4 --hand-dir area/inputs/hand --plan area/work/tape/run-01/plan.json
 python camsplit.py evaluate --input area/inputs/tape.mp4 --truth area/reviewed/tape.boundaries.json --plan area/work/tape/run-01/plan.json
 python camsplit.py categorize --clips-dir area/work/tape/run-01/clips
@@ -203,13 +241,18 @@ exits 2 naming it when it is missing.
 
 ## analyze
 
-`analyze` runs every detector over each `--input` tape and decides where its recordings
-begin and end: the junk fields (snow, blue, black) between recordings, the hard cuts
-PySceneDetect finds, and the burned-in date stamp, read by its own glyphs with templates
-`tesseract` labels (see *Scratch folder*). It writes
-each tape's results to a new run folder, `WORK/<slug>/run-NN/`, where `<slug>` is the
-tape's file name without its suffix, lowercased, with every run of other characters
-made one underscore (`Family Tape 1.mp4` is `family_tape_1`), and `NN` is the next free number:
+`analyze` runs every detector over each `--input` tape (and every video tape discovered in
+each `--input-dir` folder, descending into subfolders with `--recursive`) and decides where
+its recordings begin and end: the junk fields (snow, blue, gray, black) between recordings, the
+hard cuts PySceneDetect finds, and the burned-in date stamp, read by its own glyphs with
+templates `tesseract` labels (see *Scratch folder*). It writes each tape's results to a new
+run folder, `WORK/<slug>/run-NN/`, where `<slug>` is the tape's file name without its suffix
+(for `--input` and top-level `--input-dir` tapes) or its path relative to `--input-dir`
+without its suffix (for subfolder tapes under `--recursive`), lowercased, with every run of
+other characters made one underscore (`Family Tape 1.mp4` is `family_tape_1`, and
+`tape1.mp4` under `<dir>/1998/summer/` is `1998_summer_tape1`), and `NN` is the next free number. When two
+tapes in the same invocation fold to the same base slug, a deterministic 6-character hex hash
+is appended to each colliding slug so their runs never interleave:
 
 - `signals.json`, every signal the decision was made from (see *Signals file*), so
   `replan` can decide again without reading the tape. It is written before the
@@ -217,14 +260,24 @@ made one underscore (`Family Tape 1.mp4` is `family_tape_1`), and `NN` is the ne
 - `plan.json`, the decision (see *Plan file*), which `cut` applies and which may be
   edited by hand first. Its `settings` record every option the run used.
 - `report.html` and `thumbs/`, the review page (see *Folders*).
-- `.scratch/clock/`, the frames the stamp was searched in and read from (see *Scratch
-  folder*).
+- `.scratch/clock/`, `clock.log` from the stamp reader (plus raw stamp crops when
+  `--keep-clock-scratch` is passed; see *Scratch folder*).
 
-`WORK` is `--work` when given, and otherwise the `work` folder beside the nearest
-`inputs` folder above the tape. A tape under no `inputs` folder needs `--work`. A work
-folder inside an input folder is refused, and every tape's work folder is checked, and
-every program looked up, before any tape is read, so a usage error (exit 2) touches
-nothing.
+`WORK` is `--work` when given, otherwise the `work` folder beside the nearest `inputs`
+folder above the tape (or the configured scratch work folder), and for `--input-dir DIR`
+outside an `inputs` folder the scratch work folder for `DIR`'s name or a sibling
+`<DIR>-work` folder. A bare `--input` tape under no `inputs` folder needs `--work`. A work
+folder inside an input folder or inside any `--input-dir` tree is refused, and every tape's
+work folder is checked, and every program looked up, before any tape is read, so a usage
+error (exit 2) touches nothing.
+
+Folder discovery (`--input-dir`, repeatable and combinable with `--input`) matches every
+regular video file in `VIDEO_SUFFIXES` (any case), sorted by path. It skips hidden files
+and hidden folders, `.part` files (including `.part.mp4`), symlinked folders, symlinked
+files whose target lies outside the `--input-dir` root, and camsplit's own output folders
+(any directory holding `.camsplit-work`, `plan.json`, `signals.json`, or `splits.csv`).
+An `--input-dir` that is missing, not a folder, or holds no video tapes exits 2 naming it
+before any tape is read; `--recursive` without `--input-dir` is also exit 2.
 
 A tape named `.mp4`, in any case, is read as MP4 whatever its content says, so a `.mp4`
 that is really another container fails to open; any other tape is read as its
@@ -269,8 +322,9 @@ video. Both come from one decode of the tape
 output:
 
 ```text
-usage: camsplit.py analyze [-h] --input INPUT [--work WORK]
-                           [--cut-detector {pairs,scenedetect}]
+usage: camsplit.py analyze [-h] [--input INPUT] [--input-dir DIR]
+                           [--recursive] [--resume] [--keep-clock-scratch]
+                           [--work WORK] [--cut-detector {pairs,scenedetect}]
                            [--cut-threshold RATIO]
                            [--cut-pair-threshold RATIO] [--min-gap SECONDS]
                            [--jump-forward SECONDS] [--jump-backward SECONDS]
@@ -286,8 +340,12 @@ usage: camsplit.py analyze [-h] --input INPUT [--work WORK]
                            [--flash-skip-share-max SHARE]
                            [--flash-hold-min VALUE]
                            [--motion-residual-max VALUE]
-                           [--misread-digits COUNT] [--black-y-max VALUE]
-                           [--flat-std-max VALUE] [--blue-u-min VALUE]
+                           [--misread-digits COUNT] [--gap-hold-max VALUE]
+                           [--gap-score-max VALUE] [--cut-hold-max VALUE]
+                           [--cut-audio-step-min VALUE] [--min-year YEAR]
+                           [--max-year YEAR] [--date-hold-max VALUE]
+                           [--black-y-max VALUE] [--flat-std-max VALUE]
+                           [--blue-u-min VALUE] [--gray-chroma-max VALUE]
                            [--snow-noise-strong VALUE]
                            [--snow-noise-weak VALUE]
                            [--hiss-flatness-min VALUE]
@@ -300,9 +358,18 @@ rest still run.
 
 options:
   -h, --help            show this help message and exit
-  --input INPUT         a tape to analyze; repeat for more
-  --work WORK           the work folder; omitted, the work folder beside the
-                        tape's inputs folder (default: None)
+  --input INPUT         a tape to analyze; repeat for more (default: [])
+  --input-dir DIR       a folder of tapes to analyze; repeat for more
+                        (default: [])
+  --recursive           descend into subfolders of each --input-dir (default:
+                        False)
+  --resume              skip any tape that already has a completed run in the
+                        work folder (default: False)
+  --keep-clock-scratch  keep raw per-frame stamp crops in .scratch/clock
+                        instead of using a local temp folder (saves gigabytes
+                        on ExFAT drives when off) (default: False)
+  --work WORK           the work folder; omitted, the work folder for the
+                        tape's area or --input-dir (default: None)
   --cut-detector {pairs,scenedetect}
                         the hard-cut detector (default: pairs)
   --cut-threshold RATIO
@@ -382,6 +449,33 @@ decision thresholds:
                         hour, and minute digits, at a minute rollover or a
                         whole number of days off, is a misread and is
                         rejected; 0 or less turns it off (default: 1)
+  --gap-hold-max VALUE  a gap whose peak-score frame's picture hold is over
+                        this and peak score is under --gap-score-max is
+                        picture, not a gap, and is rejected; 0 or less, or 1
+                        or more, turns the rule off (default: 0.4)
+  --gap-score-max VALUE
+                        the peak content score a gap must stay under for
+                        --gap-hold-max to reject it; 0 or less turns the rule
+                        off (default: 26.0)
+  --cut-hold-max VALUE  an unconfirmed cut whose peak-score frame's picture
+                        hold is over this is rejected when a high-score frame
+                        lies within 5 s or its audio spectral step is under
+                        --cut-audio-step-min; 0 or less, or 1 or more, turns
+                        the rule off (default: 0.7)
+  --cut-audio-step-min VALUE
+                        the audio spectral step (cosine distance) an
+                        unconfirmed cut with picture hold over --cut-hold-max
+                        must reach to survive on audio alone; 0 or less turns
+                        the audio check off (default: 0.06)
+  --min-year YEAR       earliest plausible stamp year; 0 or less turns the
+                        lower bound off (default: 1975)
+  --max-year YEAR       latest plausible stamp year; 0 uses the current year,
+                        negative turns the upper bound off (default: 0)
+  --date-hold-max VALUE
+                        a date-only boundary whose picture hold at the
+                        boundary is over this is rejected as an OCR flicker; 0
+                        or less, or 1 or more, turns the rule off (default:
+                        0.6)
 
 junk thresholds:
   --black-y-max VALUE   the highest mean luma a black field has (default:
@@ -390,6 +484,10 @@ junk thresholds:
                         (default: 10.0)
   --blue-u-min VALUE    the least mean U chroma a blue field has (default:
                         160.0)
+  --gray-chroma-max VALUE
+                        how far U and V chroma may sit from neutral 128 for a
+                        flat field to count as gray; 0 or less turns the rule
+                        off (default: 12.0)
   --snow-noise-strong VALUE
                         noise at or past this is snow whatever the audio
                         (default: 30.0)
@@ -449,7 +547,10 @@ usage: camsplit.py replan [-h] --signals SIGNALS --work WORK
                           [--flash-skip-share-max SHARE]
                           [--flash-hold-min VALUE]
                           [--motion-residual-max VALUE]
-                          [--misread-digits COUNT]
+                          [--misread-digits COUNT] [--gap-hold-max VALUE]
+                          [--gap-score-max VALUE] [--cut-hold-max VALUE]
+                          [--cut-audio-step-min VALUE] [--min-year YEAR]
+                          [--max-year YEAR] [--date-hold-max VALUE]
 
 Run only the decision step again, on the signals an analyze run saved, and
 write the plan to a new run folder. The tape is never read.
@@ -529,6 +630,33 @@ decision thresholds:
                         hour, and minute digits, at a minute rollover or a
                         whole number of days off, is a misread and is
                         rejected; 0 or less turns it off (default: 1)
+  --gap-hold-max VALUE  a gap whose peak-score frame's picture hold is over
+                        this and peak score is under --gap-score-max is
+                        picture, not a gap, and is rejected; 0 or less, or 1
+                        or more, turns the rule off (default: 0.4)
+  --gap-score-max VALUE
+                        the peak content score a gap must stay under for
+                        --gap-hold-max to reject it; 0 or less turns the rule
+                        off (default: 26.0)
+  --cut-hold-max VALUE  an unconfirmed cut whose peak-score frame's picture
+                        hold is over this is rejected when a high-score frame
+                        lies within 5 s or its audio spectral step is under
+                        --cut-audio-step-min; 0 or less, or 1 or more, turns
+                        the rule off (default: 0.7)
+  --cut-audio-step-min VALUE
+                        the audio spectral step (cosine distance) an
+                        unconfirmed cut with picture hold over --cut-hold-max
+                        must reach to survive on audio alone; 0 or less turns
+                        the audio check off (default: 0.06)
+  --min-year YEAR       earliest plausible stamp year; 0 or less turns the
+                        lower bound off (default: 1975)
+  --max-year YEAR       latest plausible stamp year; 0 uses the current year,
+                        negative turns the upper bound off (default: 0)
+  --date-hold-max VALUE
+                        a date-only boundary whose picture hold at the
+                        boundary is over this is rejected as an OCR flicker; 0
+                        or less, or 1 or more, turns the rule off (default:
+                        0.6)
 
 Prerequisites: none beyond Python; replan reads only the signals.json an
 analyze run wrote, never the tape. The plan goes to a new WORK/<slug>/run-NN
@@ -571,7 +699,7 @@ second, four fifths of it the frame scores (`hold` about 18 bytes a frame, `moti
   them; `settings` are the ones `analyze` ran with. `tool_version` is the `analyze`
   that wrote the file.
 - `junk` holds one sample every `step` seconds, its `kind` one of `snow`, `blue`,
-  `black`, and `unstable`, or `null` for picture; `cuts` every candidate the cut detector
+  `gray`, `black`, and `unstable`, or `null` for picture; `cuts` every candidate the cut detector
   proposed, before any merging; `clock` every stamp reading, its `stamp` the full date
   and time read (ISO, `null` when none parsed), `text` what was read, and `day` the date
   alone (ISO, or `null`).
@@ -598,8 +726,8 @@ second, four fifths of it the frame scores (`hold` about 18 bytes a frame, `moti
   finds no residual there, so it keeps that cut.
 - A key the file does not define is refused, as are a number where text belongs, a
   negative time, a `step` of 0, and `frames` `seconds` that are unknown or out of order.
-  `decide` reads `frames` only to place a `date` boundary on its strongest change and
-  to judge a `pairs` cut by the flash and motion rules.
+  `decide` reads `frames` to place a `date` boundary on its strongest change, to judge a
+  `pairs` cut by the flash and motion rules, and to apply the picture-hold boundary gates.
 
 ## cut
 
@@ -672,19 +800,28 @@ beside it.
 
 ## split
 
-`split` takes every `analyze` option and every `cut` encoding option (`--crf`,
-`--preset`, `--audio-bitrate`), and for each `--input` tape runs `analyze` into a new
-run folder and then `cut` by the `plan.json` just written there, so the run folder ends
-up holding the signals, the plan, the report, `clips/`, and `splits.csv`. Every program
+`split` takes every `analyze` option (including `--input-dir` and `--recursive`) and every
+`cut` encoding option (`--crf`, `--preset`, `--audio-bitrate`), and for each tape runs
+`analyze` into a new run folder and then `cut` by the `plan.json` just written there, so
+the run folder ends up holding the signals, the plan, the report, `clips/`, and `splits.csv`. Every program
 and every work folder is checked before any tape is read, as for `analyze`. A tape that fails either
 step prints `FAIL <tape>: <reason>` and the next tape still runs; a tape that passes
 prints `OK <tape> -> <clips folder> (<n> clips)`. The exit code is 0 when every tape
 passed and 1 when any failed.
 
+`--progress-lines` (off by default) prints one line per step as it starts, for a
+progress bar: `tape: step <n> of 8` for audio, features, cuts, stamp, clock, plan,
+report, and cut, each flushed at once and counted afresh for each tape, before that
+tape's `OK` or `FAIL` line. A tape with no stamp still counts all eight; a tape that
+fails partway prints fewer step lines, only those of the steps it started, before its
+`FAIL` line. Without it,
+`split` prints only the lines above.
+
 The `split --help` output:
 
 ```text
-usage: camsplit.py split [-h] --input INPUT [--work WORK]
+usage: camsplit.py split [-h] [--input INPUT] [--input-dir DIR] [--recursive]
+                         [--resume] [--keep-clock-scratch] [--work WORK]
                          [--cut-detector {pairs,scenedetect}]
                          [--cut-threshold RATIO] [--cut-pair-threshold RATIO]
                          [--min-gap SECONDS] [--jump-forward SECONDS]
@@ -700,21 +837,35 @@ usage: camsplit.py split [-h] --input INPUT [--work WORK]
                          [--flash-skip-share-max SHARE]
                          [--flash-hold-min VALUE]
                          [--motion-residual-max VALUE]
-                         [--misread-digits COUNT] [--black-y-max VALUE]
-                         [--flat-std-max VALUE] [--blue-u-min VALUE]
+                         [--misread-digits COUNT] [--gap-hold-max VALUE]
+                         [--gap-score-max VALUE] [--cut-hold-max VALUE]
+                         [--cut-audio-step-min VALUE] [--min-year YEAR]
+                         [--max-year YEAR] [--date-hold-max VALUE]
+                         [--black-y-max VALUE] [--flat-std-max VALUE]
+                         [--blue-u-min VALUE] [--gray-chroma-max VALUE]
                          [--snow-noise-strong VALUE] [--snow-noise-weak VALUE]
                          [--hiss-flatness-min VALUE] [--hiss-rms-db-min VALUE]
                          [--unstable-motion-min VALUE] [--crf CRF]
                          [--preset PRESET] [--audio-bitrate RATE]
+                         [--progress-lines]
 
 Run analyze, then cut by the plan it writes, on each tape. Tapes are only
 read; a tape that fails is reported and the rest still run.
 
 options:
   -h, --help            show this help message and exit
-  --input INPUT         a tape to analyze; repeat for more
-  --work WORK           the work folder; omitted, the work folder beside the
-                        tape's inputs folder (default: None)
+  --input INPUT         a tape to analyze; repeat for more (default: [])
+  --input-dir DIR       a folder of tapes to analyze; repeat for more
+                        (default: [])
+  --recursive           descend into subfolders of each --input-dir (default:
+                        False)
+  --resume              skip any tape that already has a completed run in the
+                        work folder (default: False)
+  --keep-clock-scratch  keep raw per-frame stamp crops in .scratch/clock
+                        instead of using a local temp folder (saves gigabytes
+                        on ExFAT drives when off) (default: False)
+  --work WORK           the work folder; omitted, the work folder for the
+                        tape's area or --input-dir (default: None)
   --cut-detector {pairs,scenedetect}
                         the hard-cut detector (default: pairs)
   --cut-threshold RATIO
@@ -723,6 +874,8 @@ options:
   --cut-pair-threshold RATIO
                         the pairs detector's sensitivity to a change split
                         over two frames (default: 6.0)
+  --progress-lines      prints one line per step as it starts, for a progress
+                        bar (default: False)
 
 decision thresholds:
   --min-gap SECONDS     the shortest junk run between recordings that is a gap
@@ -777,8 +930,9 @@ decision thresholds:
   --flash-skip-share-max SHARE
                         a pairs cut only the single-frame rule gives, whose
                         pair's skip score is under this share of its larger
-                        half, is a flash when the picture holds (--flash-hold-
-                        min); 0 turns the rule off (default: 0.885)
+                        half, is a flash when the picture holds
+                        (--flash-hold-min); 0 turns the rule off (default:
+                        0.885)
   --flash-hold-min VALUE
                         a correlation: such a cut is a flash, and dropped,
                         when the frame 3 before it correlates over this with
@@ -794,6 +948,33 @@ decision thresholds:
                         hour, and minute digits, at a minute rollover or a
                         whole number of days off, is a misread and is
                         rejected; 0 or less turns it off (default: 1)
+  --gap-hold-max VALUE  a gap whose peak-score frame's picture hold is over
+                        this and peak score is under --gap-score-max is
+                        picture, not a gap, and is rejected; 0 or less, or 1
+                        or more, turns the rule off (default: 0.4)
+  --gap-score-max VALUE
+                        the peak content score a gap must stay under for
+                        --gap-hold-max to reject it; 0 or less turns the rule
+                        off (default: 26.0)
+  --cut-hold-max VALUE  an unconfirmed cut whose peak-score frame's picture
+                        hold is over this is rejected when a high-score frame
+                        lies within 5 s or its audio spectral step is under
+                        --cut-audio-step-min; 0 or less, or 1 or more, turns
+                        the rule off (default: 0.7)
+  --cut-audio-step-min VALUE
+                        the audio spectral step (cosine distance) an
+                        unconfirmed cut with picture hold over --cut-hold-max
+                        must reach to survive on audio alone; 0 or less turns
+                        the audio check off (default: 0.06)
+  --min-year YEAR       earliest plausible stamp year; 0 or less turns the
+                        lower bound off (default: 1975)
+  --max-year YEAR       latest plausible stamp year; 0 uses the current year,
+                        negative turns the upper bound off (default: 0)
+  --date-hold-max VALUE
+                        a date-only boundary whose picture hold at the
+                        boundary is over this is rejected as an OCR flicker; 0
+                        or less, or 1 or more, turns the rule off (default:
+                        0.6)
 
 junk thresholds:
   --black-y-max VALUE   the highest mean luma a black field has (default:
@@ -802,6 +983,10 @@ junk thresholds:
                         (default: 10.0)
   --blue-u-min VALUE    the least mean U chroma a blue field has (default:
                         160.0)
+  --gray-chroma-max VALUE
+                        how far U and V chroma may sit from neutral 128 for a
+                        flat field to count as gray; 0 or less turns the rule
+                        off (default: 12.0)
   --snow-noise-strong VALUE
                         noise at or past this is snow whatever the audio
                         (default: 30.0)
@@ -1026,8 +1211,9 @@ cuts'.
 describes each one. Run it on a clips folder (`--clips-dir`, repeated for each tape): it
 votes one camera date per clip from the stamp readings inside the clip's span of the
 tape, copies the clip into a new `WORK/categorized/run-NN` folder, and writes a text
-record beside the copy. It runs offline, and it only reads the clips folders and every
-file beside their plans.
+record beside the copy. It reads no network, and talks only to an Ollama server it starts
+on this machine's loopback address with hosted models turned off; it only reads the clips
+folders and every file beside their plans.
 
 Each clip's span comes from a splits row, never from its number or its name. The plan
 is `--plan`, else `plan.json` in the clips folder's parent, and `signals.json` sits
@@ -1063,10 +1249,14 @@ folder is cut to the part below it.
 | `--work DIR` | the nearest ancestor named `work` | The folder `categorized` is made in. |
 | `--min-confidence SHARE` | 0.8 | The share of a clip's stamp readings its date needs to be trusted, above 0 and at most 1. |
 | `--link` | off | Hard-link each clip instead of copying it. One volume only, and never edit a linked clip in place, since that edits the original. |
-| `--no-transcript` | off | Make no transcript, so `whisper-cli` and its models are not needed. |
+| `--transcript`, `--no-transcript` | `auto` | Without either, the transcript is made when `whisper-cli` and both model files are installed, and otherwise each text record says `not made (<what is missing and where it goes>)` and the run goes on. `--transcript` requires it: a missing program or model exits 2 before any clip is read. `--no-transcript` makes none, so `whisper-cli` and its models are not needed. Given together, they are a usage error. |
 | `--whisper-model FILE` | `ggml-large-v3-turbo.bin` in the models folder | The Whisper model file. |
 | `--vad-model FILE` | `ggml-silero-v6.2.0.bin` in the models folder | The voice activity model. |
 | `--language CODE` | `en` | The spoken language Whisper is told, as two or three lowercase letters; `auto` detects it. |
+| `--scene`, `--no-scene` | `auto` | Without either, each clip gets a one-sentence scene caption when Ollama, its models folder, and the caption model are installed, and otherwise its text record says `not made (<what is missing and where it goes>)` and the run goes on. `--scene` requires it: anything missing exits 2 before any clip is read. `--no-scene` makes none, so Ollama is not needed. Given together, they are a usage error. |
+| `--caption-model NAME` | `qwen2.5vl:3b` | The local Ollama vision model that captions each clip. A model Ollama runs on its hosted service (a name ending `-cloud` or holding `:cloud`) is refused with exit 2. |
+| `--ollama-models DIR` | `ollama` in the models folder | The folder of Ollama models camsplit's own server reads. |
+| `--progress-lines` | off | Prints one line per step as it starts, for a progress bar: `clips: clip <n> of <N>` before each clip's `OK` or `FAIL` line, flushed at once, `<n>` counted across every tape and `<N>` every clip, those no splits row names included. |
 
 ### The run folder
 
@@ -1101,7 +1291,7 @@ A clip with no dated readings in its span is flagged `no-stamp` and nothing else
 
 ### The text record
 
-Each copy has a `.txt` beside it, five labeled lines and nothing else. Text a machine read
+Each copy has a `.txt` beside it, six labeled lines and nothing else. Text a machine read
 (title lines, speech, an error) is folded onto one line, and each label's value begins at
 the same column:
 
@@ -1110,6 +1300,7 @@ Clip:        tape_clip07.mp4  (from tape.mp4 at 00:41:12.300 to 00:47:02.100)
 Camera date: 1997-06-14 15:41 (camera clock, 41 of 44 readings agree, 0.93; may be wrong)
 Flags:       none
 Title text:  [machine-read] <recurring overlay lines, or none read>
+Scene:       [machine-generated, local Ollama qwen2.5vl:3b] A child blows out candles on a cake.
 Transcript:  [machine-generated, local Whisper] <speech>
 ```
 
@@ -1120,32 +1311,52 @@ in parentheses when one was voted. The title lines are read from a few frames of
 the clip, with the date stamp's box blacked out, and kept only when they recur across
 frames; the line reads `none read` when none did, or `not read (<why>)` when the read
 failed. The transcript line reads `(no speech detected)` when Whisper heard none, `not
-made (--no-transcript)` when `--no-transcript` is given, and `not made (<why>)` when it
-failed. Each `<why>` names the program and the files, never a folder of the machine: a
-program's path is cut to its name, and every path under the clips folder, the scratch
-folder, the models' folders, the temporary folder, or the home folder is cut to the
-part below it, so a record can be shared. A failed title or transcript read fails the
-clip, but its copy and its text record are kept. The camera date is the camera clock's,
-and it may be wrong.
+made (--no-transcript)` when `--no-transcript` is given, `not made (<what is missing and
+where it goes>)` when `whisper-cli` or a model is not installed and `--transcript` was not
+given, and `not made (<why>)` when it failed.
+
+The scene line is one sentence from the local vision model, prefixed `[machine-generated,
+local Ollama <model>]`. It names people only as a person, people, a child, or an adult,
+and never says who anyone is, what text is on screen, or what date it is, so it cannot
+carry a second date to disagree with the stamp's. It reads `not made (--no-scene)` when
+`--no-scene` is given, `not made (<what is missing and where it goes>)` when Ollama, its
+models folder, or the model is missing and `--scene` was not given, and `not made
+(<why>)` when the frames or the request failed or the model gave an empty answer, which
+fails the clip. The model's answer is folded onto one line, its control characters
+removed, and cut to 300 characters.
+
+Each `<why>` names the program and the files, never a folder of the machine: a program's
+path is cut to its name, and every path under the clips folder, the scratch folder, the
+models' folders, the temporary folder, or the home folder is cut to the part below it, so
+a record can be shared. A failed title read, scene caption, or transcript fails the clip
+(a transcript or caption left out because it is not installed does not), but its copy and
+its text record are kept. The camera date is the camera clock's, and it may be wrong.
 
 ### categorize.json
 
-Beside the copies, `categorize.json` records the run: the `schema` and `tool_version`, the
-`settings` (including `this_year`, the latest year taken as plausible), each input (the
-clips folder, plan, signals, and splits paths, and every file read with its size,
-modification time, SHA-256, and whether it `changed`), one row per clip (its source,
-tape, index, span, destination, vote, flags, title and transcript status, `ok`, and
-`reason`), and the `passed` and `failed` counts. Each input is fingerprinted before the
-run and confirmed after it. An input that changed is recorded, and the run exits 1.
+Beside the copies, `categorize.json` records the run: the `schema` and `tool_version`,
+the `settings` (including `this_year`, the latest year taken as plausible), with
+`transcript` as `auto`, `require`, or `off`, `scene` as `auto`, `require`, or `off`,
+`caption_model`, and `ollama_models`, under schema `2`, each input (the clips folder,
+plan, signals, and splits paths, and every file read with its size, modification time,
+SHA-256, and whether it `changed`), one row per clip (its source, tape, index, span,
+destination, vote, flags, title status, each clip's `scene` status and detail beside its
+`transcript` (the caption itself is in the text record), `ok`, and `reason`), and the
+`passed` and `failed` counts. Each input is fingerprinted before the run and confirmed
+after it. An input that changed is recorded, and the run exits 1.
 
 ### Exit codes
 
 0 when every clip passed. 1 when any clip failed (a clip no splits row names, a failed
-copy or read, a name already in use) or an input changed during the run. 2 for a usage
-error, a missing program, a missing model, or an unreadable input; all of these are found
-before anything is written. The unreadable inputs include a splits file that cannot be
-read or holds a bad row, a span that ends more than a week into the tape, and no splits
-file beside the plan when `--splits` is not given. The usage errors are:
+copy or read, a name already in use), an input changed during the run, or camsplit's own
+Ollama server could not be stopped (once the record was written, or, when the caption
+model was missing and the run would have gone on without captions, before any clip was
+read). 2 for a usage error, a missing program, a missing `whisper-cli` or model under
+`--transcript`, a missing Ollama, models folder, or caption model under `--scene`, a
+hosted caption model, or an unreadable input; all of these are found before anything is
+written. The unreadable inputs include a splits file that cannot be read or holds a bad
+row, a span that ends more than a week into the tape, and no splits file beside the plan
+when `--splits` is not given. The usage errors are:
 
 - a `--min-confidence` that is not above 0 and at most 1;
 - a `--language` that is not `auto` or two or three lowercase letters;
@@ -1156,7 +1367,9 @@ file beside the plan when `--splits` is not given. The usage errors are:
 - no work folder to use, when the clips folder is under none named `work` and `--work`
   is not given;
 - a run folder inside an input folder;
-- `--link` with the clips and the run folder on different volumes.
+- `--link` with the clips and the run folder on different volumes;
+- `--transcript` and `--no-transcript` given together;
+- `--scene` and `--no-scene` given together.
 
 `categorize --help` prints every option with its live default, including the models
 folder for this machine, and the prerequisites above. The options are registered in
@@ -1747,11 +1960,13 @@ and encodes it as AAC at 192k, the format and bitrate `cut` gives every clip, so
 cleaned clip stays the size of its source and plays everywhere:
 
 ```text
-highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm
+highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm
 ```
 
-An 80 Hz high-pass takes out rumble, `adeclip` repairs clipped peaks before the
-denoiser changes the waveform, a medium `afftdn` takes the tape hiss down, and
+An 80 Hz high-pass takes out rumble, `adeclip=w=15:o=50` repairs clipped peaks before the
+denoiser changes the waveform (with a 15 ms window and 50% overlap so heavily saturated
+audio stays faster than real time instead of stalling in `adeclip`'s default 55 ms / 75%
+window), a medium `afftdn` takes the tape hiss down, and
 `dynaudnorm` evens the volume last, so it lifts no noise already removed. The chain was
 chosen by ear on two real tapes, one filter at a time against the original and then as
 a whole, and holds the original's level. Hum notches, the declicker, lighter and
@@ -1762,11 +1977,7 @@ a plain flag, not text typed on the command line: a new chain is a code change w
 tests, as the picture defaults are. To judge a chain before cleaning with it, run
 `compare --audio` on a moment of the tape (*compare*). The filtered clip is probed as a
 copied one is: sound when the source has it, and a length within one frame (plus
-2 ms) of the source's. One cost to know: `adeclip` slows steeply as more of the sound is
-clipped, so a clip whose audio is heavily overdriven can run past `clean`'s time bound and
-fail with `ffmpeg timed out`, its part file removed and the other clips still run. Real
-tapes ran the chain at under 0.2 times real time; saturated test audio ran up to 16
-times.
+2 ms) of the source's.
 
 ### The folder it writes
 
@@ -1797,7 +2008,7 @@ last:
 
 `source` is the clips folder's name. `settings.audio` is the copy shown, or, with
 `--audio`,
-`{"codec": "aac", "filter": "highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm", "bitrate": "192k"}`.
+`{"codec": "aac", "filter": "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm", "bitrate": "192k"}`.
 A failed clip has `"status": "FAIL"` and its
 `reason`; its `idet`, `deinterlace` and `filter` are whatever was known when it failed,
 each null before then.
@@ -1849,9 +2060,9 @@ options:
   --preset PRESET       x264 speed preset, ultrafast to placebo: slower packs
                         smaller (default: medium)
   --audio               filter every audio stream through the chosen chain
-                        (highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm) into
-                        AAC at 192k; omitted, the audio is copied unchanged
-                        (default: False)
+                        (highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm)
+                        into AAC at 192k; omitted, the audio is copied
+                        unchanged (default: False)
 
 Prerequisites: ffmpeg, built with libx264, and ffprobe on PATH; clean exits 2
 naming a missing one. The cleaned clips keep their names, in a new clean
@@ -2000,11 +2211,11 @@ Finding the burned-in date stamp (`src/cs_locate.py`) and reading its clock
 black-on-white picture of each stamp line `tesseract` reads (`line_000001.pgm` and on),
 the list file that hands every line picture to one `tesseract` call, and `clock.log`,
 which says how many crops showed the stamp, which line holds the date and which the
-clock, and which reader produced the readings. They go in `.scratch/clock` inside the run
-folder, each created exclusively, since a fresh run folder holds no file of that name.
-The folder is kept for inspection: it shows what `tesseract` was given when a clock reads
-wrong. camsplit never deletes it; it is yours to remove by
-hand, with any old run folder, once a run is no longer needed. Mind its size: `tesseract`
+clock, and which reader produced the readings. By default the image files are staged in an
+ephemeral local temporary folder and only `clock.log` is copied into `.scratch/clock`
+inside the run folder, avoiding gigabytes of cluster slack on ExFAT drives. Pass
+`--keep-clock-scratch` to write and retain all raw crops in `.scratch/clock` for
+inspection when debugging a misread clock. Mind its size: `tesseract`
 reads at most `BOOTSTRAP_MAX` crops per tape (`src/cs_bootstrap.py`), two pictures each
 for a two-line stamp.
 
@@ -2356,6 +2567,29 @@ the rollover, the day misread within a second of whole days, and the nearest rea
 about 5 minutes from a whole day. `--misread-digits 0`, or any negative count, turns the
 rule off.
 
+Three picture-hold boundary gates reject false gaps, false unconfirmed cuts, and OCR
+date flickers when per-frame `hold` scores are recorded:
+
+- **Gap picture-hold gate:** a surviving gap whose peak-score frame within +/- 0.5 s has
+  `hold` over `--gap-hold-max` (default 0.4) and peak content score under `--gap-score-max`
+  (default 26.0) is picture, not a gap, and is rejected as `gap picture held`. Setting
+  `--gap-hold-max` to 0 or less, or 1 or more, or `--gap-score-max` to 0 or less turns the
+  rule off.
+- **Combined picture-hold cut gate:** an unconfirmed `cut` boundary (never `cut+clock` or
+  `cut+date`) whose peak-score frame within +/- 0.5 s has `hold` over `--cut-hold-max`
+  (default 0.7) is rejected when either a high-score frame (at least 30.0) lies within
+  +/- 5 s outside its +/- 0.5 s window (`picture held in burst`) or its 24-band log-STFT
+  audio spectral step (`frames.audio_step`, optional in `signals.json`) is present and under
+  `--cut-audio-step-min` (default 0.06, rejected as `picture and audio held`). Setting
+  `--cut-hold-max` to 0 or less, or 1 or more, turns the rule off; setting
+  `--cut-audio-step-min` to 0 or less disables only the audio check.
+- **Date picture-hold gate:** a `date`-only boundary whose picture hold at the boundary
+  time is over `--date-hold-max` (default 0.6) is rejected as an OCR flicker across a
+  continuous shot (`, picture held`). Setting `--date-hold-max` to 0 or less, or 1 or
+  more, turns the rule off. Plausible-year filtering (`--min-year`, default 1975;
+  `--max-year`, default 0 for the current year) also drops out-of-range OCR year readings
+  before date boundaries are formed.
+
 A clip shorter than `--min-clip`, once its edges are trimmed, is dropped, but never
 silently. It is not merged into a neighbor and not flagged, its picture is in
 no clip, and the boundaries on either side of it stay in the plan. The clips after it are
@@ -2370,11 +2604,29 @@ with its start, end, and a reason naming `--min-clip`, and `report.html` lists i
 | Code | Meaning |
 | --- | --- |
 | 0 | Success. |
-| 1 | A run failed: a program it ran exited nonzero or timed out, an input changed during the run, or a clip `cut` encoded failed its duration or audio check. For `analyze` and `split`, any tape that printed `FAIL`, an unusable one included. For `evaluate`, a gating recall below `--min-recall`. For `categorize`, any clip that failed. For `compare`, any variant that printed `FAIL`. |
-| 2 | A usage error, a required program missing from `PATH`, or an unusable input: for `cut`, a bad plan or a plan for another tape; for `analyze` and `split`, only before any tape is read; for `evaluate`, also a hand folder with no clips, a hand clip that cannot be located, hand clips out of order or overlapping, neither `--hand-dir` nor `--truth`, or a reviewed boundary list that is malformed or for another tape; for `replan`, a signals file that is missing, malformed, or of an unknown schema, or a refused work folder (a file, one inside an input folder, or the signals file's own run folder); for `categorize`, a missing `whisper-cli` or model file (unless `--no-transcript`), a clips folder with no plan or splits file to find, or any usage error listed under *categorize*; for `compare`, a malformed or refused `--variants` or `--baseline`, a baseline that leaves no frame or grows the picture or its frames past their caps, a `--start` at or past the clip's end, an excerpt with no whole frame or whose video decodes to none, or a refused work folder, and under `--audio` a picture filter in `--variants` or `--baseline` (or an audio filter without `--audio`), a clip with no audio stream, an excerpt holding no audio, an original that reached its `-fs` size cap or is longer than its excerpt (audio timestamps that do not match the decoded length), or a run whose estimate passes 2 GiB of audio. |
+| 1 | A run failed: a program it ran exited nonzero or timed out, an input changed during the run, or a clip `cut` encoded failed its duration or audio check. For `analyze` and `split`, any tape that printed `FAIL`, an unusable one included. For `evaluate`, a gating recall below `--min-recall`. For `categorize`, any clip that failed, or its own Ollama server that could not be stopped. For `compare`, any variant that printed `FAIL`. |
+| 2 | A usage error, a required program missing from `PATH`, or an unusable input: for `cut`, a bad plan or a plan for another tape; for `analyze` and `split`, only before any tape is read (including missing both `--input` and `--input-dir`, `--recursive` without `--input-dir`, an `--input-dir` that is missing or holds no video tapes, or `--work` inside an `--input-dir`); for `evaluate`, also a hand folder with no clips, a hand clip that cannot be located, hand clips out of order or overlapping, neither `--hand-dir` nor `--truth`, or a reviewed boundary list that is malformed or for another tape; for `replan`, a signals file that is missing, malformed, or of an unknown schema, or a refused work folder (a file, one inside an input folder, or the signals file's own run folder); for `categorize`, a missing `whisper-cli` or model file under `--transcript`, a missing Ollama, models folder, or caption model under `--scene`, a hosted caption model, a clips folder with no plan or splits file to find, or any usage error listed under *categorize*; for `compare`, a malformed or refused `--variants` or `--baseline`, a baseline that leaves no frame or grows the picture or its frames past their caps, a `--start` at or past the clip's end, an excerpt with no whole frame or whose video decodes to none, or a refused work folder, and under `--audio` a picture filter in `--variants` or `--baseline` (or an audio filter without `--audio`), a clip with no audio stream, an excerpt holding no audio, an original that reached its `-fs` size cap or is longer than its excerpt (audio timestamps that do not match the decoded length), or a run whose estimate passes 2 GiB of audio. |
 
 For `clean`, exit 1 is any clip that printed `FAIL` or changed during the run, and exit 2
 is also a clips folder that is missing, holds no `.mp4` clip, or sits in an input folder.
+
+## Dock app
+
+`dock/` is a macOS Dock app for everyday use with no command line: drop tapes, or a
+folder of tapes, on its icon, and each tape is split into clips, optionally cleaned
+(`off`, `video`, or `video+audio`), and then sorted by `categorize` into one work folder
+named in its Settings window, where every option of `split` and `categorize` is set.
+`dock/dock.md` covers what a drop runs, the settings, the finished row with its clip list,
+Show clips, Open report, Review boundaries, Doctor, Setup models, and installing it.
+
+## Review UI
+
+`app/` holds the interactive boundary review UI (`app/web/`) and backend (`app/cs_app/`)
+that **Camsplit**'s **Review boundaries** action serves on a local loopback browser page
+without installing a second macOS app or Dock icon: it shows the frames around each
+accepted and rejected boundary, turns boundaries off, deletes them, or promotes rejected
+ones, and cuts the clips from the edited plan. `app/app.py` (`app/app.md`) also wraps the
+same UI as an optional standalone macOS app.
 
 ## Samples
 
@@ -2382,16 +2634,17 @@ is also a clips folder that is missing, holds no `.mp4` clip, or sits in an inpu
 built-in demo tape into a demo area under a fresh temporary folder, so nothing is written
 into the repository, `split` analyzes and cuts it, and the README's tables give the four
 clips, the three boundaries, and the one rejected cut the run must find, each within 0.25
-s. It then sorts the clips with `categorize --no-transcript`, which needs no model, and
-lists the files the run folder must hold. Last it ages the demo tape with `ffmpeg`
-(grain, a chroma shift, and a gray band along the bottom) and runs `compare` on the aged
-clip, once over the built-in filters and once over two chroma shifts with a
-`--baseline`. Then it ages the tape's sound (a faint hiss and a 60 Hz hum) into a
-second copy and runs `compare --audio` on it over the built-in audio filters. Beside it, `demo_recipe.json` is the demo recipe as `--recipe` JSON,
-`demo.truth.json` is its ground truth, and `demo.categorize.txt` is one clip's expected
-text record; `tests/test_cs_samples.py` holds each to what the code generates, and runs
-the README's commands up to `categorize`. The aging and `compare` lines it checks as
-text and parses, without running them, since `compare` renders every built-in filter.
+s. It then sorts the clips with `categorize --no-transcript --no-scene`, which needs
+neither Whisper nor Ollama, and lists the files the run folder must hold. Last it ages
+the demo tape with `ffmpeg` (grain, a chroma shift, and a gray band along the bottom) and
+runs `compare` on the aged clip, once over the built-in filters and once over two chroma
+shifts with a `--baseline`. Then it ages the tape's sound (a faint hiss and a 60 Hz hum)
+into a second copy and runs `compare --audio` on it over the built-in audio filters.
+Beside it, `demo_recipe.json` is the demo recipe as `--recipe` JSON, `demo.truth.json` is
+its ground truth, and `demo.categorize.txt` is one clip's expected text record;
+`tests/test_cs_samples.py` holds each to what the code generates, and runs the README's
+commands up to `categorize`. The aging and `compare` lines it checks as text and parses,
+without running them, since `compare` renders every built-in filter.
 
 `samples/clean.md` carries on from that run: it ages a copy of each demo clip the same
 way and runs `clean` over them, then again with `--audio`, showing the lines each run
@@ -2413,6 +2666,14 @@ into one run. Each shared library camsplit imports has one test file of its own 
 it, which runs that library's whole suite the same way. The unit suites fake every program on `PATH` through `tests/_fakes.py`. The live suites, which
 render synthetic tapes and run the real `ffmpeg`, `ffprobe`, and `tesseract`, skip when
 the programs they need are missing; the samples suite is one of them.
+
+No unit suite reaches an Ollama server: the server's suite starts a fake `ollama` on its
+own `PATH`, the client's suite answers from a loopback test double, and the caption and
+run suites replace both. The live caption suite, `tests/test_cs_scene_live.py`, starts
+camsplit's own server over the models folder named by `CAMSPLIT_OLLAMA_MODELS`, else
+camsplit's default Ollama models folder, and captions one synthetic clip; it skips,
+saying why, without `ffmpeg`, `ollama`, or the pulled model, and its first request loads
+the model, which takes about a minute.
 
 **Native-tool stress.** The calls that hand a program input camsplit did not make run
 under a memory bound as well as a timeout, through `cs_proc.run_bounded`: `tesseract`

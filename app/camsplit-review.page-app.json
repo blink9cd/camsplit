@@ -1,0 +1,82 @@
+{
+  "name": "camsplit-review",
+  "display_name": "Camsplit Review",
+  "icon": "./icon/app-icon.svg",
+  "small_icon": "./icon/app-icon-small.svg",
+  "web_root": "./web",
+  "web_include": ["index.html", "css", "js"],
+  "document": {
+    "kind": "folder",
+    "new_title": "Open Camsplit Run"
+  },
+  "python_floor": [3, 12],
+  "root": "..",
+  "doctor_action": "doctor",
+  "actions": {
+    "load-run": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "load-run",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 30,
+      "cancelable": false
+    },
+    "update-plan": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "update-plan",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 30,
+      "cancelable": false
+    },
+    "cut-plan": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "cut-plan",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 3600,
+      "cancelable": true
+    },
+    "doctor": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "doctor",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 60,
+      "cancelable": false
+    },
+    "setup-models": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "setup-models",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 3600,
+      "cancelable": true
+    }
+  }
+}

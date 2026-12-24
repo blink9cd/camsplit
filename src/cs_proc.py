@@ -73,6 +73,15 @@ def require_tool(name: str) -> str:
     return found
 
 
+def kill_tree(pid: int) -> None:
+    """Kill process `pid` and every descendant; on POSIX `pid` must lead its own group.
+
+    For a long-running child camsplit started itself with `start_new_session=True`, such
+    as its private Ollama server, whose runner processes must not outlive it.
+    """
+    bounded_run.kill_tree(pid)
+
+
 def run(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """Run argv to completion within `timeout` seconds; raise ProcessError on failure."""
     try:

@@ -1,0 +1,6 @@
+record: .example/run-1/
+step 1 of 4
+step 2 of 4
+step 3 of 4
+step 4 of 4
+written 3 · skipped 1 · errors 0

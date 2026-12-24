@@ -1,0 +1,25 @@
+{
+  "name": "menu-sample",
+  "display_name": "Menu Sample",
+  "icon": "./icon/app-icon.svg",
+  "small_icon": "./icon/app-icon-small.svg",
+  "web_root": "./web",
+  "web_include": ["index.html"],
+  "document": {"kind": "folder", "new_title": "New Menu Sample"},
+  "actions": {
+    "echo": {
+      "command": ["{python}", "-I", "-m", "json.tool", "{request}"],
+      "timeout_seconds": 30,
+      "cancelable": false
+    }
+  },
+  "root": "..",
+  "menu_items": [
+    {"item": "export-svg", "title": "Export SVG…", "key": "e"},
+    {"item": "hand-over", "title": "Hand Over Files…", "key": ""}
+  ],
+  "web_extra": {
+    "vendor/greeting.txt": "./extra/greeting.txt",
+    "vendor/data.json": "./extra/data.json"
+  }
+}

@@ -147,6 +147,21 @@ class RoundTripTests(unittest.TestCase):
         assert frames is not None
         self.assertIsNone(frames.motion)
 
+    def test_an_audio_step_series_reads_back_equal_unknown_values_included(
+        self,
+    ) -> None:
+        stepped = FRAMES._replace(
+            audio_step=(math.nan, math.nan, 0.04, math.nan),
+        )
+        text = cs_signals.signals_to_text(sample_file(frames=stepped))
+        self.assertEqual(
+            json.loads(text)["signals"]["frames"]["audio_step"],
+            [None, None, 0.04, None],
+        )
+        self.assertEqual(
+            cs_signals.signals_from_text(text), sample_file(frames=stepped)
+        )
+
     def test_a_motion_series_without_a_hold_series_reads_back_equal(self) -> None:
         moved = FRAMES._replace(motion=(math.nan, 0.5, math.nan, math.nan))
         text = cs_signals.signals_to_text(sample_file(frames=moved))

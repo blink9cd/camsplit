@@ -65,7 +65,7 @@ EVALUATE = (
 )
 CATEGORIZE = (
     '"$PY" camsplit.py categorize '
-    '--clips-dir "$DEMO/work/demo/run-01/clips" --no-transcript'
+    '--clips-dir "$DEMO/work/demo/run-01/clips" --no-transcript --no-scene'
 )
 #: The categorize run folder, relative to the README's demo area ($DEMO).
 CATEGORIZED = Path("work", "categorized", "run-01")
@@ -224,10 +224,12 @@ class CommittedSampleTests(unittest.TestCase):
         lines = SAMPLE_TEXT.read_text(encoding="utf-8").splitlines()
         labels = [line.split(":", 1)[0] for line in lines]
         self.assertEqual(
-            labels, ["Clip", "Camera date", "Flags", "Title text", "Transcript"]
+            labels,
+            ["Clip", "Camera date", "Flags", "Title text", "Scene", "Transcript"],
         )
         self.assertIn("demo_clip03.mp4", lines[0])
-        self.assertIn("not made (--no-transcript)", lines[4])
+        self.assertEqual(lines[4], "Scene:       not made (--no-scene)")
+        self.assertIn("not made (--no-transcript)", lines[5])
 
     def test_the_readmes_compare_line_is_one_camsplit_accepts(self) -> None:
         args = camsplit.build_parser().parse_args(argv_of(COMPARE, Path("demo")))

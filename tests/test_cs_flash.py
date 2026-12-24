@@ -229,7 +229,9 @@ class FlashProperties(unittest.TestCase):
     def test_the_flash_rule_only_ever_removes_cuts(
         self, sig: Signals, share_max: float
     ) -> None:
-        cfg = DecideConfig(flash_skip_share_max=share_max)
+        # Isolate the flash rule from the cut picture-hold gate, which would otherwise
+        # reject a held flash in a burst when the flash rule is turned off.
+        cfg = DecideConfig(flash_skip_share_max=share_max, cut_hold_max=0.0)
         on, off = decide(sig, cfg), decide(sig, replace(cfg, flash_skip_share_max=0.0))
         self.assertLessEqual(set(cut_starts(on)), set(cut_starts(off)))
         frames = sig.frames

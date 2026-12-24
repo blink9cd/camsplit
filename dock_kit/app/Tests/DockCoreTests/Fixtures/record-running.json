@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "run_id": "run-12",
+  "state": "running",
+  "tracks": [
+    {"path": "01 Harbor Bell.mp3", "undone": false,
+     "after": {"status": "written", "source": "provider-a", "check": {"flags": []}}},
+    {"path": "02 Tide Table.mp3", "undone": false,
+     "after": {"status": "written", "source": "provider-b",
+               "check": {"flags": [
+                 {"rule": "ends short", "detail": "2:10 of 3:45"},
+                 {"rule": "starts late", "detail": "0:12 of 0:03"}
+               ]}}},
+    {"path": "03 Night Crossing.mp3", "undone": false, "after": null}
+  ]
+}

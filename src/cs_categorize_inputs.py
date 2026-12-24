@@ -224,7 +224,9 @@ def clip_files(clips_dir: Path) -> tuple[Path, ...]:
     found = (
         p
         for p in clips_dir.glob(f"*{cs_cut.CLIP_SUFFIX}")
-        if p.is_file() and not p.name.endswith(cs_cut.PART_SUFFIX)
+        if p.is_file()
+        and not p.name.startswith(".")
+        and not p.name.endswith(cs_cut.PART_SUFFIX)
     )
     return tuple(sorted(found, key=lambda p: natural_key(p.name)))
 

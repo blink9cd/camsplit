@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "camsplit"
-version = "0.3.0"
+version = "0.4.0"
 description = "Split a long home-video tape into standalone clips at every camera stop."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -40,9 +40,40 @@ dependencies = [
 
 [project.optional-dependencies]
 # The test-only tools, which nothing at runtime imports. hypothesis drives the property
-# tests (MPL-2.0); mypy is the type checker the README's `mypy .` runs (MIT), pinned to the
+# tests (MPL-2.0); mypy is the type checker the README's `mypy` command runs (MIT), pinned to the
 # release the code was checked with.
 test = ["hypothesis==6.165.10", "mypy==2.3.1"]
+
+# Where the shared libraries the Dock app's entry, dock/dock.py, imports live, read by
+# camsplit_project/ and put on sys.path in this order. Each path is relative to this
+# file's own folder, never searched for: a folder named here that is missing fails by
+# name. They are appended to sys.path, and each library's module must then load from its
+# named folder: a same-named module earlier on it (PYTHONPATH, site-packages) fails the
+# run, naming both, rather than being run in its place. Each library is a folder directly
+# under this repository's root.
+[tool.camsplit]
+shared_libraries = [
+  # dock/ runs the dock kit, which imports help_formatter, atomic_write and run_lock. Its
+  # install-app mode builds, signs and installs the Dock app through signed_app, which
+  # imports launchd_agent (and its os_schedule_gen), inkscape_locate, and swift_gate's
+  # signing reader; swift_gate's own modules import pyproject_config, venv_prune and
+  # nested_checkout.
+  "help_formatter",
+  "dock_kit",
+  "atomic_write",
+  "run_lock",
+  "os_schedule_gen",
+  "launchd_agent",
+  "inkscape_locate",
+  "swift_gate",
+  "pyproject_config",
+  "venv_prune",
+  "nested_checkout",
+  "signed_app",
+  # The kit's own imports, which camsplit also finds its own way.
+  "stdio_utf8",
+  "bounded_run",
+]
 
 [tool.setuptools]
 # Deliberately empty. camsplit.py is run directly and puts its own src/ folder and the
@@ -87,9 +118,80 @@ mypy_path = [
   # camsplit's own modules and the suites' shared fixtures.
   "$MYPY_CONFIG_FILE_DIR/src",
   "$MYPY_CONFIG_FILE_DIR/tests",
+  # The dock's entry folder, its job modules, and its suites, which reach each other
+  # and camsplit's modules through sys.path inserts.
+  "$MYPY_CONFIG_FILE_DIR/dock",
+  "$MYPY_CONFIG_FILE_DIR/dock/src",
+  "$MYPY_CONFIG_FILE_DIR/dock/tests",
+  # The project's manifest reader, which dock/dock.py imports first; then the dock kit
+  # and the libraries it imports, each put on sys.path by that reader.
+  "$MYPY_CONFIG_FILE_DIR/camsplit_project",
+  "$MYPY_CONFIG_FILE_DIR/help_formatter",
+  "$MYPY_CONFIG_FILE_DIR/atomic_write",
+  "$MYPY_CONFIG_FILE_DIR/run_lock",
+  "$MYPY_CONFIG_FILE_DIR/dock_kit",
+  # ...and its private src/, which dock_kit.py puts on sys.path at load time.
+  "$MYPY_CONFIG_FILE_DIR/dock_kit/src",
+  # The libraries the dock's install-app and uninstall-app modes reach: signed_app, its
+  # front module and the src/ it puts on sys.path; launchd_agent and os_schedule_gen,
+  # which signed_app's host imports, each with the src/ it puts on sys.path;
+  # inkscape_locate, which its icon step imports; and swift_gate's private src/, whose
+  # signing reader and run model it imports.
+  "$MYPY_CONFIG_FILE_DIR/signed_app",
+  "$MYPY_CONFIG_FILE_DIR/signed_app/src",
+  # ...and signed_app's tests/, whose shared fakes the dock kit's app suites import.
+  "$MYPY_CONFIG_FILE_DIR/signed_app/tests",
+  "$MYPY_CONFIG_FILE_DIR/launchd_agent",
+  "$MYPY_CONFIG_FILE_DIR/launchd_agent/src",
+  "$MYPY_CONFIG_FILE_DIR/os_schedule_gen",
+  "$MYPY_CONFIG_FILE_DIR/os_schedule_gen/src",
+  "$MYPY_CONFIG_FILE_DIR/inkscape_locate",
+  "$MYPY_CONFIG_FILE_DIR/swift_gate/src",
+  # The three libraries swift_gate's modules put on sys.path, and the subdirectory
+  # conventions pyproject_config's suite imports. Without an entry each folder resolves
+  # as an empty namespace package, not the module inside it.
+  "$MYPY_CONFIG_FILE_DIR/pyproject_config",
+  "$MYPY_CONFIG_FILE_DIR/venv_prune",
+  "$MYPY_CONFIG_FILE_DIR/nested_checkout",
+  "$MYPY_CONFIG_FILE_DIR/tool_subdirs",
+  # The review app's entry folder and its backend; then the kit app/app.py runs, the src/
+  # it puts on sys.path, and its tests/, whose shared fixtures its suites import.
+  "$MYPY_CONFIG_FILE_DIR/app",
+  "$MYPY_CONFIG_FILE_DIR/app/cs_app",
+  "$MYPY_CONFIG_FILE_DIR/app/cs_app/src",
+  "$MYPY_CONFIG_FILE_DIR/page_app_kit",
+  "$MYPY_CONFIG_FILE_DIR/page_app_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/page_app_kit/tests",
+  # The kit whose Swift package page_app_kit's depends on, and the library it imports.
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/src",
+  "$MYPY_CONFIG_FILE_DIR/menubar_kit/tests",
+  "$MYPY_CONFIG_FILE_DIR/status_report",
 ]
 
 [[tool.mypy.overrides]]
 # PySceneDetect and OpenCV ship no complete type information.
 module = ["scenedetect", "scenedetect.*", "cv2"]
 ignore_missing_imports = true
+
+# The Swift packages are gated by swift_gate, which ships here: run python
+# swift_gate/swift_gate.py on macOS with --path dock_kit/app, --path page_app_kit, --path
+# page_app_kit/app, and --path menubar_kit/swift. It reads this table from the nearest
+# pyproject.toml.
+[tool.swift_gate]
+# The macOS deployment floor every package declares, exactly.
+macos_floor = "14"
+# The app's real-host layer (views, delegate, runner, file watch, notifications) and its
+# executable, relative to this file's directory. They hold no logic a test could reach,
+# which lives in DockCore at 100%, so they stay out of the region-coverage bar;
+# DockLiveTests proves their process and file boundaries instead.
+exclude = [
+  "dock_kit/app/Sources/DockLive",
+  "dock_kit/app/Sources/dock-kit-app",
+  # The review app's live layer (its window, web view, menus, and runner) and its
+  # executable; PageAppLiveTests proves their process, file, and WebKit boundaries.
+  "page_app_kit/app/Sources/PageAppLive",
+  "page_app_kit/app/Sources/page-app",
+  # The shared kit's views and live seams, proven by MenubarKitViewsSmokeTests.
+  "menubar_kit/swift/Sources/MenubarKitViews",
+]

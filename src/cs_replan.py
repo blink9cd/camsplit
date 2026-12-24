@@ -57,6 +57,7 @@ def replan(
         REPLANNED_FROM: recorded_name(signals),
     }
     plan = cs_signals.plan_from_signals(saved, decide, settings, tool_version)
+    cs_area.mark_work_root(work)
     run = cs_area.new_run_dir(tape_dir)
     cs_plan.save_plan(run / cs_analyze.PLAN_NAME, plan)
     return run

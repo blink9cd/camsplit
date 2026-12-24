@@ -52,6 +52,7 @@ from typing import NamedTuple
 
 import boundedrun_live
 import boundedrun_memory
+import boundedrun_spawn
 from boundedrun_drain import KILL_GRACE_SECONDS as KILL_GRACE_SECONDS
 from boundedrun_drain import KillTreeFn
 
@@ -117,6 +118,7 @@ class BoundedStream:
         self._guard: threading.Thread | None = None
         self._drain: threading.Thread | None = None
         self._watchdog: boundedrun_memory.MemoryWatchdog | None = None
+        self._tail_lock = threading.Lock()
         self._tail = bytearray()
         self._timed_out = False
         self._unreaped = False
@@ -131,7 +133,8 @@ class BoundedStream:
     @property
     def stderr(self) -> bytes:
         """The tail of what the child wrote to stderr, so far."""
-        return bytes(self._tail)
+        with self._tail_lock:
+            return bytes(self._tail)
 
     def read(self, size: int) -> bytes:
         """Up to *size* bytes of stdout, blocking until that many or EOF; ``b""`` at the end.
@@ -167,7 +170,7 @@ class BoundedStream:
         proc: subprocess.Popen[bytes] | None = None
         try:
             proc = subprocess.Popen(
-                self._argv,
+                boundedrun_spawn.resolve_argv(self._argv, self._spawn.env),
                 cwd=self._spawn.cwd,
                 env=self._spawn.env,
                 # Never the caller's stdin: a child reading it would eat the caller's own.
@@ -230,8 +233,9 @@ class BoundedStream:
         assert pipe is not None  # set by stderr=PIPE in __enter__
         with pipe:
             while chunk := pipe.read(_READ_BYTES):
-                self._tail += chunk
-                del self._tail[:-STDERR_TAIL_BYTES]
+                with self._tail_lock:
+                    self._tail += chunk
+                    del self._tail[:-STDERR_TAIL_BYTES]
 
     def _remaining(self) -> float:
         """Seconds left before the deadline, never below 0."""

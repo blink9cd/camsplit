@@ -6,6 +6,7 @@ way to prove the search rather than an already-loaded module.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -48,24 +49,46 @@ class TestPortableBootstrapResolution(unittest.TestCase):
 
     #: The bootstrap exactly as stdio_utf8.md publishes it and the adopting tools carry it.
     BOOTSTRAP = (
+        "_PARENTS = list(\n"
+        "    takewhile(\n"
+        '        lambda d: os.name != "posix" or not (d.stat().st_mode & stat.S_IWOTH),\n'
+        "        Path(__file__).resolve().parents,\n"
+        "    )\n"
+        ")\n"
+        "_GIT_STOP = next(\n"
+        '    (i + 1 for i, d in enumerate(_PARENTS) if (d / ".git").exists()),\n'
+        "    len(_PARENTS),\n"
+        ")\n"
         "sys.path += [\n"
         "    str(folder)\n"
-        "    for ancestor in Path(__file__).resolve().parents\n"
+        "    for ancestor in _PARENTS[:_GIT_STOP]\n"
         '    for folder in (ancestor / "utilities" / "stdio_utf8", ancestor / "stdio_utf8")\n'
         '    if (folder / "stdio_utf8.py").is_file()\n'
+        '    and not (folder / "stdio_utf8.py").is_symlink()\n'
         "][:1]\n"
     )
 
     #: The document's second form, for a tool that also reaches a sibling folder of its own.
     NAMED_BOOTSTRAP = (
+        "_PARENTS = list(\n"
+        "    takewhile(\n"
+        '        lambda d: os.name != "posix" or not (d.stat().st_mode & stat.S_IWOTH),\n'
+        "        Path(__file__).resolve().parents,\n"
+        "    )\n"
+        ")\n"
+        "_GIT_STOP = next(\n"
+        '    (i + 1 for i, d in enumerate(_PARENTS) if (d / ".git").exists()),\n'
+        "    len(_PARENTS),\n"
+        ")\n"
         "sys.path += [\n"
         "    nearest\n"
         '    for name in ("stdio_utf8", "sibling")\n'
         "    for nearest in [\n"
         "        str(folder)\n"
-        "        for ancestor in Path(__file__).resolve().parents\n"
+        "        for ancestor in _PARENTS[:_GIT_STOP]\n"
         '        for folder in (ancestor / "utilities" / name, ancestor / name)\n'
         '        if (folder / f"{name}.py").is_file()\n'
+        '        and not (folder / f"{name}.py").is_symlink()\n'
         "    ][:1]\n"
         "]\n"
     )
@@ -82,7 +105,8 @@ class TestPortableBootstrapResolution(unittest.TestCase):
         """
         imported = ("stdio_utf8", *modules, "json")
         program = (
-            "import sys\nfrom pathlib import Path\n\n"
+            "import os\nimport stat\nimport sys\n"
+            "from itertools import takewhile\nfrom pathlib import Path\n\n"
             + bootstrap
             + "\n"
             + "".join(f"import {name}  # noqa: E402\n" for name in imported)
@@ -220,3 +244,31 @@ class TestPortableBootstrapResolution(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("ModuleNotFoundError", done.stderr)
         self.assertIn("stdio_utf8", done.stderr)
+
+    def test_stops_at_git_checkout_boundary(self) -> None:
+        """A decoy planted above a .git checkout root is never reached."""
+        with tempfile.TemporaryDirectory() as td:
+            above = Path(td).resolve()
+            root = above / "checkout"
+            root.mkdir()
+            (root / ".git").mkdir()
+            self._plant_decoy(above / "stdio_utf8")
+            done = self._run(self._plant_tool(root), root)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("ModuleNotFoundError", done.stderr)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX world-writable mode bits")
+    def test_stops_before_world_writable_ancestor(self) -> None:
+        """A decoy planted in a POSIX world-writable directory is never reached."""
+        with tempfile.TemporaryDirectory() as td:
+            shared = Path(td).resolve() / "shared"
+            shared.mkdir()
+            os.chmod(shared, 0o777)
+            try:
+                root = shared / "checkout"
+                self._plant_decoy(shared / "stdio_utf8")
+                done = self._run(self._plant_tool(root), root)
+            finally:
+                os.chmod(shared, 0o700)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("ModuleNotFoundError", done.stderr)

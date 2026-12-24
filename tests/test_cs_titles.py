@@ -9,6 +9,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import cv2
 import numpy as np
@@ -25,6 +26,7 @@ from cs_categorize_types import (  # noqa: E402 - import follows the sys.path bo
     ClipSource,
     TitleRead,
 )
+from cs_errors import ProcessError  # noqa: E402 - import follows the sys.path bootstrap above
 
 FRAME_W, FRAME_H = 320, 240
 #: The stamp box the masking tests black out, as (x, y, w, h).
@@ -373,6 +375,47 @@ class TitlesLiveTests(unittest.TestCase):
                 scratch=root / "scratch",
             )
         self.assertEqual(got, TitleRead(("HAPPY BIRTHDAY",), "read"))
+
+
+class PublicFrameHelperTests(unittest.TestCase):
+    """The grab, the mask, the spread, and the reason the scene caption shares."""
+
+    def test_grab_frame_is_the_title_readers_bounded_grab(self) -> None:
+        frame = np.zeros((2, 2, 3), np.uint8)
+        with mock.patch.object(cs_titles, "_grab", return_value=frame) as grab:
+            got = cs_titles.grab_frame("ff", Path("c.mp4"), 1.5, Path("o.png"))
+        self.assertIs(got, frame)
+        grab.assert_called_once_with("ff", Path("c.mp4"), 1.5, Path("o.png"))
+
+    def test_mask_stamp_paints_the_box_black_and_nothing_else(self) -> None:
+        image = np.full((4, 6, 3), 255, np.uint8)
+        got = cs_titles.mask_stamp(image, (2, 1, 3, 2))
+        self.assertTrue((got[1:3, 2:5] == 0).all())
+        self.assertTrue((got[0] == 255).all())
+        self.assertTrue((got[:, :2] == 255).all())
+
+    def test_evenly_puts_each_time_in_its_slots_middle(self) -> None:
+        self.assertEqual(cs_titles.evenly(1.0, 4.0, 2), [2.0, 4.0])
+
+    def test_failure_detail_names_programs_and_files_but_no_folder(self) -> None:
+        folder = Path(tempfile.gettempdir()).resolve() / "tapes"
+        ffmpeg = str(folder / "bin" / "ffmpeg")
+        exc = ProcessError(f"{ffmpeg} exited 1: {folder / 'c.mp4'}: Invalid data")
+        source = _clip(folder / "c.mp4", 4.0, None)
+        got = cs_titles.failure_detail(exc, source, (ffmpeg,), folder / "scratch")
+        self.assertTrue(got.startswith("ffmpeg exited 1"), got)
+        self.assertIn("c.mp4", got)
+        self.assertNotIn(str(folder), got)
+
+    def test_failure_detail_hides_the_extra_folders_it_is_given(self) -> None:
+        models = Path("/Volumes/camsplit-test-card/models/ollama")
+        exc = ProcessError(f"open {models / 'blobs' / 'sha256-ab'}: no such file")
+        source = _clip(Path("c.mp4").absolute(), 4.0, None)
+        scratch = Path(tempfile.gettempdir()) / "s"
+        shown = cs_titles.failure_detail(exc, source, (), scratch)
+        self.assertIn(str(models), shown)
+        got = cs_titles.failure_detail(exc, source, (), scratch, (models,))
+        self.assertEqual(got, "open blobs/sha256-ab: no such file")
 
 
 if __name__ == "__main__":

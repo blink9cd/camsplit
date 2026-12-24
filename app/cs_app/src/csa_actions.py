@@ -1,0 +1,264 @@
+"""Backend action handlers for Camsplit Review's PageAppLive app.
+
+Implements ``load-run``, ``update-plan``, ``cut-plan``, ``doctor``, and ``setup-models``
+with strict request validation, atomic ``plan.json``, thumbnail, and ``report.html``
+updates, and schema-1 JSON reply envelopes for ``PageAppCore``.
+"""
+
+from __future__ import annotations
+
+import io
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from typing import Final
+
+import cd_doctor
+import cd_setup_models
+import cs_cut
+import cs_report
+import cs_review
+from cs_errors import CamsplitError, UsageError
+
+#: Envelope schema version required by PageAppCore's ReplyShaper.
+ENVELOPE_SCHEMA: Final = 1
+
+
+class BadRequest(ValueError):
+    """Raised when a backend request fails schema or path validation."""
+
+
+type ActionHandler = Callable[[Mapping[str, object]], dict[str, object]]
+
+
+def error_reply(exit_code: int, message: str) -> dict[str, object]:
+    """Build a standard schema-1 error reply envelope."""
+    return {
+        "schema": ENVELOPE_SCHEMA,
+        "exit": exit_code,
+        "report": message + "\n",
+        "warnings": [],
+        "result": {"ok": False, "error": message},
+    }
+
+
+def _ok_reply(
+    result: dict[str, object], report: str = "", exit_code: int = 0
+) -> dict[str, object]:
+    """Build a standard schema-1 success/status reply envelope."""
+    return {
+        "schema": ENVELOPE_SCHEMA,
+        "exit": exit_code,
+        "report": report,
+        "warnings": [],
+        "result": result,
+    }
+
+
+def _check_keys(body: Mapping[str, object], allowed: frozenset[str]) -> None:
+    """Refuse any unknown key in *body*."""
+    unknown = sorted(set(body) - allowed)
+    if unknown:
+        raise BadRequest(f"unexpected field(s): {', '.join(unknown)}")
+
+
+def _require_path(body: Mapping[str, object], key: str) -> Path:
+    """Read a required non-empty path string from *body*."""
+    value = body.get(key)
+    if not isinstance(value, str) or not value.strip() or "\x00" in value:
+        raise BadRequest(f"field {key!r} must be a non-empty path string")
+    return Path(value)
+
+
+def _optional_path(body: Mapping[str, object], key: str) -> Path | None:
+    """Read an optional path string from *body*."""
+    value = body.get(key)
+    if value is None or value == "":
+        return None
+    if not isinstance(value, str) or "\x00" in value:
+        raise BadRequest(f"field {key!r} must be a path string")
+    return Path(value)
+
+
+def _int_list(body: Mapping[str, object], key: str) -> list[int]:
+    """Read an optional list of non-bool integers from *body*."""
+    value = body.get(key, [])
+    if not isinstance(value, list) or any(
+        isinstance(x, bool) or not isinstance(x, int) for x in value
+    ):
+        raise BadRequest(f"field {key!r} must be a list of integers")
+    return list(value)
+
+
+def _caption_model(body: Mapping[str, object]) -> str:
+    """Validate optional ``caption_model`` string as a safe local Ollama model name."""
+    raw = body.get("caption_model", cd_doctor.DEFAULT_CAPTION_MODEL)
+    if not isinstance(raw, str) or not raw.strip():
+        raise BadRequest("caption_model must be a non-empty string")
+    try:
+        return cd_doctor.validate_local_caption_model(raw)
+    except UsageError as exc:
+        raise BadRequest(str(exc)) from exc
+
+
+def _load_run(body: Mapping[str, object]) -> dict[str, object]:
+    """Load a run folder's ``plan.json`` and thumbnails for visual review."""
+    _check_keys(body, frozenset({"run_dir"}))
+    run_dir = _require_path(body, "run_dir")
+    try:
+        state = cs_review.load_review_state(run_dir)
+    except CamsplitError as exc:
+        return error_reply(2, str(exc))
+    clips = state["clips"]
+    clip_count = len(clips) if isinstance(clips, list) else 0
+    return _ok_reply(state, f"Loaded {state['slug']} ({clip_count} clips)\n")
+
+
+def _update_plan(body: Mapping[str, object]) -> dict[str, object]:
+    """Apply boundary edits, remap thumbnails, atomically save plan/report, and reload."""
+    _check_keys(
+        body,
+        frozenset({"run_dir", "delete_indices", "toggle_indices", "promote_indices"}),
+    )
+    run_dir = _require_path(body, "run_dir")
+    delete_indices = _int_list(body, "delete_indices")
+    toggle_indices = _int_list(body, "toggle_indices")
+    promote_indices = _int_list(body, "promote_indices")
+    if not run_dir.is_dir():
+        return error_reply(2, f"{run_dir} is not a folder")
+    if (run_dir / cs_report.REPORT_NAME).is_symlink():
+        return error_reply(2, "report.html is a symlink; refusing to overwrite")
+    plan_path = run_dir / "plan.json"
+    try:
+        plan = cs_review.load_plan_safe(plan_path)
+        edited = cs_review.apply_boundary_edits(
+            plan,
+            delete_indices=delete_indices,
+            toggle_indices=toggle_indices,
+            promote_indices=promote_indices,
+        )
+        cs_review.remap_thumbnails_atomic(
+            run_dir,
+            plan,
+            edited,
+            delete_indices=delete_indices,
+            toggle_indices=toggle_indices,
+            promote_indices=promote_indices,
+        )
+        cs_review.save_plan_atomic(plan_path, edited)
+        cs_review.refresh_report_atomic(run_dir, edited)
+        state = cs_review.load_review_state(run_dir)
+    except CamsplitError as exc:
+        return error_reply(2, str(exc))
+    return _ok_reply(state, f"Saved plan ({len(edited.clips)} clips)\n")
+
+
+def _parse_encode_settings(body: Mapping[str, object]) -> cs_cut.EncodeSettings:
+    """Validate optional ``crf``, ``preset``, and ``audio_bitrate`` fields."""
+    defaults = cs_cut.EncodeSettings()
+    crf_raw = body.get("crf", defaults.crf)
+    if (
+        isinstance(crf_raw, bool)
+        or not isinstance(crf_raw, int)
+        or not (cs_cut.CRF_MIN <= crf_raw <= cs_cut.CRF_MAX)
+    ):
+        raise BadRequest(
+            f"crf must be an integer between {cs_cut.CRF_MIN} and {cs_cut.CRF_MAX}"
+        )
+    preset_raw = body.get("preset", defaults.preset)
+    if not isinstance(preset_raw, str) or preset_raw not in cs_cut.X264_PRESETS:
+        raise BadRequest("preset must be a valid x264 preset")
+    bitrate_raw = body.get("audio_bitrate", defaults.audio_bitrate)
+    if not isinstance(bitrate_raw, str):
+        raise BadRequest("audio_bitrate must be a string such as 192k")
+    try:
+        bitrate = cs_cut.bitrate(bitrate_raw)
+    except ValueError as exc:
+        raise BadRequest(str(exc)) from exc
+    return cs_cut.EncodeSettings(crf=crf_raw, preset=preset_raw, audio_bitrate=bitrate)
+
+
+def _cut_plan(body: Mapping[str, object]) -> dict[str, object]:
+    """Encode clips from the reviewed ``plan.json`` and its tape."""
+    _check_keys(body, frozenset({"run_dir", "tape", "crf", "preset", "audio_bitrate"}))
+    run_dir = _require_path(body, "run_dir")
+    tape = _require_path(body, "tape")
+    enc = _parse_encode_settings(body)
+    try:
+        clips_dir = cs_cut.cut_tape(tape, run_dir / "plan.json", enc)
+    except CamsplitError as exc:
+        return error_reply(1, str(exc))
+    count = sum(
+        1
+        for p in clips_dir.iterdir()
+        if p.is_file()
+        and p.suffix == cs_cut.CLIP_SUFFIX
+        and not p.name.endswith(cs_cut.PART_SUFFIX)
+    )
+    return _ok_reply(
+        {"ok": True, "clips_dir": str(clips_dir), "clip_count": count},
+        f"Cut {count} clips into {clips_dir.name}\n",
+    )
+
+
+def _doctor(body: Mapping[str, object]) -> dict[str, object]:
+    """Run camsplit preflight diagnostics and return structured check items."""
+    _check_keys(
+        body,
+        frozenset(
+            {"work", "whisper_model", "vad_model", "ollama_models", "caption_model"}
+        ),
+    )
+    caption = _caption_model(body)
+    buf = io.StringIO()
+    code, checks = cd_doctor.run_doctor(
+        work=_optional_path(body, "work"),
+        whisper_model=_optional_path(body, "whisper_model"),
+        vad_model=_optional_path(body, "vad_model"),
+        ollama_models=_optional_path(body, "ollama_models"),
+        caption_model=caption,
+        stream=buf,
+    )
+    return _ok_reply(
+        {"ok": code == 0, "checks": [c.as_dict() for c in checks]},
+        buf.getvalue(),
+        exit_code=code,
+    )
+
+
+def _setup_models(body: Mapping[str, object]) -> dict[str, object]:
+    """Download/verify Whisper + VAD models and pull Ollama caption model."""
+    _check_keys(body, frozenset({"ollama_models", "caption_model"}))
+    caption = _caption_model(body)
+    buf = io.StringIO()
+    code, results = cd_setup_models.run_setup_models(
+        ollama_models=_optional_path(body, "ollama_models"),
+        caption_model=caption,
+        stream=buf,
+    )
+    ready = sum(1 for r in results if r.status in ("present", "downloaded", "pulled"))
+    failed = sum(1 for r in results if r.status == "failed")
+    return _ok_reply(
+        {
+            "ok": code == 0,
+            "ready": ready,
+            "failed": failed,
+            "models": [r.as_dict() for r in results],
+        },
+        buf.getvalue(),
+        exit_code=code,
+    )
+
+
+#: Declared backend actions, matching camsplit-review.page-app.json.
+ACTIONS: Final[Mapping[str, ActionHandler]] = {
+    "load-run": _load_run,
+    "update-plan": _update_plan,
+    "cut-plan": _cut_plan,
+    "doctor": _doctor,
+    "setup-models": _setup_models,
+}
+
+
+def dispatch(action: str, body: Mapping[str, object]) -> dict[str, object]:
+    """Run the handler registered for *action* on *body*."""
+    return ACTIONS[action](body)

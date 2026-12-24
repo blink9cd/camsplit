@@ -236,7 +236,8 @@ class ArgvTests(unittest.TestCase):
 
     def test_audio_chain_is_the_owners_chain(self) -> None:
         self.assertEqual(
-            cs_clean.AUDIO_CHAIN, "highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm"
+            cs_clean.AUDIO_CHAIN,
+            "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm",
         )
 
     def test_audio_bitrate_matches_cut(self) -> None:

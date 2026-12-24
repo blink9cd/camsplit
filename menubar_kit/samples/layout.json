@@ -1,0 +1,12 @@
+{
+  "version": "0.1.0",
+  "bundle_id": "local.example.menubar",
+  "launchd_label": "local.example.menubar",
+  "display_name": "Example",
+  "app_name": "Example.app",
+  "executable": "example-menubar",
+  "data_dir": "Library/Application Support/example/menubar",
+  "settings_file": "Library/Application Support/example/menubar/settings.json",
+  "signing_config": ".config/swift_gate/signing.toml",
+  "launch_agents_dir": "Library/LaunchAgents"
+}

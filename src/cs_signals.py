@@ -62,10 +62,11 @@ _JUNK_KEYS = ("t", "kind")
 _CUT_KEYS = ("t", "source")
 _CLOCK_KEYS = ("t", "stamp", "text", "day")
 _FRAME_KEYS = FrameScores._fields
-# The frame lists every file holds; `hold` (the flash rule's) and `motion` (the motion
-# rule's) are optional, so a file without either still loads at the same schema.
+# The frame lists every file holds; `hold` (the flash and hold gates'), `motion` (the
+# motion rule's), and `audio_step` (the cut hold gate's) are optional, so a file without
+# any of them still loads at the same schema.
 _FRAME_LISTS = ("scores", "skips", "seconds")
-_OPTIONAL_LISTS = ("hold", "motion")
+_OPTIONAL_LISTS = ("hold", "motion", "audio_step")
 _JUNK_KINDS: dict[str, JunkKind] = {k: k for k in get_args(JunkKind)}
 #: The validators signals.json is read with: every message names a `signals field`.
 _CHECK = JsonCheck(
@@ -319,13 +320,15 @@ def _frames(doc: _Doc) -> FrameScores:
     scores, skips, seconds = (
         _scores(_CHECK.get(doc, k, pre), pre + k) for k in _FRAME_LISTS
     )
-    hold, motion = (
+    hold, motion, audio_step = (
         _scores(doc[k], pre + k) if k in doc else None for k in _OPTIONAL_LISTS
     )
-    present = [v for v in (scores, skips, seconds, hold, motion) if v is not None]
+    present = [
+        v for v in (scores, skips, seconds, hold, motion, audio_step) if v is not None
+    ]
     if len({len(values) for values in present}) > 1:
         raise _CHECK.fail(pre[:-1], "lists must be the same length")
-    frames = FrameScores(scores, skips, seconds, hold, motion)
+    frames = FrameScores(scores, skips, seconds, hold, motion, audio_step)
     # The date snap bisects the times, so they must be in order (and never unknown).
     if not _in_order(frames.seconds):
         raise _CHECK.fail(f"{pre}seconds", "must be finite and non-decreasing")

@@ -49,10 +49,9 @@ NULL_FILTER = "null"
 #: Every pass over a clip is bounded by a fixed allowance plus this much per clip second,
 #: capped at TIMEOUT_MAX_S (four hours) so a container claiming a huge duration cannot
 #: buy an unbounded run: the default chain and an x264 medium encode run near real time
-#: on SD video, so on picture alone this only stops a hang. Under --audio, adeclip's cost
-#: grows steeply with how much of the sound is clipped (measured up to 16 times real time
-#: on saturated test audio, against under 0.2 on real tapes), so a heavily clipped clip
-#: can fail this bound.
+#: on SD video, so on picture alone this only stops a hang. Under --audio, adeclip is
+#: bounded with w=15:o=50 so even heavily saturated audio runs faster than real time
+#: instead of stalling in adeclip's default 55 ms / 75% overlap window.
 TIMEOUT_BASE_S, TIMEOUT_PER_SECOND, TIMEOUT_MAX_S = 120.0, 20.0, 14400.0
 #: How far past one frame a cleaned clip's duration may stray from its source's: the
 #: container's duration rounded to the millisecond, on either side.
@@ -61,7 +60,7 @@ ROUNDING_ALLOWANCE_S = 0.002
 #: AAC framing and the audio filter chain's flush shift length by tens of milliseconds.
 AUDIO_DURATION_SLACK_S = 0.1
 #: --audio's chain, picked by the owner by ear; every audio stream goes through it.
-AUDIO_CHAIN = "highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm"
+AUDIO_CHAIN = "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm"
 #: cut's audio bitrate, so a cleaned clip's audio is the size of its source's.
 AUDIO_BITRATE = "192k"
 

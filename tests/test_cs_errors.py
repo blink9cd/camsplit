@@ -20,6 +20,7 @@ class ExitCodeTests(unittest.TestCase):
             cs_errors.InputError: 2,
             cs_errors.InputChangedError: 1,
             cs_errors.ProcessError: 1,
+            cs_errors.ServiceError: 1,
         }
         for cls, code in expected.items():
             with self.subTest(cls=cls.__name__):
@@ -30,6 +31,9 @@ class ExitCodeTests(unittest.TestCase):
         error = cs_errors.InputChangedError("input changed")
         self.assertIsInstance(error, cs_errors.InputError)
         self.assertEqual(error.exit_code, 1)
+
+    def test_a_service_error_is_a_process_error(self) -> None:
+        self.assertTrue(issubclass(cs_errors.ServiceError, cs_errors.ProcessError))
 
 
 if __name__ == "__main__":

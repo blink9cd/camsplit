@@ -1,0 +1,58 @@
+{
+  "name": "example-tool",
+  "action_title": "Process with example-tool",
+  "accepts": {"folders": true, "extensions": []},
+  "actions": {
+    "run": {
+      "label": "Process",
+      "command": ["{python}", "./example_tool.py", "--path", "{item}", "--progress"],
+      "timeout_seconds": 600,
+      "summary": {
+        "pattern": "^written (?P<written>\\d+) · skipped (?P<skipped>\\d+) · errors (?P<errors>\\d+)",
+        "sums": {"look": ["skipped", "errors"]},
+        "template": "{written} written, {look} {look:needs|need} a look"
+      },
+      "progress": {
+        "pattern": "^step (?P<done>\\d+) of (?P<total>\\d+)$",
+        "template": "step {done} of {total}"
+      }
+    },
+    "undo": {
+      "label": "Undo",
+      "command": ["{python}", "./example_tool.py", "--path", "{item}", "--undo"],
+      "timeout_seconds": 60,
+      "summary": {
+        "pattern": "^undone (?P<undone>\\d+)$",
+        "sums": {},
+        "template": "{undone} undone"
+      },
+      "confirm": "Remove the newest run record in {item_name}?"
+    }
+  },
+  "app": {
+    "display_name": "Example Tool",
+    "icon": "./icon/app-icon.svg",
+    "small_icon": "./icon/app-icon-small.svg",
+    "help_line": "Drop a folder on the icon to process it.",
+    "cover": {"files": ["cover.jpg", "folder.jpg"], "embedded": false}
+  },
+  "record": {
+    "pattern": "^record: (?P<dir>\\.example/[^/\\s]+)/$",
+    "file": "record.json"
+  },
+  "tracks": {
+    "schema": {"field": "schema", "equals": 1},
+    "list": "entries",
+    "name": "name",
+    "outcome": "after.status",
+    "unreached": "after",
+    "details": [["Kind", "after.kind"]],
+    "look_if_nonempty": [],
+    "outcomes": {"written": "done", "skipped": "quiet"},
+    "overrides": [
+      {"path": "after.kind", "equals": "folder", "outcome": "subfolder", "tone": "look"}
+    ],
+    "reasons": [{"path": "after", "text": "{status}: a {kind}, not a file"}],
+    "notes": {"subfolder": "subfolders are counted, never read"}
+  }
+}

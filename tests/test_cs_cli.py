@@ -217,6 +217,81 @@ class AnalyzeCliTests(AnalyzeCliCase):
             )
         self.assertEqual(caught.exception.code, 2)
 
+    def test_input_dir_discovers_tapes_and_defaults_to_sibling_work_without_inputs(
+        self,
+    ) -> None:
+        folder = self.tmp / "family_1998"
+        folder.mkdir()
+        t1 = folder / "t1.mp4"
+        t2 = folder / "sub" / "t2.MOV"
+        t2.parent.mkdir()
+        t1.write_bytes(b"tape")
+        t2.write_bytes(b"tape")
+
+        code, out, _ = _run(["analyze", "--input-dir", str(folder)])
+        self.assertEqual(code, 0)
+        self.assertEqual([c[0] for c in self.calls], [t1])
+        expected_work = (self.tmp / "family_1998-work").resolve()
+        self.assertEqual(self.calls[0][1], expected_work)
+        self.assertIn(f"OK {t1} -> {expected_work / 't1' / 'run-01'}", out)
+
+    def test_input_dir_recursive_uses_subfolder_slugs_without_collision(self) -> None:
+        folder = self.tmp / "tree"
+        t1 = folder / "box1" / "tape1.mp4"
+        t2 = folder / "box2" / "tape1.mp4"
+        t1.parent.mkdir(parents=True)
+        t2.parent.mkdir(parents=True)
+        t1.write_bytes(b"tape")
+        t2.write_bytes(b"tape")
+
+        code, out, _ = _run(["analyze", "--input-dir", str(folder), "--recursive"])
+        self.assertEqual(code, 0)
+        expected_work = (self.tmp / "tree-work").resolve()
+        self.assertIn(f"{expected_work / 'box1_tape1' / 'run-01'}", out)
+        self.assertIn(f"{expected_work / 'box2_tape1' / 'run-01'}", out)
+
+    def test_input_dir_with_no_tapes_exits_2_naming_folder(self) -> None:
+        empty = self.tmp / "empty_box"
+        empty.mkdir()
+        code, _, err = _run(["analyze", "--input-dir", str(empty)])
+        self.assertEqual(code, 2)
+        self.assertIn("empty_box", err)
+        self.assertEqual(self.calls, [])
+
+    def test_work_inside_input_dir_exits_2_untouched(self) -> None:
+        folder = self.tmp / "box"
+        (folder / "sub").mkdir(parents=True)
+        (folder / "sub" / "t1.mp4").write_bytes(b"tape")
+        inside = folder / "out_work"
+        code, _, err = _run(
+            [
+                "analyze",
+                "--input-dir",
+                str(folder),
+                "--recursive",
+                "--work",
+                str(inside),
+            ]
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("inside an input folder", err)
+        self.assertEqual(self.calls, [])
+
+    def test_missing_both_input_and_input_dir_is_usage_error(self) -> None:
+        for cmd in ("analyze", "split"):
+            with (
+                self.subTest(cmd=cmd),
+                redirect_stderr(io.StringIO()),
+                self.assertRaises(SystemExit) as caught,
+            ):
+                camsplit.main([cmd])
+            self.assertEqual(caught.exception.code, 2)
+
+    def test_recursive_without_input_dir_is_usage_error(self) -> None:
+        with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as caught:
+            camsplit.main(["analyze", "--input", str(self.a), "--recursive"])
+        self.assertEqual(caught.exception.code, 2)
+
 
 class AnalyzeHelpTests(unittest.TestCase):
     def test_every_config_field_has_an_option_with_its_default(self) -> None:

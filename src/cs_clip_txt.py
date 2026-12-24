@@ -1,10 +1,10 @@
-"""The text record categorize writes beside each clip: five labeled lines, nothing else.
+"""The text record categorize writes beside each clip: six labeled lines, nothing else.
 
-`render` is pure: it turns a clip's source span, date vote, placement, title read and
-transcript into the record's text, and the caller writes it. Each line is its label padded
-to a fixed column, then its value. Text read by a machine (overlay lines, speech, error
-details, file names) is folded onto one line, so a reader or a script can rely on exactly
-one line per label.
+`render` is pure: it turns a clip's source span, date vote, placement, title read, scene
+caption, and transcript into the record's text, and the caller writes it. Each line is
+its label padded to a fixed column, then its value. Text read by a machine (overlay
+lines, speech, error details, file names) is folded onto one line, so a reader or a
+script can rely on exactly one line per label.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from cs_categorize_types import (
     DateVote,
     Flag,
     Placement,
+    Scene,
     TitleRead,
     Transcript,
 )
@@ -27,6 +28,8 @@ LABEL_WIDTH = 13
 #: The prefixes that mark machine-made text as such.
 TITLE_PREFIX = "[machine-read]"
 SPEECH_PREFIX = "[machine-generated, local Whisper]"
+#: The start of a scene caption's prefix; the model's name and "]" complete it.
+SCENE_PREFIX = "[machine-generated, local Ollama"
 MS_PER_SECOND = 1000
 SECONDS_PER_MINUTE = 60
 MINUTES_PER_HOUR = 60
@@ -75,13 +78,15 @@ def render(
     placement: Placement,
     title: TitleRead,
     transcript: Transcript,
+    scene: Scene,
 ) -> str:
-    """The clip's whole text record, five labeled lines each ending in a newline."""
+    """The clip's whole text record, six labeled lines each ending in a newline."""
     rows = (
         ("Clip:", _clip_value(source)),
         ("Camera date:", _date_value(vote, placement.flags)),
         ("Flags:", ", ".join(flag.value for flag in placement.flags) or "none"),
         ("Title text:", _title_value(title)),
+        ("Scene:", _scene_value(scene)),
         ("Transcript:", _speech_value(transcript)),
     )
     return "".join(f"{label:<{LABEL_WIDTH}}{value}\n" for label, value in rows)
@@ -148,12 +153,21 @@ def _title_value(title: TitleRead) -> str:
     return f"not read ({one_line(title.detail)})"
 
 
+def _scene_value(scene: Scene) -> str:
+    """The caption, labeled with the model that made it, or why none was made."""
+    if scene.status == "made":
+        return f"{SCENE_PREFIX} {one_line(scene.model)}] {one_line(scene.text)}"
+    return f"not made ({one_line(scene.detail)})"
+
+
 def _speech_value(transcript: Transcript) -> str:
-    """The transcript, or that there was no speech, or why none was made."""
+    """The transcript, or that there was no speech, or why none was made.
+
+    A skipped transcript (turned off, or its program or model not installed) and a
+    failed one both say why in parentheses; only the failed one fails its clip.
+    """
     if transcript.status == "made":
         return f"{SPEECH_PREFIX} {one_line(transcript.text)}"
     if transcript.status == "no-speech":
         return f"{SPEECH_PREFIX} (no speech detected)"
-    if transcript.status == "skipped":
-        return "not made (--no-transcript)"
     return f"not made ({one_line(transcript.detail)})"

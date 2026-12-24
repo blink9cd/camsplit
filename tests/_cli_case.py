@@ -20,6 +20,7 @@ import camsplit  # noqa: E402 - same bootstrap
 import cs_analyze  # noqa: E402 - same bootstrap
 import cs_area  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
+import cs_progress  # noqa: E402 - same bootstrap
 import cs_scratch  # noqa: E402 - same bootstrap
 from cs_errors import InputError  # noqa: E402 - same bootstrap
 
@@ -55,6 +56,7 @@ class AnalyzeCliCase(_fakes.FakeToolsCase):
             tape.write_bytes(b"tape")
         self.failing: set[Path] = set()
         self.calls: list[tuple[Path, Path, cs_analyze.AnalyzeSettings]] = []
+        self.announces: list[cs_progress.Announce] = []
         self.enterContext(
             mock.patch.object(cs_analyze, "analyze_tape", self._fake_analyze)
         )
@@ -67,12 +69,21 @@ class AnalyzeCliCase(_fakes.FakeToolsCase):
         _stages: cs_analyze.Stages,
         *,
         tool_version: str,
+        progress: cs_progress.Announce = cs_progress.silent,
+        slug: str | None = None,
     ) -> Path:
-        """Write the two-clip sample plan into a new run dir, or fail a chosen tape."""
+        """Write the two-clip sample plan into a new run dir, or fail a chosen tape.
+
+        A passing tape announces analyze's seven steps, as the real one does.
+        """
         self.calls.append((tape, work, settings))
+        self.announces.append(progress)
         self.assertEqual(tool_version, camsplit.__version__)
         if tape in self.failing:
             raise InputError("no video stream")
-        run = cs_area.new_run_dir(work / cs_area.slug(tape.stem))
+        for _ in range(cs_progress.SPLIT_STEPS - 1):
+            progress()
+        tape_slug = cs_area.slug(tape.stem) if slug is None else slug
+        run = cs_area.new_run_dir(work / tape_slug)
         cs_plan.save_plan(run / "plan.json", _plan_fixtures.sample_plan())
         return run

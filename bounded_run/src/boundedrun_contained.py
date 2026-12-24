@@ -21,17 +21,29 @@ and this ``src/``'s siblings only.
 
 from __future__ import annotations
 
+import contextlib
 import subprocess
 from collections.abc import Callable, Sequence
 
+import boundedrun_cpu
 import boundedrun_memory
 from boundedrun_drain import (
+    KILL_GRACE_SECONDS,
     Clock,
     KillTreeFn,
     _communicate_bounded,
     _kill_and_reap,
     _Stream,
 )
+
+
+def _cleanup_uncontained(proc: subprocess.Popen[_Stream]) -> None:
+    """Close any open pipe streams on *proc* and reap it within ``KILL_GRACE_SECONDS``."""
+    for stream in (proc.stdin, proc.stdout, proc.stderr):
+        if stream is not None:
+            stream.close()
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        proc.wait(timeout=KILL_GRACE_SECONDS)
 
 
 def drain_contained(
@@ -45,12 +57,16 @@ def drain_contained(
     *,
     contain: Callable[[subprocess.Popen[_Stream]], None],
     release: Callable[[int], None],
+    cpu: boundedrun_cpu.CpuObserver | None = None,
 ) -> tuple[_Stream, _Stream]:
     """*contain* the registered *proc*, drain it under the bound, and *release* it after.
 
     With a *memory* bound the drain runs under its watchdog, which starts only now, once the
-    child is registered and contained, and stops when the drain ends.
+    child is registered and contained, and stops when the drain ends. A *cpu* observer is
+    hooked onto the reap first, so whichever ending reaps the child records its CPU seconds
+    (``boundedrun_cpu``).
     """
+    boundedrun_cpu.observe_reap(proc, cpu)
 
     def drain() -> tuple[_Stream, _Stream]:
         """The time-bounded drain, the whole of it when no memory bound is set."""
@@ -59,7 +75,11 @@ def drain_contained(
         )
 
     try:
-        contain(proc)
+        try:
+            contain(proc)
+        except OSError:
+            _cleanup_uncontained(proc)
+            raise
         if memory is not None:  # pragma: only-on posix
             return boundedrun_memory.drain_watched(
                 proc.pid,

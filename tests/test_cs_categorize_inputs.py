@@ -252,6 +252,12 @@ class ClipFileTests(RunCase):
         got = self.load()
         self.assertEqual((len(got.clips), got.unmatched), (2, ()))
 
+    def test_hidden_mp4_files_are_skipped(self) -> None:
+        (self.clips / "._family_clip01.mp4").write_bytes(b"")
+        (self.clips / ".hidden.mp4").write_bytes(b"")
+        got = self.load()
+        self.assertEqual((len(got.clips), got.unmatched), (2, ()))
+
     def test_unnamed_clip_is_unmatched(self) -> None:
         (self.clips / "family_clip10.mp4").write_bytes(b"")
         (self.clips / "family_clip9.mp4").write_bytes(b"")

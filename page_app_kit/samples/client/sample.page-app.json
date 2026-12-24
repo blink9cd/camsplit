@@ -1,0 +1,16 @@
+{
+  "name": "sample-page",
+  "display_name": "Sample Page",
+  "icon": "./icon/app-icon.svg",
+  "small_icon": "./icon/app-icon-small.svg",
+  "web_root": "./web",
+  "web_include": ["index.html"],
+  "document": {"kind": "folder", "new_title": "New Sample"},
+  "actions": {
+    "echo": {
+      "command": ["{python}", "-I", "-m", "json.tool", "{request}"],
+      "timeout_seconds": 30,
+      "cancelable": false
+    }
+  }
+}

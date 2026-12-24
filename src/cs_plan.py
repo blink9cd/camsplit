@@ -107,6 +107,17 @@ def tape_id(path: Path, facts: ProbeFacts) -> TapeId:
     return TapeId(path.name, path.stat().st_size, facts.duration, _head_sha256(path))
 
 
+def tape_matches_file(recorded: TapeId, path: Path) -> bool:
+    """True when `path` is a regular file with the same name, size, and head SHA-256."""
+    if not path.is_file():
+        return False
+    return (
+        recorded.name == path.name
+        and recorded.size == path.stat().st_size
+        and recorded.head_sha256 == _head_sha256(path)
+    )
+
+
 def _head_sha256(path: Path) -> str:
     """The SHA-256 of the first HEAD_HASH_BYTES of `path`, or all of it if shorter."""
     digest = hashlib.sha256()

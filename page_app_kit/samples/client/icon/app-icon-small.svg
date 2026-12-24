@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <!-- The sample client's small-size icon: the same tile and folder, with no check mark. -->
+  <rect x="64" y="64" width="896" height="896" rx="200" fill="#2f5d8a"/>
+  <path d="M192 320 h240 l64 80 h336 v400 h-640 z" fill="#f4c95d"/>
+</svg>

@@ -49,6 +49,9 @@ PAD_X = 16
 #: The share of frames a box pixel must be a stroke in to measure the stamp's level.
 #: (Measured on a real tape, 0.4 cut a digit off its box, so the box keeps RECUR_MIN.)
 STEADY_MIN = 0.5
+#: A candidate region taller than this multiple of its width is a vertical border artifact,
+#: not a horizontal date or time stamp.
+MAX_HEIGHT_TO_WIDTH = 1.5
 
 
 def _box_mean(gray: np.ndarray, radius: int) -> np.ndarray:
@@ -90,6 +93,8 @@ def persistence_box(
     if not recurring.any():
         return None
     region = _strongest_region(recurring, votes)
+    if region is None:
+        return None
     x, y, w, h = _padded_bounds(region, width, height)
     rows, cols = _slices((x, y, w, h))
     level = _level(
@@ -182,21 +187,33 @@ def _not_wrapped(mask: np.ndarray, shift: int, axis: int) -> np.ndarray:
     return keep
 
 
-def _strongest_region(recurring: np.ndarray, votes: np.ndarray) -> np.ndarray:
-    """The recurring pixels of the 4-connected region (after growing) with most votes.
+def _is_stamp_shaped(region: np.ndarray) -> bool:
+    """True when `region`'s raw bounds are not a tall vertical strip."""
+    rows = np.flatnonzero(region.any(axis=1))
+    cols = np.flatnonzero(region.any(axis=0))
+    raw_h = int(rows[-1]) - int(rows[0]) + 1
+    raw_w = int(cols[-1]) - int(cols[0]) + 1
+    return raw_h <= raw_w * MAX_HEIGHT_TO_WIDTH
+
+
+def _strongest_region(recurring: np.ndarray, votes: np.ndarray) -> np.ndarray | None:
+    """The recurring pixels of the stamp-shaped 4-connected region with most votes.
 
     Growing by GROW_Y and GROW_X first joins a stamp's lines, which sit apart by less
-    than a line, and its words, which sit a cell or two apart. On a tie the region found
-    first in row-major order wins.
+    than a line, and its words, which sit a cell or two apart. Tall vertical regions
+    (such as a bright overscan border) are skipped. Returns None if no region qualifies.
+    On a tie the region found first in row-major order wins.
     """
     grown = _grown(recurring, GROW_Y, GROW_X)
     seen = np.zeros(grown.shape, dtype=bool)
-    best = np.zeros(grown.shape, dtype=bool)
+    best: np.ndarray | None = None
     best_votes = -1
     for y, x in zip(*np.nonzero(recurring), strict=True):
         if seen[y, x]:
             continue
         region = _flood(grown, seen, (int(y), int(x))) & recurring
+        if not _is_stamp_shaped(region):
+            continue
         total = int(votes[region].sum())
         if total > best_votes:
             best, best_votes = region, total

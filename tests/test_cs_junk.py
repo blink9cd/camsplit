@@ -39,8 +39,23 @@ class ClassifyRuleTests(unittest.TestCase):
     def test_blue_field_is_blue(self) -> None:
         self.assertEqual(kind_of(feat(u_mean=240.0, y_std=3.0)), "blue")
 
-    def test_flat_mid_gray_is_content(self) -> None:
-        self.assertIsNone(kind_of(feat(y_mean=120.0, y_std=2.0)))
+    def test_flat_mid_gray_is_gray(self) -> None:
+        self.assertEqual(kind_of(feat(y_mean=120.0, y_std=2.0)), "gray")
+
+    def test_flat_colored_field_is_content(self) -> None:
+        # Flat non-blue, non-black, non-neutral-chroma field is not gray.
+        self.assertIsNone(
+            kind_of(feat(y_mean=120.0, y_std=2.0, u_mean=150.0, v_mean=100.0))
+        )
+
+    def test_gray_rule_disabled_when_chroma_max_is_nonpositive(self) -> None:
+        cfg = dataclasses.replace(CFG, gray_chroma_max=0.0)
+        self.assertIsNone(
+            cs_junk.classify(feat(y_mean=120.0, y_std=2.0), None, cfg).kind
+        )
+
+    def test_textured_neutral_gray_is_not_gray(self) -> None:
+        self.assertIsNone(kind_of(feat(y_mean=120.0, y_std=38.0)))
 
     def test_strong_noise_is_snow_without_audio(self) -> None:
         self.assertEqual(kind_of(feat(noise=60.0)), "snow")

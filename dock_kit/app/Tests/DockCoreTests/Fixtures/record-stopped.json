@@ -1,0 +1,14 @@
+{
+  "schema": 1,
+  "run_id": "run-12",
+  "state": "interrupted",
+  "tracks": [
+    {"path": "01 Harbor Bell.mp3", "undone": false,
+     "after": {"status": "written", "source": "provider-a", "check": {"flags": []}}},
+    {"path": "02 Tide Table.mp3", "undone": false,
+     "after": {"status": "error", "source": null, "check": {"flags": []},
+               "error": {"stage": "fetch", "exc_type": "KeyboardInterrupt",
+                         "message": "interrupted"}}},
+    {"path": "03 Night Crossing.mp3", "undone": false, "after": null}
+  ]
+}

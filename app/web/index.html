@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Camsplit Review</title>
+    <link rel="stylesheet" href="css/app.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="brand">
+        <h1>Camsplit Review</h1>
+        <p id="run-summary" class="dim">Open an analyzed run folder to review cut boundaries.</p>
+      </div>
+      <div class="toolbar">
+        <button id="btn-open-run" type="button">Open Run Folder…</button>
+        <button id="btn-doctor" type="button">Preflight / Doctor</button>
+        <button id="btn-setup-models" type="button">Setup Models</button>
+        <button id="btn-cancel" type="button" class="danger hidden">Cancel</button>
+        <button id="btn-close-review" type="button" class="hidden">Close Review</button>
+      </div>
+    </header>
+
+    <main>
+      <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+
+      <section id="doctor-panel" class="card hidden" aria-labelledby="doctor-heading">
+        <div class="card-head">
+          <h2 id="doctor-heading">Preflight Diagnostics</h2>
+          <div class="card-actions">
+            <button id="btn-doctor-recheck" type="button">Re-check</button>
+            <button id="btn-doctor-fix-models" type="button" class="primary hidden">Setup Models</button>
+            <button id="btn-doctor-close" type="button">Close</button>
+          </div>
+        </div>
+        <ul id="doctor-list" class="check-list"></ul>
+      </section>
+
+      <section id="cut-bar" class="card hidden" aria-labelledby="cut-heading">
+        <div class="card-head">
+          <h2 id="cut-heading">Cut Tape</h2>
+          <div class="card-actions">
+            <button id="btn-apply-edits" type="button" disabled>Save Plan Edits</button>
+            <button id="btn-cut" type="button" class="primary">Cut</button>
+            <button id="btn-reveal-clips" type="button" class="hidden">Reveal Clips</button>
+          </div>
+        </div>
+        <div class="cut-controls">
+          <label>
+            Tape file
+            <span class="path-pick">
+              <input id="tape-path" type="text" readonly placeholder="Choose the source tape file…" />
+              <button id="btn-pick-tape" type="button">Choose Tape…</button>
+            </span>
+          </label>
+          <label>
+            CRF
+            <input id="crf-input" type="number" min="0" max="51" value="18" />
+          </label>
+          <label>
+            Preset
+            <select id="preset-select">
+              <option value="ultrafast">ultrafast</option>
+              <option value="superfast">superfast</option>
+              <option value="veryfast">veryfast</option>
+              <option value="faster">faster</option>
+              <option value="fast">fast</option>
+              <option value="medium" selected>medium</option>
+              <option value="slow">slow</option>
+              <option value="slower">slower</option>
+              <option value="veryslow">veryslow</option>
+              <option value="placebo">placebo</option>
+            </select>
+          </label>
+          <label>
+            Audio bitrate
+            <input id="bitrate-input" type="text" value="192k" />
+          </label>
+        </div>
+      </section>
+
+      <section id="clips-section" class="card hidden" aria-labelledby="clips-heading">
+        <h2 id="clips-heading">Planned Clips</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Start</th>
+                <th>End</th>
+                <th>Duration</th>
+                <th>Flags</th>
+                <th>First Stamp</th>
+              </tr>
+            </thead>
+            <tbody id="clips-tbody"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="boundaries-section" class="card hidden" aria-labelledby="boundaries-heading">
+        <h2 id="boundaries-heading">Boundaries</h2>
+        <div id="boundaries-list" class="review-grid"></div>
+      </section>
+
+      <section id="rejected-section" class="card hidden" aria-labelledby="rejected-heading">
+        <h2 id="rejected-heading">Rejected Candidates</h2>
+        <div id="rejected-list" class="review-grid"></div>
+      </section>
+    </main>
+
+    <script type="module" src="js/main.js"></script>
+  </body>
+</html>

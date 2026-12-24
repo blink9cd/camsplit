@@ -341,6 +341,24 @@ class PersistenceBoxTests(unittest.TestCase):
         assert box is not None
         self.assertTrue(_within(box, _text_rect("12", first), 4), box)
 
+    def test_vertical_overscan_strip_is_rejected_for_horizontal_stamp(self) -> None:
+        # A tall bright vertical bar just inside EDGE_MARGIN has more raw votes than
+        # a stamp shown in half the frames, but its vertical shape disqualifies it.
+        frames = [_texture(i) for i in range(FRAMES)]
+        for i, frame in enumerate(frames):
+            frame[30 : FRAME_H - 30, FRAME_W - 22 : FRAME_W - 18] = WHITE
+            if i >= FRAMES // 2:
+                _draw(frame, STAMP_TEXT, STAMP_ORIGIN, WHITE)
+        box = cs_locate.persistence_box(frames, FRAME_W, FRAME_H)
+        assert box is not None
+        self.assertTrue(_within(box, _text_rect(STAMP_TEXT, STAMP_ORIGIN), 4), box)
+
+    def test_only_vertical_strip_returns_none(self) -> None:
+        frames = [_texture(i) for i in range(FRAMES)]
+        for frame in frames:
+            frame[30 : FRAME_H - 30, FRAME_W - 22 : FRAME_W - 18] = WHITE
+        self.assertIsNone(cs_locate.persistence_box(frames, FRAME_W, FRAME_H))
+
 
 @st.composite
 def _frame_sets(draw: st.DrawFn) -> tuple[list[np.ndarray], int, int]:

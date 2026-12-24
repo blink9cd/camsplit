@@ -27,6 +27,7 @@ from _categorize_run import (  # noqa: E402 - same bootstrap
 )
 import cs_area  # noqa: E402 - same bootstrap
 import cs_categorize  # noqa: E402 - same bootstrap
+import cs_categorize_record  # noqa: E402 - same bootstrap
 from cs_categorize import Request  # noqa: E402 - same bootstrap
 from cs_categorize_types import (  # noqa: E402 - same bootstrap
     Flag,
@@ -113,17 +114,37 @@ class SortTests(OrchestratorCase):
         self.reads.on_call = lambda: seen.append(len(self.reported))
         outcome = self.run_on()
         self.assertEqual(self.reported, list(outcome.records))
-        self.assertEqual(seen, [0, 0, 1, 1])
+        self.assertEqual(seen, [0, 0, 0, 1, 1, 1])
 
-    def test_no_transcript_skips_whisper_its_program_and_its_models(self) -> None:
+    def test_off_skips_whisper_its_program_and_its_models(self) -> None:
         self._remove_fake("whisper-cli")
         self.model.unlink()
-        settings = self.settings(transcript=False)
-        outcome = self.run_on(settings=settings)
+        outcome = self.run_on(settings=self.settings(transcript="off"))
         self.assertEqual(self.reads.transcribed, [])
         self.assertTrue(all(r.ok for r in outcome.records))
         text = (outcome.run_dir / str(DATED.with_suffix(".txt"))).read_text("utf-8")
         self.assertIn("not made (--no-transcript)", text)
+
+    def test_auto_without_a_model_skips_with_the_reason_and_passes_every_clip(
+        self,
+    ) -> None:
+        self.model.unlink()
+        outcome = self.run_on()
+        self.assertEqual(self.reads.transcribed, [])
+        self.assertTrue(all(r.ok for r in outcome.records))
+        text = (outcome.run_dir / str(DATED.with_suffix(".txt"))).read_text("utf-8")
+        self.assertIn(
+            "Transcript:  not made (no Whisper model: model.bin was not found;", text
+        )
+        row = self.record(outcome)["clips"][0]
+        self.assertEqual(row["transcript"]["status"], "skipped")
+        self.assertTrue(row["ok"])
+
+    def test_auto_without_whisper_cli_skips_and_passes_every_clip(self) -> None:
+        self._remove_fake("whisper-cli")
+        outcome = self.run_on()
+        self.assertEqual(self.reads.transcribed, [])
+        self.assertTrue(all(r.ok for r in outcome.records))
 
     def test_the_default_year_is_this_one(self) -> None:
         request = Request(clips_dirs=(self.tape.clips,), settings=self.settings())
@@ -232,6 +253,25 @@ class TapesTests(OrchestratorCase):
             ).is_file()
         )
 
+    def test_each_clip_is_counted_across_tapes_before_it_is_sorted(self) -> None:
+        # family's unmatched clip is counted in its tape's turn, before beach's clips.
+        (self.tape.clips / "family_clip09.mp4").write_bytes(b"stray")
+        beach = self.add_tape("beach", fx.READINGS)
+        events: list[object] = []
+        request = Request(
+            clips_dirs=(self.tape.clips, beach.clips), settings=self.settings()
+        )
+        outcome = cs_categorize.categorize(
+            request, tool_version="9.9.9", this_year=fx.THIS_YEAR,
+            seams=self.reads.seams(), report=events.append,
+            on_clip=lambda n, total: events.append((n, total)),
+        )  # fmt: skip
+        expected: list[object] = []
+        for n, record in enumerate(outcome.records, start=1):
+            expected += [(n, 5), record]
+        self.assertEqual(events, expected)
+        self.assertEqual(outcome.records[2].source.name, "family_clip09.mp4")
+
     def test_an_empty_clips_folder_sorts_nothing_beside_another_tape(self) -> None:
         empty = self.tape.run / "empty"
         empty.mkdir()
@@ -266,12 +306,14 @@ class RecordTests(OrchestratorCase):
     def test_the_record_holds_the_inputs_the_settings_and_each_clip(self) -> None:
         outcome = self.run_on()
         doc = self.record(outcome)
-        self.assertEqual((doc["schema"], doc["tool_version"]), (1, "9.9.9"))
+        self.assertEqual((doc["schema"], doc["tool_version"]), (2, "9.9.9"))
         self.assertEqual(
             doc["settings"],
-            {"min_confidence": 0.8, "link": False, "transcript": True,
+            {"min_confidence": 0.8, "link": False, "transcript": "auto",
              "whisper_model": str(self.model), "vad_model": str(self.vad),
-             "language": "en", "this_year": fx.THIS_YEAR},
+             "language": "en", "scene": "auto", "caption_model": "qwen2.5vl:3b",
+             "ollama_models": str(cs_categorize_record.default_ollama_models()),
+             "this_year": fx.THIS_YEAR},
         )  # fmt: skip
         [tape] = doc["inputs"]
         self.assertEqual(tape["clips_dir"], str(self.tape.clips))
@@ -295,6 +337,7 @@ class RecordTests(OrchestratorCase):
              "vote": {"day": "1997-06-14", "time": "15:41", "share": 1.0,
                       "voters": 3, "winners": 3},
              "flags": [], "title": {"status": "read", "detail": ""},
+             "scene": {"status": "made", "detail": ""},
              "transcript": {"status": "made", "detail": ""}, "ok": True, "reason": None},
         )  # fmt: skip
         self.assertEqual(second["flags"], ["no-stamp"])

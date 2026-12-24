@@ -1,0 +1,13 @@
+manifest OK: camsplit-review
+display name: Camsplit Review
+bundle id: local.pageappkit.camsplit-review
+installs to: ~/Applications/Camsplit Review.app
+document: folder, new title "Open Camsplit Run"
+python floor: 3.12
+actions:
+  load-run: timeout 30s, not cancelable
+  update-plan: timeout 30s, not cancelable
+  cut-plan: timeout 3600s, cancelable
+  doctor: timeout 60s, not cancelable
+  setup-models: timeout 3600s, cancelable
+doctor action: doctor

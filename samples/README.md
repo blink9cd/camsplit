@@ -24,7 +24,7 @@ Four committed files go with the tape:
 The suite `tests/test_cs_samples.py` checks that `demo_recipe.json` parses to the
 built-in recipe and `demo.truth.json` is byte for byte what `synth` writes for it now,
 that `demo.boundaries.json` is a valid list whose entries are the truth's boundaries and
-its rejected cut, that `demo.categorize.txt` has the text record's five labeled lines,
+its rejected cut, that `demo.categorize.txt` has the text record's six labeled lines,
 and that the tables below state that truth. Where the three programs are on `PATH`, it
 runs the commands below up to `categorize` through camsplit's own entry point and checks
 the run against the tables. It also checks that `evaluate` prints the lines shown after
@@ -70,9 +70,12 @@ same bytes as the committed `demo.truth.json`. Then split it:
 "$PY" camsplit.py split --input "$DEMO/inputs/demo.mp4"
 ```
 
-`split` prints `OK <tape> -> <clips folder> (4 clips)` and exits 0. The tape's area is
-`$DEMO`, the parent of its `inputs` folder, so everything lands in
-`$DEMO/work/demo/run-01/`: `signals.json`, `plan.json`, `report.html` with its
+`split` prints `OK <tape> -> <clips folder> (4 clips)` and exits 0. Passing
+`--input-dir "$DEMO/inputs"` (with `--recursive` for nested folders) discovers every tape
+in the folder and gives the same result; outside an `inputs` folder, `--input-dir` defaults
+to a sibling `<folder>-work` (or the configured scratch work area) with no `inputs` folder
+name required. The tape's area is `$DEMO`, the parent of its `inputs` folder, so everything
+lands in `$DEMO/work/demo/run-01/`: `signals.json`, `plan.json`, `report.html` with its
 `thumbs/`, the four clips in `clips/`, `splits.csv`, and `.scratch/clock/`, the frames
 the date stamp was read from. A second `split` takes `run-02`.
 
@@ -162,12 +165,13 @@ would count as false. `$DEMO/work/demo/run-01/evaluate.json` holds the same scor
 ## Sort the clips by their date
 
 `categorize` copies each clip into a dated or undated folder by the date its stamp
-reads, and writes a text record beside each copy. The `--no-transcript` option leaves the
-spoken-word transcript out, so this run needs no `whisper-cli` and no model files, only
-the programs the rest of this run uses. Run it on the clips `split` made:
+reads, and writes a text record beside each copy. The `--no-transcript` and `--no-scene`
+options turn the spoken-word transcript and the scene caption off, so this run needs
+neither Whisper nor Ollama, only the programs the rest of this run uses. Run it on the
+clips `split` made:
 
 ```bash
-"$PY" camsplit.py categorize --clips-dir "$DEMO/work/demo/run-01/clips" --no-transcript
+"$PY" camsplit.py categorize --clips-dir "$DEMO/work/demo/run-01/clips" --no-transcript --no-scene
 ```
 
 It prints one `OK` line per clip, then the total, and exits 0. The demo's four clips
@@ -191,10 +195,12 @@ categorize.json
 rejected cut, so it is one clip with one date. Compare it with
 `$DEMO/work/categorized/run-01/by_year/2001/2001-12-12_1925_demo_clip03.txt`. The span
 times on its first line and the reading counts on its second follow the detectors, so
-they may differ a little from your run; everything else must match. `categorize.json`
-holds the settings, each input's fingerprint, and one row per clip. The suite checks the
-file list and the record the same way as the tables above, masking the span times and
-the reading counts.
+they may differ a little from your run; everything else must match. Of its six lines,
+the `Scene:` and `Transcript:` lines read `not made (--no-scene)` and `not made
+(--no-transcript)`, since this run turned both off. `categorize.json` holds the
+settings, each input's fingerprint, and one row per clip. The suite checks the file list
+and the record the same way as the tables above, masking the span times and the
+reading counts.
 
 Clip 4 is the thin one: it lasts 1.2 s, and its date is trusted on exactly 3 stamp
 readings, the fewest `categorize` accepts. A detector drift that moves its start past

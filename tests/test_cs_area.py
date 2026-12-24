@@ -88,6 +88,46 @@ class AreaTests(unittest.TestCase):
         with self.assertRaises(UsageError):
             cs_area.check_output_allowed(self.tmp / "sub", [loose])
 
+    def test_directory_input_protects_its_own_tree_but_allows_sibling(self) -> None:
+        tapes_dir = self.tmp / "1998"
+        (tapes_dir / "sub").mkdir(parents=True)
+        for target in (tapes_dir, tapes_dir / "out", tapes_dir / "sub" / "work"):
+            with self.subTest(target=target), self.assertRaises(UsageError):
+                cs_area.check_output_allowed(target, [tapes_dir])
+        cs_area.check_output_allowed(self.tmp / "1998-work", [tapes_dir])
+
+    def test_work_root_for_input_dir_without_inputs_defaults_to_sibling_or_scratch(
+        self,
+    ) -> None:
+        tapes_dir = self.tmp / "1998"
+        tape = tapes_dir / "tape1.mp4"
+        tapes_dir.mkdir()
+        tape.write_bytes(b"x")
+        with mock.patch.object(cs_scratch, "default_work_dir", return_value=None):
+            got = cs_area.work_root(tape, None, input_dir=tapes_dir)
+        self.assertEqual(got, (self.tmp / "1998-work").resolve())
+
+        routed = self.tmp / "scratch" / "work" / "camsplit-1998"
+        with mock.patch.object(
+            cs_scratch, "default_work_dir", return_value=routed
+        ) as lookup:
+            got_scratch = cs_area.work_root(tape, None, input_dir=tapes_dir)
+        lookup.assert_called_once_with("1998")
+        self.assertEqual(got_scratch, routed.resolve())
+
+    def test_mark_work_root_creates_marker_and_refuses_non_regular_marker(self) -> None:
+        work = self.tmp / "out_work"
+        marker = cs_area.mark_work_root(work)
+        self.assertEqual(marker, work / cs_area.WORK_MARKER)
+        self.assertTrue(marker.is_file())
+        # Idempotent when already present.
+        self.assertEqual(cs_area.mark_work_root(work), marker)
+
+        bad_work = self.tmp / "bad_work"
+        (bad_work / cs_area.WORK_MARKER).mkdir(parents=True)
+        with self.assertRaises(UsageError):
+            cs_area.mark_work_root(bad_work)
+
 
 class CaseVariantTests(unittest.TestCase):
     def test_case_variant_of_inputs_is_refused(self) -> None:

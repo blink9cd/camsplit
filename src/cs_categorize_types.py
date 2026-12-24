@@ -1,8 +1,8 @@
 """The frozen records categorize passes from one of its stages to the next.
 
 Finding the inputs yields a TapeInputs per clips folder, each clip a ClipSource; the vote
-yields a DateVote; placement yields a Placement; the title and transcript reads yield a
-TitleRead and a Transcript. Times are seconds from the tape's start.
+yields a DateVote; placement yields a Placement; the title, caption, and transcript reads
+yield a TitleRead, a Scene, and a Transcript. Times are seconds from the tape's start.
 """
 
 from __future__ import annotations
@@ -28,6 +28,12 @@ class Flag(StrEnum):
     IMPLAUSIBLE = "implausible"
     RESET_CLOCK = "reset-clock"
     OUT_OF_ORDER = "out-of-order"
+
+
+#: Whether an optional line of the text record is made: `auto` when its program and
+#: models are installed (otherwise skipped, saying why), `require` always (a missing one
+#: exits 2 before any clip is read), or `off` never.
+type Need = Literal["auto", "require", "off"]
 
 
 @dataclass(frozen=True)
@@ -120,3 +126,13 @@ class Transcript:
     text: str
     status: Literal["made", "no-speech", "skipped", "failed"]
     detail: str = ""
+
+
+@dataclass(frozen=True)
+class Scene:
+    """A clip's local Ollama caption; `model` names the model asked, `detail` why not made."""
+
+    text: str
+    status: Literal["made", "skipped", "failed"]
+    detail: str = ""
+    model: str = ""

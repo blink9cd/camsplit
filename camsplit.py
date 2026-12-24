@@ -20,7 +20,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 # This project's modules live in src/, which is not what a script's sys.path[0] points
 # at (that is this file's own directory). Inserted unconditionally: the suites insert
@@ -33,13 +33,14 @@ import cs_categorize_cli  # noqa: E402 - import follows the sys.path bootstrap a
 import cs_commands  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_cut  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_cuts  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_discover  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_evaluate  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_options  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_progress  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_stage_commands  # noqa: E402 - import follows the sys.path bootstrap above
 import stdio_utf8  # noqa: E402 - import follows the sys.path bootstrap above
-from cs_decide import DecideConfig  # noqa: E402 - import follows the bootstrap above
-from cs_commands import SECONDS, SHARE, VALUE, HelpFormatter  # noqa: E402 - same bootstrap
+from cs_commands import HelpFormatter  # noqa: E402 - same bootstrap
 from cs_commands import HEIGHT_HELP, RECIPE_HELP, SEED_HELP, WIDTH_HELP, seed  # noqa: E402
-from cs_junk import JunkConfig  # noqa: E402 - import follows the bootstrap above
 
 # The subparsers action each register_<command> adds its command to.
 type Commands = argparse._SubParsersAction[stdio_utf8.EscapingArgumentParser]
@@ -85,248 +86,13 @@ def register_synth(commands: Commands) -> None:
     synth.set_defaults(handler=cs_commands.run_synth)
 
 
-# Each threshold option is written out, not generated from the dataclass's fields, so a
-# reader (or a tool reading the syntax tree) sees every option. The name is the field's
-# without its _s suffix; cs_commands.settings_from reads them back by field name, so a
-# field with no option here fails the commands suite. Only the metavar and type a run of
-# options shares comes in as **SECONDS or **VALUE, so each call keeps its flag, default,
-# and help literal.
-def _add_decide_options(parser: argparse.ArgumentParser) -> None:
-    """One option per DecideConfig field, defaulting to its default; its metavar is its unit."""
-    d = DecideConfig()
-    group = parser.add_argument_group("decision thresholds")
-    group.add_argument(
-        "--min-gap",
-        dest="decide_min_gap_s",
-        **SECONDS,
-        default=d.min_gap_s,
-        help="the shortest junk run between recordings that is a gap",
-    )
-    group.add_argument(
-        "--jump-forward",
-        dest="decide_jump_forward_s",
-        **SECONDS,
-        default=d.jump_forward_s,
-        help="a forward clock jump past this marks a new recording",
-    )
-    group.add_argument(
-        "--jump-backward",
-        dest="decide_jump_backward_s",
-        **SECONDS,
-        default=d.jump_backward_s,
-        help="a backward clock jump past this marks a new recording",
-    )
-    group.add_argument(
-        "--clock-window",
-        dest="decide_clock_window_s",
-        **SECONDS,
-        default=d.clock_window_s,
-        help="how far either side of a cut its clock jump is looked for",
-    )
-    group.add_argument(
-        "--stable-tolerance",
-        dest="decide_stable_tolerance_s",
-        **SECONDS,
-        default=d.stable_tolerance_s,
-        help="how far two readings may drift and still tick on together",
-    )
-    group.add_argument(
-        "--edge-cap",
-        dest="decide_edge_cap_s",
-        **SECONDS,
-        default=d.edge_cap_s,
-        help="the most unstable picture trimmed off a clip's end",
-    )
-    group.add_argument(
-        "--short-clip",
-        dest="decide_short_clip_s",
-        **SECONDS,
-        default=d.short_clip_s,
-        help="a clip shorter than this is flagged short",
-    )
-    group.add_argument(
-        "--min-clip",
-        dest="decide_min_clip_s",
-        **SECONDS,
-        default=d.min_clip_s,
-        help="a clip shorter than this is dropped and listed in the report; 0 drops none",
-    )
-    group.add_argument(
-        "--junk-edge",
-        dest="decide_junk_edge_s",
-        **SECONDS,
-        default=d.junk_edge_s,
-        help="a cut this close to a junk run is that run's own edge",
-    )
-    group.add_argument(
-        "--min-stable-span",
-        dest="decide_min_stable_span_s",
-        **SECONDS,
-        default=d.min_stable_span_s,
-        help="a stable clock run shorter than this may be a misread",
-    )
-    group.add_argument(
-        "--cut-merge",
-        dest="decide_cut_merge_s",
-        **SECONDS,
-        default=d.cut_merge_s,
-        help="cut candidates at most this far apart are one cut",
-    )
-    group.add_argument(
-        "--day-vote",
-        dest="decide_day_vote_s",
-        **SECONDS,
-        default=d.day_vote_s,
-        help="the dates read this far either side of a reading vote on its date",
-    )
-    group.add_argument(
-        "--fade-gap",
-        dest="decide_fade_gap_s",
-        **SECONDS,
-        default=d.fade_gap_s,
-        help="a black gap shorter than this that the clock ticks on through is a fade, "
-        "not a gap; 0 turns it off",
-    )
-    group.add_argument(
-        "--date-snap-floor",
-        dest="decide_date_snap_floor",
-        **SHARE,
-        default=d.date_snap_floor,
-        help="a share of the cut thresholds: a date boundary moves to the "
-        "strongest change between its readings that reaches it; 0 keeps it midway",
-    )
-    group.add_argument(
-        "--revert-window",
-        dest="decide_revert_window_s",
-        **SECONDS,
-        default=d.revert_window_s,
-        help="a date or clock stamp that changes back within this, with no cut or gap "
-        "(nor, for a date, kept clock change) between, is a misread and both its "
-        "boundaries are rejected; 0 turns it off",
-    )
-    group.add_argument(
-        "--snow-stamp-readings",
-        dest="decide_snow_stamp_readings",
-        metavar="COUNT",
-        type=int,
-        default=d.snow_stamp_readings,
-        help="a snow gap with at least this many dates read in it "
-        "is picture, not a gap, unless the stamp changes across it; 0 turns it off",
-    )
-    group.add_argument(
-        "--glitch-support",
-        dest="decide_glitch_support_s",
-        **SECONDS,
-        default=d.glitch_support_s,
-        help="a cut made only of junk runs under --min-gap is kept only with a "
-        "detector's cut this near one of them; 0 keeps every one",
-    )
-    group.add_argument(
-        "--flash-skip-share-max",
-        dest="decide_flash_skip_share_max",
-        **SHARE,
-        default=d.flash_skip_share_max,
-        help="a pairs cut only the single-frame rule gives, whose "
-        "pair's skip score is under this share of its larger half, is a flash when the "
-        "picture holds (--flash-hold-min); 0 turns the rule off",
-    )
-    group.add_argument(
-        "--flash-hold-min",
-        dest="decide_flash_hold_min",
-        **VALUE,
-        default=d.flash_hold_min,
-        help="a correlation: such a cut is a flash, and dropped, when the "
-        "frame 3 before it correlates over this with each of the 5 frames after that",
-    )
-    group.add_argument(
-        "--motion-residual-max",
-        dest="decide_motion_residual_max",
-        **VALUE,
-        default=d.motion_residual_max,
-        help="a pairs cut whose flow-compensated step residual is at or below this is "
-        "motion, not a camera stop, and is dropped; 0 or less turns the rule off",
-    )
-    group.add_argument(
-        "--misread-digits",
-        dest="decide_misread_digits",
-        metavar="COUNT",
-        type=int,
-        default=d.misread_digits,
-        help="a clock jump no cut claims whose reading after differs from the one "
-        "before, carried on by the tape time within 1 s, in at least 1 and at most this "
-        "many date, hour, and minute digits, at a minute rollover or a whole number of "
-        "days off, is a misread and is rejected; 0 or less turns it off",
-    )
-
-
-def _add_junk_options(parser: argparse.ArgumentParser) -> None:
-    """One option per JunkConfig field: luma and chroma on 0-255, loudness in dB."""
-    j = JunkConfig()
-    group = parser.add_argument_group("junk thresholds")
-    group.add_argument(
-        "--black-y-max",
-        dest="junk_black_y_max",
-        **VALUE,
-        default=j.black_y_max,
-        help="the highest mean luma a black field has",
-    )
-    group.add_argument(
-        "--flat-std-max",
-        dest="junk_flat_std_max",
-        **VALUE,
-        default=j.flat_std_max,
-        help="the most luma spread a flat (generated) field has",
-    )
-    group.add_argument(
-        "--blue-u-min",
-        dest="junk_blue_u_min",
-        **VALUE,
-        default=j.blue_u_min,
-        help="the least mean U chroma a blue field has",
-    )
-    group.add_argument(
-        "--snow-noise-strong",
-        dest="junk_snow_noise_strong",
-        **VALUE,
-        default=j.snow_noise_strong,
-        help="noise at or past this is snow whatever the audio",
-    )
-    group.add_argument(
-        "--snow-noise-weak",
-        dest="junk_snow_noise_weak",
-        **VALUE,
-        default=j.snow_noise_weak,
-        help="noise at or past this is snow when the audio is hiss",
-    )
-    group.add_argument(
-        "--hiss-flatness-min",
-        dest="junk_hiss_flatness_min",
-        **VALUE,
-        default=j.hiss_flatness_min,
-        help="the least spectral flatness of tape hiss",
-    )
-    group.add_argument(
-        "--hiss-rms-db-min",
-        dest="junk_hiss_rms_db_min",
-        **VALUE,
-        default=j.hiss_rms_db_min,
-        help="the least loudness of tape hiss, in dB",
-    )
-    group.add_argument(
-        "--unstable-motion-min",
-        dest="junk_unstable_motion_min",
-        **VALUE,
-        default=j.unstable_motion_min,
-        help="frame-to-frame change at or past this is unstable picture",
-    )
-
-
 def register_analyze(commands: Commands) -> None:
     """Add `analyze`: find every recording boundary and write a plan and report per tape."""
     analyze = cs_commands.add_command(commands, "analyze")
     _add_analyze_options(analyze)
     analyze.set_defaults(
-        handler=functools.partial(cs_commands.run_analyze, tool_version=__version__)
+        handler=functools.partial(cs_commands.run_analyze, tool_version=__version__),
+        validate=functools.partial(cs_discover.require_an_input, analyze),
     )
 
 
@@ -336,14 +102,41 @@ def _add_analyze_options(parser: argparse.ArgumentParser) -> None:
         "--input",
         type=Path,
         action="append",
-        required=True,
+        default=[],
         help="a tape to analyze; repeat for more",
+    )
+    parser.add_argument(
+        "--input-dir",
+        type=Path,
+        action="append",
+        default=[],
+        metavar="DIR",
+        help="a folder of tapes to analyze; repeat for more",
+    )
+    parser.add_argument(
+        "--recursive",
+        action="store_true",
+        default=False,
+        help="descend into subfolders of each --input-dir",
+    )
+    parser.add_argument(
+        "--resume",
+        action="store_true",
+        default=False,
+        help="skip any tape that already has a completed run in the work folder",
+    )
+    parser.add_argument(
+        "--keep-clock-scratch",
+        action="store_true",
+        default=False,
+        help="keep raw per-frame stamp crops in .scratch/clock instead of using a "
+        "local temp folder (saves gigabytes on ExFAT drives when off)",
     )
     parser.add_argument(
         "--work",
         type=Path,
         default=None,
-        help="the work folder; omitted, the work folder beside the tape's inputs folder",
+        help="the work folder; omitted, the work folder for the tape's area or --input-dir",
     )
     parser.add_argument(
         "--cut-detector",
@@ -365,8 +158,8 @@ def _add_analyze_options(parser: argparse.ArgumentParser) -> None:
         default=cs_cuts.DEFAULT_PAIR_THRESHOLD,
         help="the pairs detector's sensitivity to a change split over two frames",
     )
-    _add_decide_options(parser)
-    _add_junk_options(parser)
+    cs_options.add_decide_options(parser)
+    cs_options.add_junk_options(parser)
 
 
 def register_replan(commands: Commands) -> None:
@@ -378,7 +171,7 @@ def register_replan(commands: Commands) -> None:
     replan.add_argument(
         "--work", type=Path, required=True, help="the work folder to write the run to"
     )
-    _add_decide_options(replan)
+    cs_options.add_decide_options(replan)
     replan.set_defaults(
         handler=functools.partial(cs_commands.run_replan, tool_version=__version__)
     )
@@ -435,8 +228,10 @@ def register_split(commands: Commands) -> None:
     split = cs_commands.add_command(commands, "split")
     _add_analyze_options(split)
     _add_encode_options(split)
+    cs_progress.add_option(split)
     split.set_defaults(
-        handler=functools.partial(cs_commands.run_split, tool_version=__version__)
+        handler=functools.partial(cs_commands.run_split, tool_version=__version__),
+        validate=functools.partial(cs_discover.require_an_input, split),
     )
 
 

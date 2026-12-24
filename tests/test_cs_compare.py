@@ -311,6 +311,15 @@ class FailureReasonTests(unittest.TestCase):
             "ffmpeg exited 1",
         )
 
+    def test_failure_reason_escapes_control_and_format_characters(self) -> None:
+        reason = cs_compare.failure_reason(
+            "ffmpeg exited 1: bad \x1b[31mred\u202e", ["ffmpeg"]
+        )
+        self.assertNotIn("\x1b", reason)
+        self.assertNotIn("\u202e", reason)
+        self.assertIn("\\x1b", reason)
+        self.assertIn("\\u202e", reason)
+
     @given(st.text(max_size=900))
     def test_fuzz_failure_reason(self, message: str) -> None:
         # Any message gives one line within the cap, never an exception.

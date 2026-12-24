@@ -1,0 +1,8 @@
+{
+  "name": "example-tool",
+  "display_name": "Example Tool",
+  "scheme": "example-tool-dock",
+  "interpreter": "/opt/example/bin/python3",
+  "entry": "/opt/example/tool/example_entry.py",
+  "accepts": {"folders": true, "extensions": [".mp3", ".tar.gz"]}
+}

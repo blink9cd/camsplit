@@ -1,0 +1,134 @@
+[
+  {
+    "setting": {"key": "link", "label": "Link the clips", "group": "Output", "kind": "switch", "args": {"flag": "--link"}},
+    "value": true, "folder_exists": false, "reason": null
+  },
+  {
+    "setting": {"key": "link", "label": "Link the clips", "group": "Output", "kind": "switch", "args": {"flag": "--link"}},
+    "value": null, "folder_exists": false, "reason": null
+  },
+  {
+    "setting": {"key": "link", "label": "Link the clips", "group": "Output", "kind": "switch", "args": {"flag": "--link"}},
+    "value": "yes", "folder_exists": false, "reason": "must be on or off"
+  },
+  {
+    "setting": {"key": "scene", "label": "Scene cuts", "group": "Split", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--scene"], "off": ["--no-scene"]}}},
+    "value": "on", "folder_exists": false, "reason": null
+  },
+  {
+    "setting": {"key": "scene", "label": "Scene cuts", "group": "Split", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--scene"], "off": ["--no-scene"]}}},
+    "value": "maybe", "folder_exists": false, "reason": "'maybe' is not one of its choices"
+  },
+  {
+    "setting": {"key": "scene", "label": "Scene cuts", "group": "Split", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--scene"], "off": ["--no-scene"]}}},
+    "value": 3, "folder_exists": false, "reason": "must be text"
+  },
+  {
+    "setting": {"key": "crf", "label": "Quality", "group": "Encode", "kind": "number", "min": 0, "max": 51, "integer": true, "args": {"option": "--crf"}},
+    "value": 23, "folder_exists": false, "reason": null
+  },
+  {
+    "setting": {"key": "crf", "label": "Quality", "group": "Encode", "kind": "number", "min": 0, "max": 51, "integer": true, "args": {"option": "--crf"}},
+    "value": "23", "folder_exists": false, "reason": "must be a number"
+  },
+  {
+    "setting": {"key": "crf", "label": "Quality", "group": "Encode", "kind": "number", "min": 0, "max": 51, "integer": true, "args": {"option": "--crf"}},
+    "value": true, "folder_exists": false, "reason": "must be a number"
+  },
+  {
+    "setting": {"key": "crf", "label": "Quality", "group": "Encode", "kind": "number", "min": 0, "max": 51, "integer": true, "args": {"option": "--crf"}},
+    "value": 2.5, "folder_exists": false, "reason": "must be a whole number"
+  },
+  {
+    "setting": {"key": "crf", "label": "Quality", "group": "Encode", "kind": "number", "min": 0, "max": 51, "integer": true, "args": {"option": "--crf"}},
+    "value": -1, "folder_exists": false, "reason": "must be at least 0"
+  },
+  {
+    "setting": {"key": "crf", "label": "Quality", "group": "Encode", "kind": "number", "min": 0, "max": 51, "integer": true, "args": {"option": "--crf"}},
+    "value": 52, "folder_exists": false, "reason": "must be at most 51"
+  },
+  {
+    "setting": {"key": "gap", "label": "Gap in seconds", "group": "Split", "kind": "number", "min": 0.5, "max": 10, "args": {"option": "--gap"}},
+    "value": 1.25, "folder_exists": false, "reason": null
+  },
+  {
+    "setting": {"key": "gap", "label": "Gap in seconds", "group": "Split", "kind": "number", "min": 0.5, "max": 10, "args": {"option": "--gap"}},
+    "value": 0.25, "folder_exists": false, "reason": "must be at least 0.5"
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": "/invented/work", "folder_exists": true, "reason": null
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": null, "folder_exists": false, "reason": "is required"
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": "", "folder_exists": false, "reason": "is required"
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": "invented/work", "folder_exists": true, "reason": "must be a full path"
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": "/invented/work", "folder_exists": false, "reason": "is not a folder that exists"
+  },
+  {
+    "setting": {"key": "prefix", "label": "Clip prefix", "group": "Output", "kind": "text", "pattern": "[a-z]+", "args": {"option": "--prefix"}},
+    "value": "tape", "folder_exists": false, "reason": null
+  },
+  {
+    "setting": {"key": "prefix", "label": "Clip prefix", "group": "Output", "kind": "text", "pattern": "[a-z]+", "args": {"option": "--prefix"}},
+    "value": "Tape", "folder_exists": false, "reason": "'Tape' is not in the expected form"
+  },
+  {
+    "setting": {"key": "prefix", "label": "Clip prefix", "group": "Output", "kind": "text", "pattern": "[a-z]+", "args": {"option": "--prefix"}},
+    "value": "tape\nclip", "folder_exists": false, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": "any words at all", "folder_exists": false, "reason": null
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": "nul\u0000inside", "folder_exists": false, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": false, "folder_exists": false, "reason": "must be text"
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": "/invented/work\u0000x", "folder_exists": true, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": "/invented/work\nx", "folder_exists": true, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "required": true, "args": {"option": "--work"}},
+    "value": "/invented/\u001bwork", "folder_exists": true, "reason": "must not contain control characters"
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": "esc\u001b[31m", "folder_exists": false, "reason": "must not contain control characters"
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": "zwsp\u200bhere", "folder_exists": false, "reason": "must not contain control characters"
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": "nel\u0085line", "folder_exists": false, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": "ls\u2028line", "folder_exists": false, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
+    "value": "ps\u2029line", "folder_exists": false, "reason": "must be one line"
+  }
+]

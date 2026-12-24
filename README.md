@@ -1,11 +1,13 @@
 # camsplit
 
 camsplit splits a long home-video tape, digitized to one file, into standalone clips at
-every camera stop, working offline: nothing it reads or writes leaves the machine. It
-finds each recording boundary from the picture's hard cuts, from the snow, blue, or
-black fields between recordings, and from the camcorder's burned-in date stamp. It
-trims the junk, keeps the audio, and reports every cut it made and every one it
-turned down.
+every camera stop. Nothing it reads or writes leaves the machine, and the one connection
+its commands make is to an Ollama server they start on the loopback address, with hosted
+models turned off. The macOS app's **Setup models** action is the one thing that uses
+the network, to download the optional models. It finds each recording boundary from the
+picture's hard cuts, from the snow, blue, gray, or black fields between recordings, and from
+the camcorder's burned-in date stamp. It trims the junk, keeps the audio, and reports
+every cut it made and every one it turned down.
 
 It carries ten commands:
 
@@ -17,7 +19,7 @@ It carries ten commands:
 | `cut` | Encodes one clip per recording a plan names |
 | `split` | Runs `analyze` and then `cut` on each tape |
 | `evaluate` | Scores a plan against a hand-made split of the same tape, a reviewed boundary list for it, or both |
-| `categorize` | Sorts clips into dated and undated folders by their date stamp, with a text record and a local transcript of each |
+| `categorize` | Sorts clips into dated and undated folders by their date stamp, with a text record, a local scene caption, and a local transcript of each |
 | `compare` | Renders a clip's excerpt before and after each candidate cleanup filter, as a side-by-side video and stills, or with `--audio` as a pair of audio players |
 | `clean` | Cleans every clip of a clips folder through one cleanup chain, into a new folder beside it |
 | `keep` | Copies chosen work outputs into a destination folder without overwriting, and retires the work area |
@@ -30,6 +32,43 @@ camsplit was written for, and calibrated on, its author's own family tapes. Wher
 of which ship here: every tape, clip, and frame in this repository is synthetic, and the
 calibration figures quoted are aggregates.
 
+## Dock app
+
+On macOS, `dock/dock.py` installs a Dock app, **Camsplit**, that runs camsplit on each
+tape dropped on its icon or its window. Each tape is queued and run in turn: the app
+splits it into one clip per recording, optionally cleans the clips (`off`, `video`, or
+`video+audio`), and then sorts those clips by the date stamped on
+them, one tape at a time. A dropped folder queues each tape inside it, at any depth. The
+window shows the queue, the running tape's progress, and the history, with each finished
+tape's clips under its row, and offers **Show clips**, **Open report**, and **Review boundaries** on a finished
+run. Every option of `split` and `categorize` is set in the app's Settings window, and
+the **Work folder** setting, where every run goes, must name a folder before any tape
+runs.
+
+Install it with the interpreter that holds camsplit's dependencies (the virtual
+environment *Install* below makes), from the clone's root folder:
+
+```bash
+python dock/dock.py --mode install-app
+```
+
+That builds the app from its Swift source, draws its icon, signs it, and installs
+`~/Applications/Camsplit.app`; it needs Xcode's command-line tools, Inkscape for the
+icon, and a code-signing identity. Install again after moving the clone, since the
+app runs `dock/dock.py` by its path. [dock/dock.md](dock/dock.md) covers the rest: what
+a drop runs, every setting, the history, and removing the app. The app is the dock
+kit's, vendored whole at `dock_kit/` with the libraries it builds and signs the app
+through; [dock_kit/dock_kit_app.md](dock_kit/dock_kit_app.md) covers the app itself.
+
+## Review boundaries
+
+From any finished tape in **Camsplit**, click **Review boundaries** (or run
+`python dock/dock.py review --item <tape>` with the work folder setting) to pop open the interactive
+boundary review page in your browser on a local loopback server, pre-loaded with that
+tape's run and video path. You can inspect the before and after frames of each kept and
+rejected boundary, toggle or delete false cuts, promote rejected ones, save `plan.json`,
+and re-cut clips without installing a second macOS app or Dock icon.
+
 ## Requirements
 
 - Python 3.12 or newer, the release `requires-python` names in `pyproject.toml`.
@@ -41,8 +80,18 @@ calibration figures quoted are aggregates.
   whisper.cpp` puts it there) and two model files, `ggml-large-v3-turbo.bin` and
   `ggml-silero-v6.2.0.bin`, in camsplit's models folder, whose exact path `categorize
   --help` prints; `--whisper-model` and `--vad-model` name copies kept elsewhere.
-  camsplit never downloads a model. `--no-transcript` makes no transcript and needs
-  neither. [camsplit.md](camsplit.md), *Prerequisites*, has the steps.
+  No camsplit command downloads a model; the macOS app's **Setup models** action does.
+  Without them the transcript is left out, each text
+  record saying what is missing; `--transcript` requires it and `--no-transcript` turns
+  it off. [camsplit.md](camsplit.md), *Prerequisites*, has the steps.
+- For `categorize`'s local scene caption, `ollama` on `PATH` (`brew install ollama` puts
+  it there) and a vision model, `qwen2.5vl:3b` unless `--caption-model` names another
+  that supports a context of 8,192 tokens, pulled into the `ollama` folder of camsplit's
+  models folder (`--ollama-models` names another). camsplit starts its own Ollama server
+  on the loopback address for each run, with hosted models turned off, and stops it
+  after; a hosted model name is refused. Without Ollama or the model the caption is left
+  out, each text record saying what is missing; `--scene` requires it and `--no-scene`
+  turns it off. [camsplit.md](camsplit.md), *Prerequisites*, has the steps.
 
 ## Install
 
@@ -82,7 +131,10 @@ and `bounded_run`, which runs each external program under a timeout that kills i
 process tree. `live_pid_guard` ships for `bounded_run`'s own tests. Each has its
 reference beside it: [stdio_utf8/stdio_utf8.md](stdio_utf8/stdio_utf8.md),
 [bounded_run/bounded_run.md](bounded_run/bounded_run.md) and
-[live_pid_guard/live_pid_guard.md](live_pid_guard/live_pid_guard.md).
+[live_pid_guard/live_pid_guard.md](live_pid_guard/live_pid_guard.md). The Dock app
+imports the dock kit and the libraries it runs on, each vendored the same way, and finds
+them through `camsplit_project/`, which reads their folders from `[tool.camsplit]
+shared_libraries` in `pyproject.toml`.
 
 ## Quick start
 
@@ -135,9 +187,9 @@ exit codes.
 `synth` writes the built-in demo tape into a fresh temporary folder, `split` analyzes and
 cuts it, and the page's tables give the four clips, the three boundaries, and the one
 rejected cut the run must find. `evaluate --truth` then scores the run against the
-reviewed boundary list beside it, `categorize --no-transcript` sorts the clips by their
-dates, and `compare` renders the cleanup filters on an aged copy of the tape, picture
-and sound.
+reviewed boundary list beside it, `categorize --no-transcript --no-scene` sorts the
+clips by their dates, needing neither Whisper nor Ollama, and `compare` renders the
+cleanup filters on an aged copy of the tape, picture and sound.
 [samples/clean.md](samples/clean.md) carries on from it, running `clean` over aged
 copies of the clips.
 
@@ -151,26 +203,53 @@ pip install '.[test]'
 ```
 
 The root's `test_camsplit.py` runs camsplit's whole suite, every test file in `tests/`
-folded into one run, and each vendored library's folder has one test file of its own
-that runs that library's whole suite. This loop, run from the clone's root folder, runs
-the four and lists any that failed:
+folded into one run. The Dock app's folder, the review app's `app/` and `app/cs_app/`,
+`camsplit_project/`, and each vendored library's folder each have one test file named
+after the folder, which runs that folder's whole suite. This loop, run from the clone's root folder, runs every one of
+them and lists any that failed:
 
 ```bash
 failed=""
-for suite in test_camsplit.py stdio_utf8/test_stdio_utf8.py \
-  bounded_run/test_bounded_run.py live_pid_guard/test_live_pid_guard.py; do
+for suite in test_camsplit.py */test_*.py app/cs_app/test_cs_app.py; do
+  folder="$(basename "$(dirname "$suite")")"
+  # tests/ is folded into test_camsplit.py; each other folder runs its own suite.
+  [ "$suite" = test_camsplit.py ] || [ "${suite##*/}" = "test_$folder.py" ] || continue
   python "$suite" || failed="$failed $suite"
 done
 echo "failed:${failed:- none}"
+```
+
+Each Swift package has a test suite of its own, which `swift test` runs from
+`dock_kit/app/`, `page_app_kit/`, `page_app_kit/app/`, and `menubar_kit/swift/` with
+Xcode's command-line tools installed. The review page's own suites need Node.js:
+
+```bash
+node --test app/web/tests/*.test.mjs
 ```
 
 The unit suites fake every program on `PATH`. The live suites, which render synthetic
 tapes and run the real `ffmpeg`, `ffprobe`, and `tesseract`, skip when the programs they
 need are missing. No suite reads a tape of yours or writes outside a temporary folder.
 
-To type-check, run `mypy .` from the clone's root folder, with the `test` extra
-installed: `pyproject.toml` carries its settings, including the library folders it needs
-on its path.
+No unit suite reaches an Ollama server: the server's suite starts a fake `ollama` on its
+own `PATH`, the client's suite answers from a loopback test double, and the caption and
+run suites replace both. The live caption suite, `tests/test_cs_scene_live.py`, starts
+camsplit's own server over the models folder named by `CAMSPLIT_OLLAMA_MODELS`, else
+camsplit's default Ollama models folder, and captions one synthetic clip; it skips,
+saying why, without `ffmpeg`, `ollama`, or the pulled model, and its first request loads
+the model, which takes about a minute.
+
+To type-check, run `mypy` from the clone's root folder, with the `test` extra installed,
+on camsplit's own code, the Dock app, and the review backend; it follows their imports into the libraries
+they use:
+
+```bash
+mypy camsplit.py test_camsplit.py src tests dock camsplit_project app
+```
+
+`pyproject.toml` carries its settings, including the library folders it needs on its
+path. A bare `mypy .` stops at once: several of the vendored libraries ship a test
+module of the same name, which mypy refuses as duplicates in one run.
 
 ## Personal data
 

@@ -1,0 +1,8 @@
+{
+  "id": "r-20",
+  "action": "save-file",
+  "request": {
+    "source": "/path/My Crossword/rounds/001/preview.svg",
+    "suggested_name": "crossword.svg"
+  }
+}

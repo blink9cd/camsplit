@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, NamedTuple, Protocol
@@ -200,6 +200,11 @@ def downscaled(
     return resize_fn(frame, size)
 
 
+def _monotonic_second(seconds: Sequence[float], raw: float) -> float:
+    """Clamp a backward decoded PTS to the previous frame's second so signals stay ordered."""
+    return seconds[-1] if seconds and raw < seconds[-1] else raw
+
+
 class FrameRecorder:
     """Records each frame's score, skip score, hold, motion, and time; proposes no cut.
 
@@ -247,7 +252,7 @@ class FrameRecorder:
         one_back: Any = self._get_last()
         self.hold.push(self._thumb(small))
         self.scores.append(self._score(timecode, small))
-        self.seconds.append(float(timecode.seconds))
+        self.seconds.append(_monotonic_second(self.seconds, float(timecode.seconds)))
         if self._two_back is not None:
             # This frame against the one two back: the skip score of the one between.
             # The call leaves the last frame at this frame again, as the next frame needs.

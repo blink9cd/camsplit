@@ -1,0 +1,281 @@
+{
+  "name": "camsplit",
+  "action_title": "Camsplit: Split tapes",
+  "accepts": {
+    "folders": true,
+    "extensions": [
+      ".avi",
+      ".dv",
+      ".m4v",
+      ".mkv",
+      ".mov",
+      ".mp4",
+      ".mpeg",
+      ".mpg",
+      ".mts",
+      ".ts"
+    ],
+    "expand": "files-recursive",
+    "skip_folders_holding": [
+      ".camsplit-work",
+      "plan.json",
+      "signals.json",
+      "splits.csv"
+    ]
+  },
+  "actions": {
+    "run": {
+      "label": "Split tapes",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "run",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 43200,
+      "summary": {
+        "pattern": "^clips (?P<clips>\\d+) · dated (?P<dated>\\d+) · look (?P<look>\\d+)$",
+        "sums": {},
+        "template": "{clips} {clips:clip|clips}, {dated} dated, {look} {look:needs|need} a look"
+      },
+      "progress": {
+        "pattern": "^(?P<step>tape|clips): (?:step|clip) (?P<done>\\d+) of (?P<total>\\d+)$",
+        "template": "{step}: {done} of {total}"
+      },
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 60
+      },
+      "record": {
+        "pattern": "^record: (?P<dir>[a-z0-9_]+/dock/run-\\d+)/",
+        "file": "record.json",
+        "under_setting": "work"
+      },
+      "tracks": {
+        "schema": {
+          "field": "schema",
+          "equals": 1
+        },
+        "list": "clips",
+        "name": "name",
+        "outcome": "outcome",
+        "unreached": "outcome",
+        "details": [
+          [
+            "Date",
+            "date"
+          ],
+          [
+            "Why",
+            "why"
+          ]
+        ],
+        "look_if_nonempty": [],
+        "outcomes": {
+          "dated": "done",
+          "undated": "look",
+          "failed": "look"
+        }
+      }
+    },
+    "show": {
+      "label": "Show clips",
+      "symbol": "folder",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "show",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 30,
+      "summary": {
+        "pattern": "^shown (?P<shown>\\d+)$",
+        "sums": {},
+        "template": "{shown} folder shown"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review"
+      ]
+    },
+    "report": {
+      "label": "Open report",
+      "symbol": "doc.richtext",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "report",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 30,
+      "summary": {
+        "pattern": "^opened (?P<opened>\\d+)$",
+        "sums": {},
+        "template": "{opened} report opened"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review"
+      ]
+    },
+    "review": {
+      "label": "Review boundaries",
+      "symbol": "slider.horizontal.3",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "review",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 3600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 5
+      },
+      "summary": {
+        "pattern": "^reviewed (?P<reviewed>\\d+)$",
+        "sums": {},
+        "template": "{reviewed} tape reviewed"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review"
+      ]
+    },
+    "doctor": {
+      "label": "Doctor",
+      "symbol": "stethoscope",
+      "scope": "global",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "doctor",
+        "{settings}"
+      ],
+      "timeout_seconds": 120,
+      "summary": {
+        "pattern": "^doctor: (?P<ok>\\d+) ok · (?P<warn>\\d+) warn · (?P<fail>\\d+) fail$",
+        "sums": {
+          "look": [
+            "warn",
+            "fail"
+          ]
+        },
+        "template": "{ok} ok, {warn} {warn:warning|warnings}, {fail} {fail:failure|failures}"
+      },
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 30
+      }
+    },
+    "setup-models": {
+      "label": "Setup models",
+      "symbol": "arrow.down.circle",
+      "scope": "global",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "setup-models",
+        "{settings}"
+      ],
+      "timeout_seconds": 3600,
+      "summary": {
+        "pattern": "^models: (?P<ready>\\d+) ready · (?P<failed>\\d+) failed$",
+        "sums": {
+          "look": [
+            "failed"
+          ]
+        },
+        "template": "{ready} {ready:model|models} ready, {failed} failed"
+      },
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 60
+      }
+    }
+  },
+  "app": {
+    "display_name": "Camsplit",
+    "icon": "./icon/app-icon.svg",
+    "small_icon": "./icon/app-icon-small.svg",
+    "menu_icon": "./icon/menu-icon.svg",
+    "help_line": "Drop tapes, or a folder of tapes, to split each into clips and sort them by date.",
+    "choose_label": "Choose Tapes…"
+  },
+  "collapsed_groups": [
+    "Models",
+    "Cut detection"
+  ],
+  "settings": [
+    {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "args": {"option": "--work"}, "required": true},
+    {"key": "link", "label": "Link instead of copy", "group": "Output", "kind": "switch", "args": {"flag": "--link"}},
+    {"key": "resume", "label": "Resume (skip completed tapes)", "group": "Output", "kind": "switch", "args": {"flag": "--resume"}},
+    {"key": "keep_clock_scratch", "label": "Keep raw clock crops", "group": "Output", "kind": "switch", "args": {"flag": "--keep-clock-scratch"}},
+    {"key": "clean_mode", "label": "Clean clips", "group": "Output", "kind": "choice", "choices": ["off", "video", "video+audio"], "args": {"map": {"off": [], "video": ["--dock-clean", "video"], "video+audio": ["--dock-clean", "video+audio"]}}, "default_hint": "off"},
+    {"key": "transcript", "label": "Transcript", "group": "Transcript and caption", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--transcript"], "off": ["--no-transcript"]}}, "default_hint": "auto"},
+    {"key": "language", "label": "Language", "group": "Transcript and caption", "kind": "text", "pattern": "auto|[a-z]{2,3}", "args": {"option": "--language"}, "default_hint": "en"},
+    {"key": "scene", "label": "Scene caption", "group": "Transcript and caption", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--scene"], "off": ["--no-scene"]}}, "default_hint": "auto"},
+    {"key": "caption_model", "label": "Caption model", "group": "Transcript and caption", "kind": "text", "pattern": "[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}", "args": {"option": "--caption-model"}, "default_hint": "qwen2.5vl:3b"},
+    {"key": "crf", "label": "Quality", "group": "Encoding", "kind": "number", "integer": true, "min": 0, "max": 51, "args": {"option": "--crf"}, "default_hint": "18"},
+    {"key": "preset", "label": "Speed preset", "group": "Encoding", "kind": "choice", "choices": ["ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow", "slower", "veryslow", "placebo"], "args": {"map": {"ultrafast": ["--preset", "ultrafast"], "superfast": ["--preset", "superfast"], "veryfast": ["--preset", "veryfast"], "faster": ["--preset", "faster"], "fast": ["--preset", "fast"], "medium": ["--preset", "medium"], "slow": ["--preset", "slow"], "slower": ["--preset", "slower"], "veryslow": ["--preset", "veryslow"], "placebo": ["--preset", "placebo"]}}, "default_hint": "medium"},
+    {"key": "audio_bitrate", "label": "Audio bitrate", "group": "Encoding", "kind": "text", "pattern": "[1-9][0-9]{0,5}k", "args": {"option": "--audio-bitrate"}, "default_hint": "192k"},
+    {"key": "min_confidence", "label": "Minimum date confidence", "group": "Sorting", "kind": "number", "min": 0.01, "max": 1, "args": {"option": "--min-confidence"}, "default_hint": "0.8"},
+    {"key": "whisper_model", "label": "Whisper model", "group": "Models", "kind": "text", "pattern": "/.+", "args": {"option": "--whisper-model"}, "default_hint": "ggml-large-v3-turbo.bin"},
+    {"key": "vad_model", "label": "Voice-activity model", "group": "Models", "kind": "text", "pattern": "/.+", "args": {"option": "--vad-model"}, "default_hint": "ggml-silero-v6.2.0.bin"},
+    {"key": "ollama_models", "label": "Ollama models folder", "group": "Models", "kind": "folder", "args": {"option": "--ollama-models"}, "default_hint": "ollama"},
+    {"key": "cut_detector", "label": "Detector", "group": "Cut detection", "kind": "choice", "choices": ["pairs", "scenedetect"], "args": {"map": {"pairs": ["--cut-detector", "pairs"], "scenedetect": ["--cut-detector", "scenedetect"]}}, "default_hint": "pairs"},
+    {"key": "cut_threshold", "label": "Cut threshold", "group": "Cut detection", "kind": "number", "args": {"option": "--cut-threshold"}, "default_hint": "3.0"},
+    {"key": "cut_pair_threshold", "label": "Cut pair threshold", "group": "Cut detection", "kind": "number", "args": {"option": "--cut-pair-threshold"}, "default_hint": "6.0"},
+    {"key": "min_gap", "label": "Min gap", "group": "Cut detection", "kind": "number", "args": {"option": "--min-gap"}, "default_hint": "0.3"},
+    {"key": "jump_forward", "label": "Jump forward", "group": "Cut detection", "kind": "number", "args": {"option": "--jump-forward"}, "default_hint": "2.0"},
+    {"key": "jump_backward", "label": "Jump backward", "group": "Cut detection", "kind": "number", "args": {"option": "--jump-backward"}, "default_hint": "1.0"},
+    {"key": "clock_window", "label": "Clock window", "group": "Cut detection", "kind": "number", "args": {"option": "--clock-window"}, "default_hint": "3.0"},
+    {"key": "stable_tolerance", "label": "Stable tolerance", "group": "Cut detection", "kind": "number", "args": {"option": "--stable-tolerance"}, "default_hint": "1.5"},
+    {"key": "edge_cap", "label": "Edge cap", "group": "Cut detection", "kind": "number", "args": {"option": "--edge-cap"}, "default_hint": "1.5"},
+    {"key": "short_clip", "label": "Short clip", "group": "Cut detection", "kind": "number", "args": {"option": "--short-clip"}, "default_hint": "2.0"},
+    {"key": "min_clip", "label": "Min clip", "group": "Cut detection", "kind": "number", "args": {"option": "--min-clip"}, "default_hint": "1.0"},
+    {"key": "junk_edge", "label": "Junk edge", "group": "Cut detection", "kind": "number", "args": {"option": "--junk-edge"}, "default_hint": "1.0"},
+    {"key": "min_stable_span", "label": "Min stable span", "group": "Cut detection", "kind": "number", "args": {"option": "--min-stable-span"}, "default_hint": "1.0"},
+    {"key": "cut_merge", "label": "Cut merge", "group": "Cut detection", "kind": "number", "args": {"option": "--cut-merge"}, "default_hint": "1.0"},
+    {"key": "day_vote", "label": "Day vote", "group": "Cut detection", "kind": "number", "args": {"option": "--day-vote"}, "default_hint": "20.0"},
+    {"key": "fade_gap", "label": "Fade gap", "group": "Cut detection", "kind": "number", "args": {"option": "--fade-gap"}, "default_hint": "3.0"},
+    {"key": "date_snap_floor", "label": "Date snap floor", "group": "Cut detection", "kind": "number", "args": {"option": "--date-snap-floor"}, "default_hint": "0.7"},
+    {"key": "revert_window", "label": "Revert window", "group": "Cut detection", "kind": "number", "args": {"option": "--revert-window"}, "default_hint": "60.0"},
+    {"key": "snow_stamp_readings", "label": "Snow stamp readings", "group": "Cut detection", "kind": "number", "integer": true, "args": {"option": "--snow-stamp-readings"}, "default_hint": "1"},
+    {"key": "glitch_support", "label": "Glitch support", "group": "Cut detection", "kind": "number", "args": {"option": "--glitch-support"}, "default_hint": "1.0"},
+    {"key": "flash_skip_share_max", "label": "Flash skip share max", "group": "Cut detection", "kind": "number", "args": {"option": "--flash-skip-share-max"}, "default_hint": "0.885"},
+    {"key": "flash_hold_min", "label": "Flash hold min", "group": "Cut detection", "kind": "number", "args": {"option": "--flash-hold-min"}, "default_hint": "0.734"},
+    {"key": "motion_residual_max", "label": "Motion residual max", "group": "Cut detection", "kind": "number", "args": {"option": "--motion-residual-max"}, "default_hint": "0.8"},
+    {"key": "misread_digits", "label": "Misread digits", "group": "Cut detection", "kind": "number", "integer": true, "args": {"option": "--misread-digits"}, "default_hint": "1"},
+    {"key": "gap_hold_max", "label": "Gap hold max", "group": "Cut detection", "kind": "number", "args": {"option": "--gap-hold-max"}, "default_hint": "0.4"},
+    {"key": "gap_score_max", "label": "Gap score max", "group": "Cut detection", "kind": "number", "args": {"option": "--gap-score-max"}, "default_hint": "26.0"},
+    {"key": "cut_hold_max", "label": "Cut hold max", "group": "Cut detection", "kind": "number", "args": {"option": "--cut-hold-max"}, "default_hint": "0.7"},
+    {"key": "cut_audio_step_min", "label": "Cut audio step min", "group": "Cut detection", "kind": "number", "args": {"option": "--cut-audio-step-min"}, "default_hint": "0.06"},
+    {"key": "min_year", "label": "Min year", "group": "Cut detection", "kind": "number", "integer": true, "args": {"option": "--min-year"}, "default_hint": "1975"},
+    {"key": "max_year", "label": "Max year", "group": "Cut detection", "kind": "number", "integer": true, "args": {"option": "--max-year"}, "default_hint": "0"},
+    {"key": "date_hold_max", "label": "Date hold max", "group": "Cut detection", "kind": "number", "args": {"option": "--date-hold-max"}, "default_hint": "0.6"},
+    {"key": "black_y_max", "label": "Black Y max", "group": "Cut detection", "kind": "number", "args": {"option": "--black-y-max"}, "default_hint": "36.0"},
+    {"key": "flat_std_max", "label": "Flat std max", "group": "Cut detection", "kind": "number", "args": {"option": "--flat-std-max"}, "default_hint": "10.0"},
+    {"key": "blue_u_min", "label": "Blue U min", "group": "Cut detection", "kind": "number", "args": {"option": "--blue-u-min"}, "default_hint": "160.0"},
+    {"key": "gray_chroma_max", "label": "Gray chroma max", "group": "Cut detection", "kind": "number", "args": {"option": "--gray-chroma-max"}, "default_hint": "12.0"},
+    {"key": "snow_noise_strong", "label": "Snow noise strong", "group": "Cut detection", "kind": "number", "args": {"option": "--snow-noise-strong"}, "default_hint": "30.0"},
+    {"key": "snow_noise_weak", "label": "Snow noise weak", "group": "Cut detection", "kind": "number", "args": {"option": "--snow-noise-weak"}, "default_hint": "22.0"},
+    {"key": "hiss_flatness_min", "label": "Hiss flatness min", "group": "Cut detection", "kind": "number", "args": {"option": "--hiss-flatness-min"}, "default_hint": "0.35"},
+    {"key": "hiss_rms_db_min", "label": "Hiss RMS dB min", "group": "Cut detection", "kind": "number", "args": {"option": "--hiss-rms-db-min"}, "default_hint": "-40.0"},
+    {"key": "unstable_motion_min", "label": "Unstable motion min", "group": "Cut detection", "kind": "number", "args": {"option": "--unstable-motion-min"}, "default_hint": "60.0"}
+  ]
+}

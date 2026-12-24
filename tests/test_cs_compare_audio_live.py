@@ -8,12 +8,15 @@ here rather than in a run. A third builds a clip whose audio timestamps are squa
 it decodes far more sound than its excerpt claims: the run must refuse it (exit 2) and
 keep no file, and the original's write must reach its `-fs` cap, which the size check
 refuses. A fourth squashes a clip at a byte rate so high that `-fs` cuts the original
-within the length tolerance of its excerpt, so only the size check can refuse it.
+within the length tolerance of its excerpt, so only the size check can refuse it. A fifth
+runs `compare --audio` end to end on synthetic camcorder pairings: AC-3 in MPEG-TS, MP2 in
+MPEG-TS and MPEG-PS, and PCM in DV.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import shutil
 import sys
 import tempfile
@@ -238,6 +241,157 @@ class AllowlistLiveTests(unittest.TestCase):
                 text = _ffmpeg("-h", f"filter={name}")
                 self.assertNotIn("Unknown filter", text)
                 self.assertTrue(text.startswith(f"Filter {name}\n"), text[:80])
+
+
+#: Camcorder container/audio pairings: (label, filename, ffmpeg input & codec args).
+_CAMCORDER_PAIRINGS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    (
+        "AVCHD (AC-3 in MPEG-TS)",
+        "avchd.mts",
+        (
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=d=3:s={W}x{H}:r=25",
+            "-f",
+            "lavfi",
+            "-i",
+            TRACK,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "mpeg2video",
+            "-c:a",
+            "ac3",
+            "-shortest",
+        ),
+    ),
+    (
+        "HDV (MP2 in MPEG-TS)",
+        "hdv.ts",
+        (
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=d=3:s={W}x{H}:r=25",
+            "-f",
+            "lavfi",
+            "-i",
+            TRACK,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "mpeg2video",
+            "-c:a",
+            "mp2",
+            "-shortest",
+        ),
+    ),
+    (
+        "HDV (MP2 in MPEG-PS)",
+        "hdv.mpg",
+        (
+            "-f",
+            "lavfi",
+            "-i",
+            f"testsrc=d=3:s={W}x{H}:r=25",
+            "-f",
+            "lavfi",
+            "-i",
+            TRACK,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "mpeg2video",
+            "-c:a",
+            "mp2",
+            "-shortest",
+        ),
+    ),
+    (
+        "DV (PCM in DV)",
+        "tape.dv",
+        (
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=d=3:s=720x576:r=25",
+            "-f",
+            "lavfi",
+            "-i",
+            TRACK,
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-shortest",
+            "-target",
+            "pal-dv",
+        ),
+    ),
+)
+
+
+def _camcorder_clip(tmp: Path, slug: str, filename: str, args: tuple[str, ...]) -> Path:
+    """Write a synthetic camcorder clip under `tmp`/`slug`/area/inputs/`filename`."""
+    inputs = tmp / slug / "area" / "inputs"
+    inputs.mkdir(parents=True)
+    clip = inputs / filename
+    _ffmpeg("-v", "error", "-n", *args, cs_proc.ffmpeg_file(clip))
+    return clip
+
+
+@unittest.skipUnless(HAS_TOOLS, "ffmpeg and ffprobe are needed for a live compare")
+class CamcorderFormatsLiveTests(unittest.TestCase):
+    """End-to-end audio compare on AC-3/MPEG-TS, MP2/MPEG-TS, MP2/MPEG-PS, and DV PCM."""
+
+    def test_camcorder_audio_pairings_compare_end_to_end(self) -> None:
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        for idx, (pairing, filename, args) in enumerate(_CAMCORDER_PAIRINGS):
+            with self.subTest(pairing=pairing):
+                clip = _camcorder_clip(tmp, f"p{idx}", filename, args)
+                before = cs_area.fingerprint(clip)
+                code, out, err = _cli_case.run_main(
+                    ["compare", "--input", str(clip), "--audio", "--start", "0.5",
+                     "--seconds", "2", "--variants", ONE_VARIANT]
+                )  # fmt: skip
+                self.assertEqual(code, 0, f"{pairing}: {out}\n{err}")
+                self.assertEqual(cs_area.fingerprint(clip), before, pairing)
+                folder = tmp / f"p{idx}" / "area" / "work" / clip.stem / "compare"
+                doc = json.loads((folder / "compare.json").read_text(encoding="utf-8"))
+                self.assertEqual(
+                    (doc["mode"], doc["streams"], doc["sample_rate"], doc["channels"]),
+                    ("audio", 1, RATE, CHANNELS),
+                    pairing,
+                )
+                for key in ("mean_db", "peak_db"):
+                    self.assertTrue(
+                        isinstance(doc["original"][key], (int, float))
+                        and math.isfinite(doc["original"][key]),
+                        f"{pairing}: original.{key}={doc['original'][key]!r}",
+                    )
+                variant = doc["variants"][0]
+                self.assertEqual(variant["status"], "OK", f"{pairing}: {variant}")
+                for key in ("mean_db", "peak_db"):
+                    self.assertTrue(
+                        isinstance(variant[key], (int, float))
+                        and math.isfinite(variant[key]),
+                        f"{pairing}: variant.{key}={variant[key]!r}",
+                    )
+                *_, original_s = _stream(folder / "audio" / "original.wav")
+                self.assertGreater(original_s, 1.9, pairing)
+                for wav_name in ("original.wav", "hp.wav"):
+                    rate, channels, seconds = _stream(folder / "audio" / wav_name)
+                    self.assertEqual((rate, channels), (RATE, CHANNELS), pairing)
+                    self.assertLessEqual(
+                        abs(seconds - original_s), DURATION_TOLERANCE_S, pairing
+                    )
 
 
 if __name__ == "__main__":

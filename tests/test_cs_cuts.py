@@ -279,6 +279,11 @@ class ThresholdTypeTests(unittest.TestCase):
         with self.assertRaisesRegex(UsageError, "transnet"):
             cs_cuts.make_detector("transnet")
 
+    def test_monotonic_second_clamps_backward_pts(self) -> None:
+        self.assertEqual(cs_cuts._monotonic_second([], 1.0), 1.0)
+        self.assertEqual(cs_cuts._monotonic_second([1.0], 1.5), 1.5)
+        self.assertEqual(cs_cuts._monotonic_second([1.0, 1.5], 1.2), 1.5)
+
 
 @unittest.skipIf(
     importlib.util.find_spec("scenedetect") is None or shutil.which("ffmpeg") is None,

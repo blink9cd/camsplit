@@ -1,0 +1,111 @@
+{
+  "format": 1,
+  "name": "example-tool",
+  "display_name": "Example Tool",
+  "help_line": "Drop a folder on the icon to process it.",
+  "state_dir": "/state/example-tool-dock",
+  "history_file": "/state/example-tool-dock/history.jsonl",
+  "notifications_file": "/state/example-tool-dock/app-notifications.json",
+  "draining": true,
+  "waiting": [
+    {
+      "job_id": "00000001765180000002-aaaa0001",
+      "item": "/music/Paper Lanterns",
+      "action": "run"
+    }
+  ],
+  "running": {
+    "job_id": "00000001765180000001-0b1c2d3e",
+    "item": "/music/Quiet Harbor",
+    "action": "run",
+    "started": "2026-12-08T10:00:00Z",
+    "progress": "track 4 of 11",
+    "progress_values": {
+      "done": "4",
+      "total": "11"
+    },
+    "record": "run-12/record.json",
+    "record_base": "/work/example-tool"
+  },
+  "history": [
+    {
+      "job_id": "00000001765180000000-3fa2c91e",
+      "item": "/music/Quiet Harbor",
+      "action": "run",
+      "exit_code": 0,
+      "summary": "2 written, 0 need a look",
+      "started": "2026-12-08T09:00:00Z",
+      "ended": "2026-12-08T09:05:00Z",
+      "values": {
+        "written": "2",
+        "look": "0"
+      },
+      "record": "run-11/record.json",
+      "record_base": "/work/example-tool"
+    }
+  ],
+  "skipped_history_lines": 0,
+  "history_total": 1,
+  "cleared_items": [],
+  "actions": [
+    {
+      "name": "run",
+      "label": "Process",
+      "confirm": null,
+      "offer_when": null
+    }
+  ],
+  "tracks": {
+    "schema": {
+      "field": "schema",
+      "equals": 1
+    },
+    "list": "tracks",
+    "name": "path",
+    "outcome": "after.status",
+    "unreached": "after",
+    "details": [
+      [
+        "Source",
+        "after.source"
+      ]
+    ],
+    "look_if_nonempty": [
+      "after.check.flags"
+    ],
+    "outcomes": {
+      "written": "done",
+      "unchanged": "quiet",
+      "not found": "look",
+      "error": "look"
+    },
+    "overrides": [
+      {
+        "path": "after.error.exc_type",
+        "equals": "KeyboardInterrupt",
+        "outcome": "stopped",
+        "tone": "quiet"
+      }
+    ],
+    "reasons": [
+      {
+        "path": "after.check.flags",
+        "text": "flagged: {rule} ({detail})"
+      },
+      {
+        "path": "after.error",
+        "text": "failed at {stage}: {message}"
+      }
+    ],
+    "notes": {
+      "not found": "no lyrics source had this track"
+    }
+  },
+  "cover": {
+    "files": [
+      "cover.jpg",
+      "folder.jpg"
+    ],
+    "embedded": true
+  }
+}

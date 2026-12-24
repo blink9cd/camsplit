@@ -2,6 +2,66 @@
 
 Notable changes to this project, newest first.
 
+## 0.4.0 - 2026-12-23
+
+### Added
+
+- The Dock app, **Camsplit**, installed on macOS with
+  `python dock/dock.py --mode install-app`: dropping tapes, or folders of tapes, on its
+  icon or its window queues each tape, at any depth in a folder, splits it into clips,
+  optionally cleans them (`off`, `video`, or `video+audio`), and sorts the clips by their
+  date stamp, one tape at a time. Its window shows the queue, the running tape's
+  progress, and the history, offers Show clips, Open report, and Review boundaries (a
+  local loopback browser pop-out pre-loaded with that tape's run and video path) on a
+  finished run, and sets every option of `split` and `categorize` in its Settings window.
+  `dock/dock.md` covers it. It runs on the dock kit, vendored at `dock_kit/` with the
+  libraries it imports and builds, signs, and installs the app through: `help_formatter`,
+  `atomic_write`, `run_lock`, `signed_app`, `launchd_agent`, `os_schedule_gen`,
+  `inkscape_locate`, `swift_gate`, `pyproject_config`, `venv_prune`, `nested_checkout`,
+  and `tool_subdirs`. `camsplit_project/` finds them from `[tool.camsplit]
+  shared_libraries` in `pyproject.toml`.
+- A `Scene:` line in each clip's text record, between `Title text:` and `Transcript:`:
+  one sentence from a local Ollama vision model (`qwen2.5vl:3b` by default,
+  `--caption-model` for another) looking at five frames of the clip with the date stamp
+  blacked out, labeled `[machine-generated, local Ollama <model>]`. camsplit starts its
+  own Ollama server on the loopback address for each run, with hosted models turned
+  off, and stops it after. It is made when Ollama and the model are installed;
+  `--scene` requires it and `--no-scene` turns it off. The server reads the `ollama`
+  folder of camsplit's models folder, or `--ollama-models`. The caption model must
+  support a context of 8,192 tokens, which camsplit asks for so the five frames fit.
+- `--resume` on `analyze` and `split`: skips any tape that already has a completed run
+  under `--work` (matching `plan.json` name, size, and head SHA-256, `report.html`, and
+  for `split`, `splits*.csv` and a `clips*` folder), leaving any partial run untouched.
+- Flat-gray no-signal detection (`gray` junk kind, `--gray-chroma-max`, default `12.0`):
+  treats neutral flat-gray digitizer screens as junk gaps rather than recording frames.
+- Plausible-year filtering (`--min-year`, default `1975`; `--max-year`, default `0` for
+  the current year) and same-scene held-date filtering (`--date-hold-max`, default `0.60`)
+  to drop OCR misreads and date-only flickers across a continuous shot.
+
+### Changed
+
+- `analyze` and `split` now stage per-frame stamp crops in an ephemeral local temporary
+  directory and copy only `clock.log` into `.scratch/clock/`, avoiding gigabytes of
+  cluster slack on ExFAT drives. Pass `--keep-clock-scratch` to retain raw crops.
+- `categorize`'s transcript is now made only when it is installed. With neither
+  `--transcript` nor `--no-transcript`, a run whose `whisper-cli` or model files are
+  missing goes on, and each text record says `not made (<what is missing and where it
+  goes>)`, where it used to exit 2. `--transcript` requires the transcript, as the old
+  default did; `--transcript` and `--no-transcript` together are a usage error.
+- `categorize.json` moves to schema `2`: `settings.transcript` is `auto`, `require`, or
+  `off`, where it was `true` or `false`. `settings` gains `scene`, `caption_model`, and
+  `ollama_models`, and each clip a `scene` status.
+
+### Fixed
+
+- `categorize` skips hidden files (such as macOS ExFAT `._*.mp4` AppleDouble metadata
+  files) when scanning a clips folder.
+- `locate` rejects tall vertical regions (`height > width * 1.5`) so right-edge vertical
+  overscan strips no longer shadow horizontal camcorder date stamps.
+- Hard-cut detection clamps backward decoded timestamps monotonically so tapes with
+  corrupt H.264 frame-reorder timestamps still write a monotonic `signals.json` that
+  `replan` can load.
+
 ## 0.3.0 - 2026-12-07
 
 ### Added

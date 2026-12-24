@@ -34,6 +34,7 @@ import cs_clips
 import cs_cuts
 import cs_days
 import cs_flash
+import cs_hold_gate
 import cs_marks
 import cs_motion
 import cs_prune
@@ -54,8 +55,8 @@ from cs_types import (
 
 # Decimal places kept on every computed time; `cs_days` holds it, for the day vote too.
 _TIME_DECIMALS = cs_days.TIME_DECIMALS
-# Only a flat field (snow, blue, black) is a gap; `unstable` feeds the edge trim alone.
-FIELD_KINDS = frozenset({"snow", "blue", "black"})
+# Only a flat field (snow, blue, black, gray) is a gap; `unstable` feeds the edge trim alone.
+FIELD_KINDS = frozenset({"snow", "blue", "black", "gray"})
 GLITCH_SOURCE = cs_prune.GLITCH_SOURCE
 REASON_UNREADABLE = "cut, clock unreadable"
 REASON_CONTINUOUS = "clock continuous"
@@ -142,6 +143,21 @@ class DecideConfig:
     # and the 3 false ones in exactly 1. A real short pause mid-minute can differ in 1,
     # which is why the rollover or whole-days shape is also required.
     misread_digits: int = 1
+    # Gap picture-hold gate (`cs_hold_gate`): reject a surviving gap when peak-frame hold
+    # is over `gap_hold_max` and peak content score is under `gap_score_max`.
+    gap_hold_max: float = 0.40
+    gap_score_max: float = 26.0
+    # Combined picture-hold cut gate (`cs_hold_gate`): reject an unconfirmed `cut` whose
+    # peak-frame hold is over `cut_hold_max` when a high-score burst frame lies within 5 s
+    # or its audio spectral step is under `cut_audio_step_min`.
+    cut_hold_max: float = 0.70
+    cut_audio_step_min: float = 0.06
+    # Plausible OCR year bounds (`cs_days.filter_plausible_years`): drop misread years;
+    # min_year <= 0 disables lower bound; max_year == 0 uses current year, < 0 disables.
+    min_year: int = 1975
+    max_year: int = 0
+    # Date-only picture-hold gate (`cs_hold_gate.filter_held_dates`).
+    date_hold_max: float = 0.60
 
 
 @dataclass(frozen=True)
@@ -436,10 +452,13 @@ def decide(
     # A fade dims the stamp with the picture, so one reading before it may stand alone:
     # the short black runs bridge the chain, so it can vouch for the fade.
     bridges = [(r.start, r.end) for r in _short_blacks(junk, cfg)]
-    stable = stable_readings(signals.clock, cfg, bridges)
-    days = cs_days.stable_days(signals.clock, cfg)
+    clock = cs_days.filter_plausible_years(signals.clock, cfg.min_year, cfg.max_year)
+    stable = stable_readings(clock, cfg, bridges)
+    days = cs_days.stable_days(clock, cfg)
     junk, fades = _reject_fades(junk, stable, cfg)
-    junk, snowy = _reject_stamped_snow(junk, signals.clock, (stable, days), cfg)
+    junk, snowy = _reject_stamped_snow(junk, clock, (stable, days), cfg)
+    kept_gaps, held_gaps = cs_hold_gate.filter_held_gaps(junk.gaps, signals.frames, cfg)
+    junk = replace(junk, gaps=kept_gaps)
     gaps = [
         Boundary(
             r.start, r.end, "gap", "high", f"{r.kind} gap of {r.end - r.start:.1f} s"
@@ -452,6 +471,7 @@ def decide(
     cuts, rejected, claimed = _judge_cuts(
         times, junk, (stable, days), signals.duration, cfg
     )
+    cuts, held_cuts = cs_hold_gate.filter_held_cuts(cuts, signals.frames, cfg)
     taken = [(r.start, r.end) for r in runs] + [(b.start, b.end) for b in gaps + cuts]
     # stamp_marks extends `taken` in place with every clock pair's interval, a misread or
     # reverted one's included, so the snap below also keeps clear of those intervals.
@@ -461,6 +481,7 @@ def decide(
     snapped = cs_snap.snap_dates(
         dates, signals.frames, rule, taken, cfg.date_snap_floor, flashes | moving
     )
+    snapped, held_dates = cs_hold_gate.filter_held_dates(snapped, signals.frames, cfg)
     marks = [b for b, _ in clocks] + snapped
     boundaries = sorted(gaps + cuts + marks, key=lambda b: (b.start, b.end))
     points = [b.start for b in cuts + marks]
@@ -469,5 +490,8 @@ def decide(
     clips, dropped = cs_clips.make_clips(
         spans, signals.junk, signals.step, (stable, days), cfg
     )
-    rejected = sorted(fades + snowy + lone + rejected + reverts, key=lambda r: r.t)
+    rejected = sorted(
+        fades + snowy + held_gaps + lone + rejected + held_cuts + reverts + held_dates,
+        key=lambda r: r.t,
+    )
     return Decision(tuple(boundaries), tuple(rejected), tuple(clips), tuple(dropped))

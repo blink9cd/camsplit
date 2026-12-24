@@ -3,11 +3,11 @@
 A failed program's message starts with its absolute path, and its stderr names the
 files it read, which sit under the home folder, the temporary folder, or the clips and
 models folders. Each record ships beside its clip, so these suites run categorize with
-the real title and transcript reads over a fake ffmpeg that fails naming a file under
-the home folder, and check that no record holds the home folder, the fake's own folder,
-or any other folder the run was given. A clip whose copy, link, folder, or text record
-fails has its reason checked too, in its record, `categorize.json`, and its printed
-line.
+the real title, caption, and transcript reads over a fake ffmpeg that fails naming a
+file under the home folder, and check that no record holds the home folder, the fake's
+own folder, or any other folder the run was given. A clip whose copy, link, folder, or
+text record fails has its reason checked too, in its record, `categorize.json`, and its
+printed line.
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ import cs_area  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_categorize_cli  # noqa: E402 - same bootstrap
 import cs_categorize_place  # noqa: E402 - same bootstrap
 import cs_names  # noqa: E402 - same bootstrap
+import cs_scene  # noqa: E402 - same bootstrap
 import cs_titles  # noqa: E402 - same bootstrap
 import cs_transcribe  # noqa: E402 - same bootstrap
 from _categorize_run import (  # noqa: E402 - same bootstrap
@@ -52,12 +53,13 @@ def _skip_a_root_home(case: unittest.TestCase) -> None:
 
 
 class RealReads(FakeReads):
-    """The real title and transcript reads, which run the case's fake programs."""
+    """The real title, caption, and transcript reads, over the fake scene service."""
 
     def seams(self) -> Seams:
         return Seams(
-            read_titles=cs_titles.read_titles, transcribe=cs_transcribe.transcribe
-        )
+            read_titles=cs_titles.read_titles, transcribe=cs_transcribe.transcribe,
+            describe=cs_scene.describe, open_scene=self.open_scene,
+        )  # fmt: skip
 
 
 class SidecarReasonTests(OrchestratorCase):
@@ -90,6 +92,7 @@ class SidecarReasonTests(OrchestratorCase):
         shown = f"({program} exited 1: {HOME_FILE}{PROBLEM})"
         for text in self._records():
             self.assertIn(f"Title text:  not read {shown}", text)
+            self.assertIn(f"Scene:       not made {shown}", text)
             self.assertIn(f"Transcript:  not made {shown}", text)
 
 

@@ -2,9 +2,9 @@
 
 The recipe stamps five recordings with five dates: a plain one, a January 1 (a reset
 clock), another plain one, one earlier than the clips on both sides of it, and a last
-plain one. `split` cuts them, then `categorize --no-transcript` sorts them, reading each
-clip's title overlay with the real ffmpeg and tesseract. Skipped without ffmpeg, ffprobe,
-tesseract, or PySceneDetect.
+plain one. `split` cuts them, then `categorize --no-transcript --no-scene` sorts them,
+reading each clip's title overlay with the real ffmpeg and tesseract. Skipped without
+ffmpeg, ffprobe, tesseract, or PySceneDetect.
 """
 
 from __future__ import annotations
@@ -86,7 +86,13 @@ class CategorizeLiveTests(unittest.TestCase):
             before = [cs_area.fingerprint(p) for p in watched]
             with redirect_stdout(io.StringIO()):
                 cls.code = camsplit.main(
-                    ["categorize", "--clips-dir", str(run / "clips"), "--no-transcript"]
+                    [
+                        "categorize",
+                        "--clips-dir",
+                        str(run / "clips"),
+                        "--no-transcript",
+                        "--no-scene",
+                    ]
                 )
             out = area / "work" / "categorized" / "run-01"
             cls.doc = json.loads((out / "categorize.json").read_text(encoding="utf-8"))
@@ -111,14 +117,15 @@ class CategorizeLiveTests(unittest.TestCase):
 
     def test_a_dated_clip_has_its_text_record(self) -> None:
         lines = self.first_txt.splitlines()
-        self.assertEqual(len(lines), 5)
+        self.assertEqual(len(lines), 6)
         self.assertTrue(
             lines[0].startswith("Clip:        synth_clip01.mp4  (from synth.mp4")
         )
         self.assertIn("1997-06-14 15:41 (camera clock,", lines[1])
         self.assertEqual(lines[2], "Flags:       none")
         self.assertTrue(lines[3].startswith("Title text:"))
-        self.assertEqual(lines[4], "Transcript:  not made (--no-transcript)")
+        self.assertEqual(lines[4], "Scene:       not made (--no-scene)")
+        self.assertEqual(lines[5], "Transcript:  not made (--no-transcript)")
 
 
 if __name__ == "__main__":

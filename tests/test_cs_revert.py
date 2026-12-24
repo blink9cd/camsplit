@@ -30,8 +30,8 @@ from test_cs_days import (  # noqa: E402 - shared fixture builders
 from test_cs_decide import SIX, ticking  # noqa: E402 - shared fixture builders
 
 AUGUST = JULY + timedelta(days=30)
-# The misread year of the owner's tapes: its tens digit, 30 years off.
-MISREAD_SIX = SIX.replace(year=SIX.year + 30)
+# A plausible misread year (10 years off) so the revert rule itself is exercised.
+MISREAD_SIX = SIX.replace(year=SIX.year - 10)
 REVERTED = ", stamp reverted within 60 s"
 JUNE_TO_JULY = "date change 1997-06-14 to 1997-07-02"
 JULY_TO_JUNE = "date change 1997-07-02 to 1997-06-14"

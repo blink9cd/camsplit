@@ -96,5 +96,16 @@ class FrozenTests(unittest.TestCase):
         self.assertEqual(ct.Transcript("", "skipped").detail, "")
 
 
+class SceneTests(unittest.TestCase):
+    def test_a_scene_names_its_model_and_is_frozen(self) -> None:
+        scene = ct.Scene("A child plays.", "made", model="qwen2.5vl:3b")
+        self.assertEqual((scene.detail, scene.model), ("", "qwen2.5vl:3b"))
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            scene.text = "x"  # type: ignore[misc]
+
+    def test_a_skip_needs_no_model(self) -> None:
+        self.assertEqual(ct.Scene("", "skipped", "--no-scene").model, "")
+
+
 if __name__ == "__main__":
     unittest.main()

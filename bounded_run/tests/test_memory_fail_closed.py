@@ -157,8 +157,8 @@ class ProcfsDeniedTests(unittest.TestCase):
         self.assertIsNone(self.reader.group(8))
 
 
-#: A child that runs a few seconds and exits 0: under a fail-open bound it "passes".
-_SHORT_SLEEP = "import time; time.sleep(3)"
+#: A child that runs long enough to distinguish a prompt fail-closed kill from an unwatched exit.
+_SHORT_SLEEP = "import time; time.sleep(30)"
 
 
 @unittest.skipIf(sys.platform == "win32", "memory_limit= is refused on Windows")
@@ -180,7 +180,7 @@ class DeniedRunTests(unittest.TestCase):
                 memory_limit=1 << 30,
             )
         self.assertIsInstance(caught.exception.__cause__, OSError)
-        self.assertLess(time.monotonic() - started, 3.0, "the child ran on unwatched")
+        self.assertLess(time.monotonic() - started, 15.0, "the child ran on unwatched")
 
 
 #: Run inside the sandbox: bound a 200 MiB child at 50 MiB, and print what the bound did.

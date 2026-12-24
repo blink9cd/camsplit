@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+import cs_clip_txt
 import cs_names
 import cs_probe
 import cs_proc
@@ -280,7 +281,7 @@ def failure_reason(
     if exited is not None:
         line = cs_names.problem_line(exited.group(2), folders)
         message = f"{exited.group(1)}: {line}" if line else exited.group(1)
-    message = cs_names.hide_folders(message, folders)
+    message = cs_clip_txt.one_line(cs_names.hide_folders(message, folders))
     return textwrap.shorten(
         message, width=MAX_REASON_CHARS, placeholder=" ...", break_on_hyphens=False
     )

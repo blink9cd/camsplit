@@ -1,0 +1,10 @@
+{
+  "id": "r-19",
+  "action": "choose-file",
+  "request": {
+    "extensions": [
+      "json",
+      "txt"
+    ]
+  }
+}

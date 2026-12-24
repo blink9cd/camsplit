@@ -81,18 +81,21 @@ class ValidateTests(OrchestratorCase):
         )
 
     def test_each_missing_program_is_named(self) -> None:
+        required = self.settings(transcript="require")
         for tool in fx.TOOLS:
             path = fx.fake_tool_path(self.bin, tool)
             body = path.read_bytes()
             path.unlink()
-            message = self.assert_refused(MissingToolError)
+            message = self.assert_refused(MissingToolError, settings=required)
             self.assertIn(tool, message)
             path.write_bytes(body)
             path.chmod(0o755)
 
     def test_a_missing_model_is_named_with_its_option(self) -> None:
         self.vad.unlink()
-        message = self.assert_refused(MissingToolError)
+        message = self.assert_refused(
+            MissingToolError, settings=self.settings(transcript="require")
+        )
         self.assertIn("--vad-model", message)
 
     def test_an_unreadable_clip_is_refused_before_any_write(self) -> None:

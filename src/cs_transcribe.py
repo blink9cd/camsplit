@@ -56,6 +56,15 @@ WAV_NAME = "audio.wav"
 # whisper-cli's -of takes a prefix and appends ".txt" itself under -otxt.
 TEXT_PREFIX = "text"
 TEXT_SUFFIX = ".txt"
+#: Why no transcript is made when whisper-cli is not on PATH.
+NO_WHISPER = "Whisper is not installed: whisper-cli was not found on PATH"
+#: Why none is made when a model file is missing: the kind of model, its file name, and
+#: the option that names a copy kept elsewhere. It names no folder, since it is written
+#: into every clip's text record; `categorize --help` prints the models folder's path.
+NO_MODEL = (
+    "no {kind}: {name} was not found; link it into camsplit's models folder, which "
+    "categorize --help names, or name a copy with {option}"
+)
 
 
 def models_folder() -> Path:
@@ -67,7 +76,7 @@ def _missing(path: Path, option: str) -> MissingToolError:
     """The error for one missing model file, naming the option that sets it."""
     return MissingToolError(
         f"the model file {path} was not found: name an existing copy with {option}, "
-        f"or link it into {models_folder()}; camsplit never downloads a model"
+        f"or link it into {models_folder()}; categorize never downloads a model"
     )
 
 
@@ -77,6 +86,21 @@ def check_models(model: Path, vad_model: Path) -> None:
         raise _missing(model, "--whisper-model")
     if not vad_model.is_file():
         raise _missing(vad_model, "--vad-model")
+
+
+def missing_model(model: Path, vad_model: Path) -> str | None:
+    """Why no transcript can be made for want of a model file, or None when both exist.
+
+    The Whisper model is checked first, as check_models checks it. The reason names the
+    file and its option, never a folder, so a text record that carries it can be shared.
+    """
+    for path, kind, option in (
+        (model, "Whisper model", "--whisper-model"),
+        (vad_model, "voice activity model", "--vad-model"),
+    ):
+        if not path.is_file():
+            return NO_MODEL.format(kind=kind, name=path.name, option=option)
+    return None
 
 
 def whisper_timeout(duration: float) -> float:

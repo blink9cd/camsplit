@@ -2,4 +2,5 @@ Clip:        demo_clip03.mp4  (from demo.mp4 at 00:00:14.700 to 00:00:23.490)
 Camera date: 2001-12-12 19:25 (camera clock, 17 of 17 readings agree, 1.00; may be wrong)
 Flags:       none
 Title text:  none read
+Scene:       not made (--no-scene)
 Transcript:  not made (--no-transcript)

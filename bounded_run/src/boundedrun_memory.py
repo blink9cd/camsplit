@@ -49,6 +49,8 @@ from boundedrun_memread import (
     LibprocReader,
     ProcfsReader,
     TreeReader,
+    TreeWalkOverCap,
+    TreeWalkOverTime,
     bind_libproc,
     tree_usage,
 )
@@ -63,6 +65,9 @@ POLL_SECONDS = 0.02
 #: grace), which a test asserts rather than this restating, so stopping never cuts a kill
 #: short and never hangs the run.
 STOP_JOIN_SECONDS = 15.0
+
+#: The most characters of a read error's text a failed watch's message carries.
+_READ_ERROR_CHARS = 200
 
 #: Where Linux mounts the process table.
 _PROC_ROOT = Path("/proc")
@@ -114,11 +119,38 @@ class MemoryLimitExceeded(subprocess.SubprocessError):
         return self.output
 
 
+def _printable(text: str) -> str:
+    """*text* with each unprintable character (ESC, a bidi mark, a lone surrogate) escaped."""
+    return "".join(
+        char if char.isprintable() else char.encode("unicode_escape").decode("ascii")
+        for char in text
+    )
+
+
+def _describe_read_error(error: Exception | None) -> str:
+    """``": <type>: <text>"`` for a message, one bounded line; ``""`` for no error.
+
+    An OSError gives its ``strerror`` alone, never its filename, and a text that still holds a
+    path separator is left out, so no path reaches a log through the message. What is not
+    printable is escaped, so the text cannot steer a terminal or fail to encode.
+    """
+    if error is None:
+        return ""
+    name = type(error).__name__
+    known = error.strerror if isinstance(error, OSError) else None
+    text = " ".join((known or str(error)).split())
+    if not text or "/" in text or "\\" in text:
+        return f": {name}"
+    # Cut before escaping, so a huge text is never walked, and after, since escapes are longer.
+    return f": {name}: {_printable(text[:_READ_ERROR_CHARS])[:_READ_ERROR_CHARS]}"
+
+
 class MemoryWatchFailed(subprocess.SubprocessError):
     """The watchdog could not read the child's tree, so it killed the tree rather than run blind.
 
     A sibling of :class:`MemoryLimitExceeded`, not a kind of it: no breach was observed. Its
-    ``__cause__`` is the read error. Carries the argv as *cmd*, the *limit* that could not be
+    ``__cause__`` is the read error, also kept as *read_error* so the message names it before
+    any raise. Carries the argv as *cmd*, the *limit* that could not be
     held, the output captured before the kill as ``output``/``stdout`` and ``stderr``, and
     *kill_error*: the kill's own error when that kill raised too, else None.
     """
@@ -130,6 +162,7 @@ class MemoryWatchFailed(subprocess.SubprocessError):
         output: _Output = None,
         stderr: _Output = None,
         kill_error: Exception | None = None,
+        read_error: Exception | None = None,
     ) -> None:
         """Record the run whose watch failed and what it left behind."""
         super().__init__(cmd, limit)
@@ -138,12 +171,28 @@ class MemoryWatchFailed(subprocess.SubprocessError):
         self.output = output
         self.stderr = stderr
         self.kill_error = kill_error
+        self.read_error = read_error
+
+    @property
+    def walk_over_time(self) -> bool:
+        """Whether the read failed only by passing the walk's own time limit.
+
+        A loaded host can cause that, and so can a child forking faster than the walk reads.
+        """
+        return isinstance(self.read_error, TreeWalkOverTime)
+
+    @property
+    def walk_over_count(self) -> bool:
+        """Whether the read failed on the walk's process-count cap: the child's own doing."""
+        error = self.read_error
+        return isinstance(error, TreeWalkOverCap) and not self.walk_over_time
 
     def __str__(self) -> str:
-        """Name the command and the limit that could not be held."""
+        """Name the command, the limit that could not be held, and the read error."""
         return (
             f"Command '{self.cmd}' was killed: its memory limit of {self.limit} bytes "
-            "could not be watched (the tree's footprint could not be read)"
+            "could not be watched (the tree's footprint could not be read"
+            f"{_describe_read_error(self.read_error)})"
         )
 
     @property
@@ -342,7 +391,6 @@ class MemoryWatchdog:
         """Read the tree each interval; on a breach, kill, then end."""
         while True:
             total, processes = tree_usage(self._pid, self._reader, limit=self._limit)
-            check_root(self._reader, self._pid, self._unreaped, self._stopped.wait)
             self.peak = max(self.peak, total)
             if self._observer is not None:
                 self._observer.max_processes = max(
@@ -351,6 +399,7 @@ class MemoryWatchdog:
             if total > self._limit:
                 self._kill_unless_stopped(breach=True)
                 return
+            check_root(self._reader, self._pid, self._unreaped, self._stopped.wait)
             if self._stopped.wait(self._interval):
                 return
 
@@ -442,5 +491,7 @@ def verdict(
     if watchdog.breached:
         return MemoryLimitExceeded(argv, limit, watchdog.peak, stdout, stderr)
     if watchdog.error is not None:
-        return MemoryWatchFailed(argv, limit, stdout, stderr, watchdog.kill_error)
+        return MemoryWatchFailed(
+            argv, limit, stdout, stderr, watchdog.kill_error, watchdog.error
+        )
     return None

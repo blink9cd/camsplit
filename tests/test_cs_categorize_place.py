@@ -39,9 +39,9 @@ class ScratchTests(OrchestratorCase):
     def test_every_read_gets_a_fresh_empty_scratch_outside_the_work_area(self) -> None:
         self.run_on()
         scratches = self.reads.scratches
-        self.assertEqual(len(scratches), 4)
-        self.assertEqual(len(set(scratches)), 4)
-        self.assertEqual(self.reads.scratch_was_empty, [True] * 4)
+        self.assertEqual(len(scratches), 6)
+        self.assertEqual(len(set(scratches)), 6)
+        self.assertEqual(self.reads.scratch_was_empty, [True] * 6)
         for scratch in scratches:
             self.assertFalse(scratch.exists())
             self.assertNotIn(self.work, scratch.resolve().parents)
@@ -86,8 +86,7 @@ class ScratchTests(OrchestratorCase):
         self.assertEqual((first.title, first.transcript), (TITLE, SPEECH))
         self.assertEqual(
             first.reason,
-            "scratch not removed: [Errno 16] Resource busy; "
-            "scratch not removed: [Errno 16] Resource busy",
+            "; ".join(["scratch not removed: [Errno 16] Resource busy"] * 3),
         )
         text = (outcome.run_dir / str(DATED.with_suffix(".txt"))).read_text("utf-8")
         self.assertIn("HAPPY BIRTHDAY", text)

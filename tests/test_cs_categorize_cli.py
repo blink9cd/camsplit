@@ -13,7 +13,7 @@ import json
 import os
 import shutil
 import sys
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest import mock
@@ -27,6 +27,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE.parent), str(_HERE)]
 import _categorize_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import _cli_case  # noqa: E402 - same bootstrap
 import camsplit  # noqa: E402 - same bootstrap
+import cs_categorize  # noqa: E402 - same bootstrap
 import cs_categorize_cli  # noqa: E402 - same bootstrap
 import cs_categorize_record  # noqa: E402 - same bootstrap
 from cs_categorize_record import ClipRecord  # noqa: E402 - same bootstrap
@@ -125,6 +126,32 @@ class CategorizeCliTests(fx.CategorizeCase):
         self.assertIn("FAIL family_clip09.mp4: no splits row names it", out)
         self.assertIn("3 clips: 2 passed, 1 failed", out)
 
+    def stray_lines(self) -> list[str]:
+        """The lines a run with family_clip09, which no splits row names, prints."""
+        reason = cs_categorize.UNMATCHED_REASON
+        return [
+            f"OK family_clip01.mp4 -> {DATED}",
+            f"OK family_clip02.mp4 -> {UNDATED} (no-stamp)",
+            f"FAIL family_clip09.mp4: {reason}",
+            f"3 clips: 2 passed, 1 failed -> {self.run_dir}",
+        ]
+
+    def test_without_progress_lines_only_the_clip_lines_are_printed(self) -> None:
+        (self.tape.clips / "family_clip09.mp4").write_bytes(b"stray")
+        _code, out, _err = self.run_categorize()
+        self.assertEqual(out, "".join(f"{line}\n" for line in self.stray_lines()))
+
+    def test_progress_lines_count_each_clip_before_its_line(self) -> None:
+        (self.tape.clips / "family_clip09.mp4").write_bytes(b"stray")
+        code, out, _err = self.run_categorize("--progress-lines")
+        self.assertEqual(code, 1)
+        lines = self.stray_lines()
+        self.assertEqual(
+            out.splitlines(),
+            ["clips: clip 1 of 3", lines[0], "clips: clip 2 of 3", lines[1],
+             "clips: clip 3 of 3", lines[2], lines[3]],
+        )  # fmt: skip
+
     def test_an_input_changed_during_the_run_exits_1(self) -> None:
         with mock.patch.dict(os.environ, {TOUCH_ENV: str(self.tape.signals)}):
             code, _out, err = self.run_categorize()
@@ -137,7 +164,95 @@ class CategorizeCliTests(fx.CategorizeCase):
         self.model.unlink()
         code, _out, err = self.run_categorize("--no-transcript")
         self.assertEqual(code, 0, err)
-        self.assertFalse(self.record()["settings"]["transcript"])
+        self.assertEqual(self.record()["settings"]["transcript"], "off")
+
+    def test_a_missing_model_skips_the_transcript_and_exits_0(self) -> None:
+        self.model.unlink()
+        code, _out, err = self.run_categorize()
+        self.assertEqual(code, 0, err)
+        text = (self.run_dir / DATED).with_suffix(".txt").read_text(encoding="utf-8")
+        self.assertIn("Transcript:  not made (no Whisper model: model.bin", text)
+        self.assertEqual(self.record()["settings"]["transcript"], "auto")
+        self.assertEqual(self.record()["clips"][0]["transcript"]["status"], "skipped")
+
+    def test_transcript_records_the_requirement(self) -> None:
+        code, _out, err = self.run_categorize("--transcript")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.record()["settings"]["transcript"], "require")
+
+    def test_transcript_and_no_transcript_together_are_a_usage_error(self) -> None:
+        listed = self.listing()
+        err = io.StringIO()
+        argv = ["categorize", "--clips-dir", str(self.tape.clips)]
+        with redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+            camsplit.main([*argv, "--transcript", "--no-transcript"])
+        self.assertEqual(caught.exception.code, 2)
+        # argparse's own wording for two options of one mutually exclusive group, so an
+        # option argparse does not know (also exit 2) cannot pass for this refusal.
+        self.assertIn(
+            "argument --no-transcript: not allowed with argument", err.getvalue()
+        )
+        self.assertEqual(self.listing(), listed)
+        self.assert_unchanged(self.before)
+
+    def test_the_scene_settings_are_recorded(self) -> None:
+        code, _out, err = self.run_categorize(
+            "--no-scene", "--caption-model", "llava:7b",
+            "--ollama-models", str(self.tmp / "o"),
+        )  # fmt: skip
+        self.assertEqual(code, 0, err)
+        settings = self.record()["settings"]
+        self.assertEqual(
+            (settings["scene"], settings["caption_model"], settings["ollama_models"]),
+            ("off", "llava:7b", str(self.tmp / "o")),
+        )
+
+    def test_without_ollama_the_scene_is_left_out_and_the_run_exits_0(self) -> None:
+        code, _out, err = self.run_categorize()
+        self.assertEqual(code, 0, err)
+        text = (self.run_dir / DATED).with_suffix(".txt").read_text(encoding="utf-8")
+        self.assertIn(
+            "Scene:       not made (Ollama is not installed: ollama was not found "
+            "on PATH)",
+            text,
+        )
+        self.assertEqual(self.record()["clips"][0]["scene"]["status"], "skipped")
+
+    def test_scene_without_ollama_exits_2_naming_it(self) -> None:
+        self.assertIn("ollama was not found on PATH", self.assert_refused("--scene"))
+
+    def test_a_hosted_caption_model_exits_2(self) -> None:
+        err = self.assert_refused("--caption-model", "gpt-oss:120b-cloud")
+        self.assertIn("hosted service", err)
+
+    def test_scene_and_no_scene_together_are_a_usage_error(self) -> None:
+        listed = self.listing()
+        err = io.StringIO()
+        argv = ["categorize", "--clips-dir", str(self.tape.clips)]
+        with redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+            camsplit.main([*argv, "--scene", "--no-scene"])
+        self.assertEqual(caught.exception.code, 2)
+        # argparse's own wording for two options of one mutually exclusive group, so an
+        # option argparse does not know (also exit 2) cannot pass for this refusal.
+        self.assertIn("argument --no-scene: not allowed with argument", err.getvalue())
+        self.assertEqual(self.listing(), listed)
+        self.assert_unchanged(self.before)
+
+    def test_a_caption_model_name_ollama_could_not_hold_is_a_usage_error(self) -> None:
+        argv = ["categorize", "--clips-dir", str(self.tape.clips)]
+        for name in ("", "-x", "a b", "a;b", "x" * 201):
+            err = io.StringIO()
+            with self.subTest(name=name):
+                with redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                    camsplit.main([*argv, f"--caption-model={name}"])
+                self.assertEqual(caught.exception.code, 2)
+                # The option's own refusal, not argparse's for an option it lacks.
+                self.assertIn("is not a model name", err.getvalue())
+
+    def test_model_name_accepts_tags_namespaces_and_dots(self) -> None:
+        for name in ("qwen2.5vl:3b", "llava", "library/llava:7b-v1.6", "x" * 200):
+            with self.subTest(name=name):
+                self.assertEqual(cs_categorize_cli.model_name(name), name)
 
     def test_link_makes_hard_links(self) -> None:
         code, _out, err = self.run_categorize("--link")
@@ -164,13 +279,13 @@ class CategorizeCliTests(fx.CategorizeCase):
             path = fx.fake_tool_path(self.bin, tool)
             body = path.read_bytes()
             path.unlink()
-            self.assertIn(tool, self.assert_refused())
+            self.assertIn(tool, self.assert_refused("--transcript"))
             path.write_bytes(body)
             path.chmod(0o755)
 
-    def test_a_missing_model_exits_2_naming_its_option(self) -> None:
+    def test_a_missing_model_exits_2_under_transcript_naming_its_option(self) -> None:
         self.model.unlink()
-        self.assertIn("--whisper-model", self.assert_refused())
+        self.assertIn("--whisper-model", self.assert_refused("--transcript"))
 
     def test_refusals_exit_2_before_any_write(self) -> None:
         beach = self.add_tape("beach", fx.READINGS)
@@ -260,8 +375,9 @@ class CategorizeCliTests(fx.CategorizeCase):
             camsplit.main(["categorize", "--help"])
         text = " ".join(out.getvalue().split())
         for expected in (
-            "(default: 0.8)", "(default: en)", "--clips-dir DIR", "tesseract",
-            "whisper-cli", str(cs_categorize_record.default_model()),
+            "(default: 0.8)", "(default: en)", "(default: auto)", "--clips-dir DIR",
+            "tesseract", "whisper-cli", str(cs_categorize_record.default_model()),
             str(cs_categorize_record.default_vad_model()),
+            "qwen2.5vl:3b", "--no-scene", "Ollama",
         ):  # fmt: skip
             self.assertIn(expected, text)

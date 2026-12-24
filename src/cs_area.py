@@ -9,15 +9,20 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import cs_scratch
 from cs_errors import InputChangedError, InputError, UsageError
 
 INPUTS_DIR_NAME = "inputs"
 WORK_DIR_NAME = "work"
+#: Hidden marker file written at a work folder root so folder discovery skips it.
+WORK_MARKER: Final = ".camsplit-work"
+_MARKER_MODE: Final = 0o644
 RUN_PREFIX = "run-"
 HASH_CHUNK_BYTES = 8 * 1024 * 1024
 # next_free's first numbered name is stem-2: the bare stem is the implicit first.
@@ -77,28 +82,68 @@ def find_area(path: Path) -> Path | None:
     return None
 
 
-def work_root(input_path: Path, explicit: Path | None) -> Path:
-    """The work folder: `explicit`, else the scratch work area or `<area>/work`."""
+def work_root(
+    input_path: Path, explicit: Path | None, *, input_dir: Path | None = None
+) -> Path:
+    """The work folder: `explicit`, else area/scratch work, else `--input-dir` sibling/scratch."""
     if explicit is not None:
         return explicit.resolve()
     area = find_area(input_path)
-    if area is None:
-        raise UsageError(
-            f"{input_path} is not under an '{INPUTS_DIR_NAME}' folder: pass --work"
-        )
-    routed = cs_scratch.default_work_dir(slug(area.name))
-    if routed is not None:
-        return routed.resolve()
-    return area / WORK_DIR_NAME
+    if area is not None:
+        routed = cs_scratch.default_work_dir(slug(area.name))
+        return routed.resolve() if routed is not None else area / WORK_DIR_NAME
+    if input_dir is not None:
+        resolved_dir = input_dir.resolve()
+        routed = cs_scratch.default_work_dir(slug(resolved_dir.name))
+        if routed is not None:
+            return routed.resolve()
+        return resolved_dir.parent / f"{resolved_dir.name}-{WORK_DIR_NAME}"
+    raise UsageError(
+        f"{input_path} has no default work folder (not under '{INPUTS_DIR_NAME}' "
+        "and not from --input-dir): pass --work"
+    )
+
+
+def mark_work_root(work: Path) -> Path:
+    """Ensure `<work>/.camsplit-work` exists as a regular file, written atomically."""
+    work.mkdir(parents=True, exist_ok=True)
+    marker = work / WORK_MARKER
+    if marker.is_symlink() or marker.is_dir():
+        raise UsageError(f"{marker} is not a regular file; refusing to update it")
+    if marker.is_file():
+        return marker
+    handle = tempfile.NamedTemporaryFile(
+        mode="w",
+        encoding="utf-8",
+        newline="\n",
+        dir=work,
+        prefix=f".{WORK_MARKER}.",
+        suffix=".tmp",
+        delete=False,
+    )
+    tmp_path = Path(handle.name)
+    try:
+        with handle:
+            handle.write("camsplit work folder\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, _MARKER_MODE)
+        os.replace(tmp_path, marker)
+    except BaseException:  # pragma: no cover - filesystem write failure cleanup
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return marker
 
 
 def _protected_dirs(inputs: Sequence[Path]) -> list[Path]:
-    """Every `inputs` ancestor of each input, as given and resolved, and its real folder."""
+    """Every `inputs` ancestor of each input, plus each folder input or file's real folder."""
     protected: list[Path] = []
     for item in inputs:
+        given = _as_given(item)
         resolved = item.resolve()
-        named = _inputs_ancestors(_as_given(item)) + _inputs_ancestors(resolved)
-        protected += named + [folder.resolve() for folder in named] + [resolved.parent]
+        named = _inputs_ancestors(given) + _inputs_ancestors(resolved)
+        own = [given, resolved] if resolved.is_dir() else [resolved.parent]
+        protected += named + [folder.resolve() for folder in named] + own
     return protected
 
 

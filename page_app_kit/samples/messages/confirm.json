@@ -1,0 +1,9 @@
+{
+  "id": "r-9",
+  "action": "confirm",
+  "request": {
+    "title": "Hand over the Goodreads import files?",
+    "message": "goodreads-001.csv: 9 rows\n\nThe upload cannot be undone.",
+    "confirm": "Hand Over Files"
+  }
+}

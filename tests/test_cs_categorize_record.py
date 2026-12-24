@@ -18,10 +18,17 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
 import _categorize_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_categorize  # noqa: E402 - same bootstrap
+import cs_transcribe  # noqa: E402 - same bootstrap
 from _categorize_run import OrchestratorCase  # noqa: E402 - same bootstrap
 from cs_categorize import Request  # noqa: E402 - same bootstrap
-from cs_categorize_record import tape_files  # noqa: E402 - same bootstrap
-from cs_categorize_types import TapeInputs  # noqa: E402 - same bootstrap
+from cs_categorize_record import (  # noqa: E402 - same bootstrap
+    ClipRecord,
+    Settings,
+    default_ollama_models,
+    record_doc,
+    tape_files,
+)
+from cs_categorize_types import Scene, TapeInputs  # noqa: E402 - same bootstrap
 from cs_errors import InputChangedError  # noqa: E402 - same bootstrap
 
 #: A splits file cut might write beside the plan while categorize runs.
@@ -44,6 +51,49 @@ class TapeFilesTests(unittest.TestCase):
             tape_files(tape),
             [tape.plan_path, tape.signals_path, *tape.splits_read],
         )
+
+
+class SceneRecordTests(unittest.TestCase):
+    def test_the_settings_default_to_the_auto_caption_from_the_models_folder(
+        self,
+    ) -> None:
+        settings = Settings()
+        self.assertEqual(
+            (settings.scene, settings.caption_model, settings.ollama_models),
+            ("auto", "qwen2.5vl:3b", default_ollama_models()),
+        )
+        self.assertEqual(
+            default_ollama_models(), cs_transcribe.models_folder() / "ollama"
+        )
+
+    def test_the_record_holds_the_scene_settings_and_each_clips_scene_status(
+        self,
+    ) -> None:
+        settings = Settings(scene="require", ollama_models=Path("o"))
+        record = ClipRecord(
+            Path("a.mp4"), None, None, None, (), None, None, None,
+            Scene("A person waves.", "made", model="qwen2.5vl:3b"),
+        )  # fmt: skip
+        doc: dict[str, Any] = record_doc("9.9.9", settings, 2026, [], [record])
+        self.assertEqual(doc["schema"], 2)
+        self.assertEqual(
+            {
+                k: doc["settings"][k]
+                for k in ("scene", "caption_model", "ollama_models")
+            },
+            {"scene": "require", "caption_model": "qwen2.5vl:3b", "ollama_models": "o"},
+        )
+        row = doc["clips"][0]
+        self.assertEqual(row["scene"], {"status": "made", "detail": ""})
+        keys = list(row)
+        self.assertEqual(keys.index("scene"), keys.index("title") + 1)
+        self.assertEqual(keys.index("transcript"), keys.index("scene") + 1)
+        self.assertNotIn("A person waves.", json.dumps(doc))
+
+    def test_an_unmatched_clip_has_no_scene(self) -> None:
+        record = ClipRecord(Path("a.mp4"), None, None, None, (), None, None, "x")
+        doc: dict[str, Any] = record_doc("9.9.9", Settings(), 2026, [], [record])
+        self.assertIsNone(doc["clips"][0]["scene"])
 
 
 class ByNameRunTests(OrchestratorCase):

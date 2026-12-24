@@ -239,5 +239,12 @@ class WatchedTests(unittest.TestCase):
         self.assertTrue(str(caught.exception).endswith(": " + "z" * 600))
 
 
+class KillTreeTests(unittest.TestCase):
+    def test_kill_tree_is_bounded_runs_own(self) -> None:
+        with mock.patch.object(cs_proc.bounded_run, "kill_tree") as kill:
+            cs_proc.kill_tree(4242)
+        kill.assert_called_once_with(4242)
+
+
 if __name__ == "__main__":
     unittest.main()

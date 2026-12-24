@@ -1,4 +1,4 @@
-"""Label each sampled moment as snow, blue, black, unstable, or content (None).
+"""Label each sampled moment as snow, blue, black, gray, unstable, or content (None).
 
 `classify` applies an ordered rule list to one `FrameFeatures` and its paired audio window;
 the first rule that matches names the kind. `classify_all` pairs a whole tape's features with
@@ -30,6 +30,10 @@ NO_PREVIOUS_MOTION = 0.0
 """The motion value the first sample carries: there is no previous frame to compare with."""
 
 
+NEUTRAL_CHROMA = 128.0
+"""Neutral U and V value in 8-bit YUV, used to identify achromatic gray fields."""
+
+
 @dataclass(frozen=True)
 class JunkConfig:
     """Thresholds for each junk rule; luma and chroma are 0-255, audio levels in dB."""
@@ -37,6 +41,7 @@ class JunkConfig:
     black_y_max: float = 36.0
     flat_std_max: float = 10.0
     blue_u_min: float = 160.0
+    gray_chroma_max: float = 12.0
     snow_noise_strong: float = 30.0
     # Calibrated on real tapes: picture noise of 18 to 19 under loud flat wind audio read as
     # snow at a bound of 18.
@@ -61,6 +66,17 @@ def is_black(
 def is_blue(feature: FrameFeatures, audio: AudioSample | None, cfg: JunkConfig) -> bool:
     """A strongly blue, flat field: a bluish palette with detail is picture, not blue."""
     return feature.u_mean >= cfg.blue_u_min and is_flat_field(feature, cfg)
+
+
+def is_gray(feature: FrameFeatures, audio: AudioSample | None, cfg: JunkConfig) -> bool:
+    """A neutral-chroma, flat field (e.g., a digitizer no-signal gray screen)."""
+    if cfg.gray_chroma_max <= 0.0:
+        return False
+    return (
+        abs(feature.u_mean - NEUTRAL_CHROMA) <= cfg.gray_chroma_max
+        and abs(feature.v_mean - NEUTRAL_CHROMA) <= cfg.gray_chroma_max
+        and is_flat_field(feature, cfg)
+    )
 
 
 def is_strong_snow(
@@ -104,6 +120,7 @@ Rule = Callable[[FrameFeatures, AudioSample | None, JunkConfig], bool]
 RULES: tuple[tuple[Rule, JunkKind], ...] = (
     (is_black, "black"),
     (is_blue, "blue"),
+    (is_gray, "gray"),
     (is_strong_snow, "snow"),
     (is_weak_snow, "snow"),
     (is_unstable, "unstable"),

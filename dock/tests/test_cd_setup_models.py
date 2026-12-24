@@ -1,0 +1,284 @@
+"""Tests for camsplit's in-app setup-models downloader and Ollama model puller."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import dock_case  # noqa: E402, F401 - imported for sys.path side effect
+
+import cd_setup_models  # noqa: E402 - dock/src, on sys.path through dock_case
+
+
+def _fake_manifest() -> tuple[cd_setup_models.ModelSpec, ...]:
+    """Two small deterministic model specs for unit tests."""
+    payload_a = b"whisper-bytes-v1"
+    payload_b = b"vad-bytes-v1"
+    return (
+        cd_setup_models.ModelSpec(
+            name="ggml-large-v3-turbo.bin",
+            url="https://example.invalid/whisper.bin",
+            size=len(payload_a),
+            sha256=hashlib.sha256(payload_a).hexdigest(),
+        ),
+        cd_setup_models.ModelSpec(
+            name="ggml-silero-v6.2.0.bin",
+            url="https://example.invalid/vad.bin",
+            size=len(payload_b),
+            sha256=hashlib.sha256(payload_b).hexdigest(),
+        ),
+    )
+
+
+class SetupModelsTest(unittest.TestCase):
+    """Setup models downloads/verifies Whisper + VAD models and pulls Ollama caption model."""
+
+    def test_all_present_skips_downloads_and_exits_zero(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            models.mkdir()
+            specs = _fake_manifest()
+            (models / specs[0].name).write_bytes(b"whisper-bytes-v1")
+            (models / specs[1].name).write_bytes(b"vad-bytes-v1")
+            called: list[str] = []
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models,
+                download=lambda spec, _dest: called.append(spec.name),
+                which=lambda _n: "/usr/bin/ollama",
+                ollama_pull=lambda _d, _m: (0, "pulled"),
+            )
+            buf = io.StringIO()
+            code, results = cd_setup_models.run_setup_models(
+                manifest=specs, seams=seams, stream=buf
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(called, [])
+            self.assertEqual(len(results), 3)
+            self.assertIn("models: 3 ready · 0 failed", buf.getvalue())
+
+    def test_downloads_missing_models_and_verifies_hash(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            specs = _fake_manifest()
+            payloads = {
+                specs[0].name: b"whisper-bytes-v1",
+                specs[1].name: b"vad-bytes-v1",
+            }
+
+            def _dl(spec: cd_setup_models.ModelSpec, dest: Path) -> None:
+                cd_setup_models.write_verified_stream(
+                    io.BytesIO(payloads[spec.name]), spec, dest
+                )
+
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models,
+                download=_dl,
+                which=lambda _n: None,
+                ollama_pull=lambda _d, _m: (0, ""),
+            )
+            buf = io.StringIO()
+            code, results = cd_setup_models.run_setup_models(
+                manifest=specs, seams=seams, stream=buf
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual((models / specs[0].name).read_bytes(), b"whisper-bytes-v1")
+            self.assertEqual((models / specs[1].name).read_bytes(), b"vad-bytes-v1")
+            self.assertEqual(results[0].status, "downloaded")
+            self.assertEqual(
+                results[0].as_dict(),
+                {
+                    "name": specs[0].name,
+                    "status": "downloaded",
+                    "detail": "verified SHA-256",
+                },
+            )
+            self.assertEqual(results[2].status, "skipped")
+            self.assertIn("models: 2 ready · 0 failed", buf.getvalue())
+
+    def test_download_hash_mismatch_and_oversize_fail_cleanly(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            models.mkdir()
+            spec = _fake_manifest()[0]
+            dest = models / spec.name
+            with self.assertRaises(cd_setup_models.DownloadError):
+                cd_setup_models.write_verified_stream(
+                    io.BytesIO(b"wrong-bytes-1234"), spec, dest
+                )
+            self.assertFalse(dest.exists())
+            with self.assertRaises(cd_setup_models.DownloadError):
+                cd_setup_models.write_verified_stream(
+                    io.BytesIO(b"x" * (spec.size + 5)), spec, dest
+                )
+            self.assertFalse(dest.exists())
+            with self.assertRaises(cd_setup_models.DownloadError):
+                cd_setup_models.write_verified_stream(io.BytesIO(b"short"), spec, dest)
+            self.assertFalse(dest.exists())
+
+    def test_download_error_and_ollama_failure_report_failed_count(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            specs = _fake_manifest()
+
+            def _fail_dl(spec: cd_setup_models.ModelSpec, _dest: Path) -> None:
+                raise cd_setup_models.DownloadError(f"network error for {spec.name}")
+
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models,
+                download=_fail_dl,
+                which=lambda _n: "/usr/bin/ollama",
+                ollama_pull=lambda _d, _m: (1, "pull refused"),
+            )
+            buf = io.StringIO()
+            code, results = cd_setup_models.run_setup_models(
+                manifest=specs, seams=seams, stream=buf
+            )
+            self.assertEqual(code, 1)
+            self.assertTrue(all(r.status == "failed" for r in results))
+            self.assertIn("models: 0 ready · 3 failed", buf.getvalue())
+
+    def test_cloud_caption_model_is_refused(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            models.mkdir()
+            specs = _fake_manifest()
+            (models / specs[0].name).write_bytes(b"whisper-bytes-v1")
+            (models / specs[1].name).write_bytes(b"vad-bytes-v1")
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models,
+                download=lambda _s, _d: None,
+                which=lambda _n: "/usr/bin/ollama",
+                ollama_pull=lambda _d, _m: (0, ""),
+            )
+            buf = io.StringIO()
+            code, results = cd_setup_models.run_setup_models(
+                caption_model="qwen:cloud",
+                manifest=specs,
+                seams=seams,
+                stream=buf,
+            )
+            self.assertEqual(code, 1)
+            self.assertEqual(results[-1].status, "failed")
+            self.assertIn("models: 2 ready · 1 failed", buf.getvalue())
+
+    def test_https_redirect_handler_refuses_http(self) -> None:
+        handler = cd_setup_models.HttpsOnlyRedirectHandler()
+        with self.assertRaises(cd_setup_models.DownloadError):
+            handler.redirect_request(
+                req=None,  # type: ignore[arg-type]
+                fp=None,  # type: ignore[arg-type]
+                code=302,
+                msg="Found",
+                headers={},  # type: ignore[arg-type]
+                newurl="http://example.invalid/bad.bin",
+            )
+
+    def test_validate_download_url_refuses_non_https(self) -> None:
+        cd_setup_models.validate_download_url("https://example.invalid/model.bin")
+        with self.assertRaises(cd_setup_models.DownloadError):
+            cd_setup_models.validate_download_url("http://example.invalid/model.bin")
+
+    def test_truncated_existing_file_is_redownloaded(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            models = Path(tmp) / "models"
+            models.mkdir()
+            specs = _fake_manifest()
+            # Truncated file should NOT be treated as present.
+            (models / specs[0].name).write_bytes(b"short")
+            (models / specs[1].name).write_bytes(b"vad-bytes-v1")
+            downloaded: list[str] = []
+
+            def _dl(spec: cd_setup_models.ModelSpec, dest: Path) -> None:
+                downloaded.append(spec.name)
+                cd_setup_models.write_verified_stream(
+                    io.BytesIO(b"whisper-bytes-v1"), spec, dest
+                )
+
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models,
+                download=_dl,
+                which=lambda _n: None,
+                ollama_pull=lambda _d, _m: (0, ""),
+            )
+            code, results = cd_setup_models.run_setup_models(
+                manifest=specs, seams=seams, stream=io.StringIO()
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(downloaded, [specs[0].name])
+            self.assertEqual(results[0].status, "downloaded")
+
+    def test_pull_via_private_server_starts_pulls_with_env_and_stops(self) -> None:
+        import subprocess
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ollama_dir = Path(tmp) / "ollama"
+            stopped: list[bool] = []
+            seen_env: dict[str, str] = {}
+            seen_argv: list[str] = []
+
+            class _FakeServer:
+                port = 11439
+
+                def stop(self) -> None:
+                    stopped.append(True)
+
+            def _fake_run(
+                argv: list[str], *, timeout: float, env: dict[str, str]
+            ) -> subprocess.CompletedProcess[str]:
+                seen_argv.extend(argv)
+                seen_env.update(env)
+                return subprocess.CompletedProcess(
+                    argv, 0, stdout="success\n", stderr=""
+                )
+
+            code, detail = cd_setup_models.pull_via_private_server(
+                ollama_dir,
+                "qwen2.5vl:3b",
+                start_server=lambda _d, **_kw: _FakeServer(),  # type: ignore[arg-type, return-value]
+                run_cmd=_fake_run,
+            )
+            self.assertEqual((code, detail), (0, "success"))
+            self.assertEqual(stopped, [True])
+            self.assertEqual(seen_argv, ["ollama", "pull", "qwen2.5vl:3b"])
+            self.assertEqual(seen_env["OLLAMA_HOST"], "127.0.0.1:11439")
+            self.assertEqual(seen_env["OLLAMA_NO_CLOUD"], "1")
+            self.assertEqual(seen_env["OLLAMA_MODELS"], str(ollama_dir))
+
+            def _timeout_run(
+                argv: list[str], *, timeout: float, env: dict[str, str]
+            ) -> subprocess.CompletedProcess[str]:
+                raise subprocess.TimeoutExpired(argv, timeout)
+
+            # Also verify server is stopped even when pull raises TimeoutExpired.
+            stopped.clear()
+            with mock.patch("cs_ollama_server.start", return_value=_FakeServer()):
+                code2, detail2 = cd_setup_models.pull_via_private_server(
+                    ollama_dir,
+                    "qwen2.5vl:3b",
+                    start_server=lambda _d, **_kw: _FakeServer(),  # type: ignore[arg-type, return-value]
+                    run_cmd=_timeout_run,
+                )
+            self.assertEqual(code2, 1)
+            self.assertIn("TimeoutExpired", detail2)
+            self.assertEqual(stopped, [True])
+
+            code3, detail3 = cd_setup_models.pull_via_private_server(
+                ollama_dir,
+                "qwen2.5vl:3b",
+                start_server=lambda _d, **_kw: (_ for _ in ()).throw(
+                    OSError("no ollama")
+                ),
+                run_cmd=_fake_run,
+            )
+            self.assertEqual(code3, 1)
+            self.assertIn("could not start private Ollama server", detail3)
+
+
+if __name__ == "__main__":  # pragma: no cover - direct test execution
+    unittest.main()

@@ -44,7 +44,7 @@ folders share a parent: keep them side by side.
 
 ## API
 
-### `run_bounded(argv, *, timeout, cwd=None, env=None, stdin_text=None, kill_tree_fn=kill_tree, clock=None, hide_window=False, inherit_stderr=False, memory_limit=None, tree_observer=None)`
+### `run_bounded(argv, *, timeout, cwd=None, env=None, stdin_text=None, kill_tree_fn=kill_tree, clock=None, hide_window=False, inherit_stderr=False, memory_limit=None, tree_observer=None, cpu_observer=None)`
 
 Runs `argv` capturing text output; returns `subprocess.CompletedProcess[str]`. `argv` is a
 sequence of arguments: a `str` or `bytes` raises `TypeError` before anything is spawned, because
@@ -70,6 +70,10 @@ killed too and `MemoryWatchFailed` is raised. `tree_observer`, a `TreeObserver`,
 with how many processes that watchdog saw in the tree and the child's pid, so it needs
 `memory_limit`. See *Memory bound* below.
 
+`cpu_observer`, a `CpuObserver`, is filled in with the CPU seconds (user + sys) the child used,
+read from its reap, however the run ended. Callers that do not pass it see no change. See
+*The child's CPU time* below.
+
 `hide_window=True` starts the child with no console window on Windows (`CREATE_NO_WINDOW`, added
 to the `CREATE_SUSPENDED` every child gets there), and is ignored elsewhere. It exists for a
 caller running under `pythonw.exe`, which has no console: Windows gives a console-subsystem child
@@ -90,11 +94,11 @@ pass it only for a child whose output you trust. And a parent with no stderr of 
 such as one run by `pythonw.exe`, has none to hand on, so the child's writes there go
 nowhere.
 
-### `run_bounded_bytes(argv, *, timeout, cwd=None, env=None, stdin_bytes=None, kill_tree_fn=kill_tree, clock=None, hide_window=False, memory_limit=None, tree_observer=None)`
+### `run_bounded_bytes(argv, *, timeout, cwd=None, env=None, stdin_bytes=None, kill_tree_fn=kill_tree, clock=None, hide_window=False, memory_limit=None, tree_observer=None, cpu_observer=None)`
 
 Binary-mode sibling; returns `subprocess.CompletedProcess[bytes]`. Pass `stdin_bytes` to feed the
 child's stdin; without it the child gets `DEVNULL`, as above, and `argv`, `clock`,
-`hide_window`, `memory_limit` and `tree_observer` mean what they do there.
+`hide_window`, `memory_limit`, `tree_observer` and `cpu_observer` mean what they do there.
 Kept a separate named function rather than a `text=` switch so each has one reason to exist and
 mypy needs no `@overload`.
 
@@ -396,8 +400,9 @@ the kill's error as its cause. With `None`, no watchdog starts and nothing bound
 **It fails closed.** A read of the tree that raises (a reader error, not a process that went
 away, which reads as 0) kills the tree at once, as a breach would, and the call raises
 `MemoryWatchFailed`: also a `subprocess.SubprocessError`, a sibling of `MemoryLimitExceeded`
-rather than a kind of it, since no breach was observed. Its cause is the read error, and it
-carries `cmd`, `limit`, the captured `output`/`stdout` and `stderr`, and `kill_error` (the
+rather than a kind of it, since no breach was observed. Its cause is the read error, also its
+`read_error` field; the message names that error's type and text on one bounded line, leaving out
+any text that holds a path and escaping any character that is not printable. It also carries `cmd`, `limit`, the captured `output`/`stdout` and `stderr`, and `kill_error` (the
 kill's own error, when that kill raised too; the timeout then fires and its partial output is
 carried). A watchdog that could not read would otherwise let the child run on with no bound at
 all until the drain ended, the outcome the caller asked the bound to prevent. Should the
@@ -490,6 +495,10 @@ the run's `peak` is then the sum when the walk stopped. A walk that reads more t
 (both in `src/boundedrun_memread.py`), raises `TreeWalkOverCap`, an `OSError`, and fails the
 watch: a child forking faster than the walk could otherwise keep one read from ever ending, and
 with it the comparison to the limit. Such a run raises `MemoryWatchFailed`, its tree killed.
+The seconds raise the subclass `TreeWalkOverTime`, and then the exception's `walk_over_time` is
+true: the limit that ran out was the walk's own, which a loaded host can cause as well as a child
+forking fast, so a caller may weigh a retry. The process count sets `walk_over_count`
+instead, which is always the child's own doing. The kill does not depend on which cap it was.
 
 **The two readers do not measure the same thing.** macOS's `phys_footprint` is what Activity
 Monitor calls Memory: private memory, compressed pages included. Linux's resident set counts
@@ -514,6 +523,40 @@ each child reports for itself, through all three entry points and a breach), and
 no-kill-once-reaped check;
 `tests/test_root_unreadable.py` pins an unseen, unreaped child as a failed watch, a zombie child
 as none, and the reap race's grace.
+
+## The child's CPU time
+
+Pass a `CpuObserver()` as `cpu_observer=` to `run_bounded` or `run_bounded_bytes`, and after
+the run (returned or raised) its `seconds` is `ru_utime + ru_stime` from `os.wait4`'s rusage
+for the direct child. It exists for a caller timing a child on a loaded machine: wall time
+there is mostly waiting for a core, and the CPU seconds do not move with load.
+
+**It includes the descendants the child waited for.** Measured live on macOS
+(`tests/test_cpu_observer.py`), with a child that burns 0.3 s of CPU: alone it reported
+0.302 s; run by a child that waits for it, 0.341 s (the waiting child's own start included);
+under `nice -n 5`, 0.302 s. So a wrapper that runs the real program and waits for it (`nice`,
+`caffeinate`, `sandbox-exec`) reports the program's CPU, not its own near-zero. A descendant the
+child did *not* reap before exiting is not counted: one left running at the child's exit
+reported 0.036 s against its 0.3 s burn. POSIX defines `wait4`'s figure this way; only macOS has
+been measured.
+
+**When it stays `None`.** It is filled in at the reap, on every ending that reaps: a normal
+exit, a timeout kill, a memory-limit kill, an interrupt during the drain. It stays `None` when
+no reap happened here: a call refused before spawning, an interrupt before the drain began, a
+kill whose bounded reap expired, a child some other code reaped first (CPython's own handling,
+exit code 0, then stands), and on Windows, which has no `wait4`. `stream_bounded` takes no
+observer.
+
+**How the reap is read, and why that way.** `Popen` reaps with `os.waitpid`, which discards the
+rusage, and does so inside `communicate`, so no caller can reap first. Every POSIX `Popen.wait`
+goes through one private method, `_try_wait`; `src/boundedrun_cpu.py` shadows it on the one
+instance, only when an observer was passed, with an `os.wait4` that returns exactly what
+`waitpid` would have and keeps the rusage. No bound, kill or wait changes. `_try_wait` is
+CPython-private (present from 3.3 through 3.14); a CPython without it leaves the observer
+`None` rather than failing the run, and a test asserts the seam exists so such an interpreter
+fails the suite first. The process-wide alternative, a `RUSAGE_CHILDREN` delta around the run,
+was rejected: any other child this process reaps meanwhile (the POSIX tree kill runs one) would
+be counted as this one's.
 
 ## Measuring the bound on a clock that counts sleep
 

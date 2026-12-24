@@ -52,8 +52,11 @@ SEPARATORS = frozenset(":./-,'·")
 BLACK = (0, 0, 0)
 
 
-def _evenly(start: float, span: float, count: int) -> list[float]:
-    """`count` times spread evenly over [start, start + span), each in its slot's middle."""
+def evenly(start: float, span: float, count: int) -> list[float]:
+    """`count` times spread evenly over [start, start + span), each in its slot's middle.
+
+    The scene caption spreads its frames with this same rule.
+    """
     return [start + (i + 0.5) * span / count for i in range(count)]
 
 
@@ -78,9 +81,9 @@ def sample_times(duration: float) -> tuple[float, ...]:
         return ()
     head = min(TITLE_WINDOW_S, duration)
     half = SAMPLES // 2
-    times = _evenly(0.0, head, half)
+    times = evenly(0.0, head, half)
     if duration > head:
-        times += _evenly(head, duration - head, SAMPLES - half)
+        times += evenly(head, duration - head, SAMPLES - half)
     return tuple(sorted({s for t in times if (s := _on_step(t)) < duration}))
 
 
@@ -193,6 +196,39 @@ def _mask(image: np.ndarray, box: tuple[int, int, int, int] | None) -> np.ndarra
     return image
 
 
+def grab_frame(ffmpeg: str, clip: Path, t: float, out: Path) -> np.ndarray:
+    """The clip's frame at `t`, by the title reader's bounded grab into `out` (never over a file).
+
+    The scene caption reads its frames through this same call, so both are held to one
+    timeout and one memory bound.
+    """
+    return _grab(ffmpeg, clip, t, out)
+
+
+def mask_stamp(image: np.ndarray, box: tuple[int, int, int, int] | None) -> np.ndarray:
+    """`image` with the stamp box painted black, as the title reader masks it."""
+    return _mask(image, box)
+
+
+def failure_detail(
+    exc: Exception,
+    source: ClipSource,
+    programs: Sequence[str],
+    scratch: Path,
+    extra: Sequence[Path] = (),
+) -> str:
+    """A failed frame read's reason, naming `programs` and files but no machine folder.
+
+    The reason ships in the clip's text record, so the clip's own folder, `scratch`,
+    every folder of `extra` (the scene caption's models folder), and every machine
+    folder are cut to the names below them.
+    """
+    folders = (Path(os.path.abspath(source.path)).parent, scratch, *extra)
+    return cs_compare.failure_reason(
+        cs_names.error_text(exc), programs, (*folders, *cs_names.machine_folders())
+    )
+
+
 def _write_png(path: Path, image: np.ndarray) -> None:
     """Write `image` as a PNG at `path`, which must not exist yet."""
     ok, encoded = cv2.imencode(".png", image)
@@ -236,14 +272,8 @@ def read_titles(
             reads.append(_read_frame(source, n, t, (ffmpeg, tesseract), scratch))
     except (ProcessError, OSError) as exc:
         # A title is a nicety: a failed program or an unwritable scratch is reported on
-        # the clip, never allowed to stop the clip's copy. The reason ships in the clip's
-        # text record, so it names the programs and files, never a folder of the machine.
-        folders = (Path(os.path.abspath(source.path)).parent, scratch)
-        detail = cs_compare.failure_reason(
-            cs_names.error_text(exc),
-            (ffmpeg, tesseract),
-            (*folders, *cs_names.machine_folders()),
-        )
+        # the clip, never allowed to stop the clip's copy.
+        detail = failure_detail(exc, source, (ffmpeg, tesseract), scratch)
         return TitleRead((), "failed", detail)
     lines = keep_lines(reads)
     return TitleRead(lines, "read" if lines else "none")

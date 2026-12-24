@@ -145,10 +145,12 @@ as a visible escape:
 
 | Characters | Printed as |
 | --- | --- |
-| C0 controls U+0000–U+001F (tab and newline among them), DEL U+007F, C1 U+0080–U+009F | `\xNN`, lowercase hex (a tab is `\x09`, never `\t`) |
-| U+061C, U+200E, U+200F, U+202A–U+202E, U+2066–U+2069, U+2028, U+2029 | `\uXXXX`, lowercase hex |
+| C0 controls U+0000–U+001F (tab and newline among them), DEL U+007F, C1 U+0080–U+009F, soft hyphen U+00AD | `\xNN`, lowercase hex (a tab is `\x09`, never `\t`) |
+| U+061C, U+200B, U+200E, U+200F, U+202A–U+202E, U+2060–U+206F, U+2028, U+2029, U+FEFF | `\uXXXX`, lowercase hex |
+| Unicode tag characters U+E0000–U+E007F | `\UXXXXXXXX`, lowercase hex |
 
-Every other character (accents, CJK, emoji, and a lone surrogate) comes back unchanged,
+Every other character (accents, CJK, emoji, U+200C/U+200D joiners, and a lone surrogate)
+comes back unchanged,
 and a backslash is not escaped, so the result is a fixed point. The two functions therefore
 compose rather than overlap: a message quoting a name from disk on a strict stream can need
 both, `printable(spell_unsafe(text))`. The set is kept private; nothing outside the module
@@ -221,30 +223,50 @@ expression accepts the library either in a `utilities/` folder or directly in an
 folder, so it works wherever the copy was placed:
 
 ```python
+import os
+import stat
+import sys
+from itertools import takewhile
+from pathlib import Path
+
 # Resolve the shared UTF-8 stdio policy library by searching upward from this file: the nearest
 # ancestor holding it under a utilities/ folder or as stdio_utf8/ wins. See stdio_utf8.md there.
+# Stop before POSIX world-writable dirs and after a .git checkout boundary.
+_PARENTS = list(
+    takewhile(
+        lambda d: os.name != "posix" or not (d.stat().st_mode & stat.S_IWOTH),
+        Path(__file__).resolve().parents,
+    )
+)
+_GIT_STOP = next(
+    (i + 1 for i, d in enumerate(_PARENTS) if (d / ".git").exists()), len(_PARENTS)
+)
 sys.path += [
     str(folder)
-    for ancestor in Path(__file__).resolve().parents
+    for ancestor in _PARENTS[:_GIT_STOP]
     for folder in (ancestor / "utilities" / "stdio_utf8", ancestor / "stdio_utf8")
     if (folder / "stdio_utf8.py").is_file()
+    and not (folder / "stdio_utf8.py").is_symlink()
 ][:1]
 
 import stdio_utf8
 ```
 
-Three deliberate details:
+Four deliberate details:
 
-- **Only the nearest match joins, and it joins at the end.** The search walks every ancestor up
-  to the filesystem root, so it also matches a same-named folder *above* the tree: a shared
-  temporary directory, or an enclosing checkout. `Path.parents` is ordered nearest-first, so
-  `[:1]` keeps the copy closest to the tool and drops every farther one. Appending rather than
-  prepending covers the case the slice cannot: when a planted folder is the *only* match, it can
-  supply the library the tool asked for, but the standard library and the tool's own modules stay
-  ahead of it, so nothing else in it is ever imported. The earlier form prepended every match,
-  and a `json.py` planted beside a farther copy ran in place of the standard library's.
-  `TestPortableBootstrapResolution` in `tests/test_bootstrap.py` pins the two halves separately,
-  because either one alone passes a test that plants a decoy above a real copy.
+- **Bounded at `.git` and POSIX world-writable directories.** The walk stops before any
+  world-writable directory (`stat.S_IWOTH`, such as `/tmp`) and after the nearest `.git`
+  checkout root, so a decoy planted in a shared temporary directory or outside the
+  repository is never searched.
+- **Only the nearest match joins, and it joins at the end.** Within the bounded ancestors,
+  `Path.parents` is ordered nearest-first, so `[:1]` keeps the copy closest to the tool
+  and drops every farther one. Appending rather than prepending covers the case where a
+  planted folder sits inside the same unbounded tree (no `.git` yet): it can supply the
+  library the tool asked for, while the standard library and the tool's own modules stay
+  ahead of it, so nothing else in it is ever imported. The earlier form prepended every
+  match, and a `json.py` planted beside a farther copy ran in place of the standard
+  library's. `TestPortableBootstrapResolution` in `tests/test_bootstrap.py` pins these
+  properties separately.
 - **A comprehension, not a loop with a `break`.** The loop form leaves a branch that only ever
   resolves one way per run, a partial branch a branch-coverage run would flag at every adopting
   site. The comprehension runs at import and naturally exercises both outcomes (most ancestors
@@ -260,14 +282,24 @@ work. The `[:1]` moves inside, one slice per name, because a single slice over t
 would keep only the first library found:
 
 ```python
+_PARENTS = list(
+    takewhile(
+        lambda d: os.name != "posix" or not (d.stat().st_mode & stat.S_IWOTH),
+        Path(__file__).resolve().parents,
+    )
+)
+_GIT_STOP = next(
+    (i + 1 for i, d in enumerate(_PARENTS) if (d / ".git").exists()), len(_PARENTS)
+)
 sys.path += [
     nearest
     for name in ("stdio_utf8", "other_library")
     for nearest in [
         str(folder)
-        for ancestor in Path(__file__).resolve().parents
+        for ancestor in _PARENTS[:_GIT_STOP]
         for folder in (ancestor / "utilities" / name, ancestor / name)
         if (folder / f"{name}.py").is_file()
+        and not (folder / f"{name}.py").is_symlink()
     ][:1]
 ]
 ```

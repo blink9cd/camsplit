@@ -16,6 +16,7 @@ import json
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from typing import ClassVar
@@ -166,6 +167,32 @@ class CleanAudioLiveTests(unittest.TestCase):
                 "bitrate": cs_clean.AUDIO_BITRATE,
             },
         )
+
+
+@unittest.skipUnless(HAS_TOOLS, "ffmpeg and ffprobe are needed for a live clean")
+class SaturatedAudioLiveTests(unittest.TestCase):
+    """Heavily saturated audio finishes cleanly within a tight wall-clock bound."""
+
+    def test_saturated_audio_cleans_within_bound(self) -> None:
+        tmp = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        clips = tmp / "work" / "tape" / "run-01" / "clips"
+        clips.mkdir(parents=True)
+        clip = clips / "saturated.mp4"
+        # Full-scale clipped tone (~70% saturated): unbounded adeclip stalls here.
+        _ffmpeg(
+            "-f", "lavfi", "-i", f"testsrc2=size={W}x{H}:rate=30:duration=2",
+            "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000:duration=2",
+            "-af", "volume=18dB,aformat=sample_fmts=s16",
+            "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "192k", cs_proc.ffmpeg_file(clip),
+        )  # fmt: skip
+        started = time.monotonic()
+        code, out, err = _cli_case.run_main(
+            ["clean", "--clips-dir", str(clips), "--audio"]
+        )
+        elapsed = time.monotonic() - started
+        self.assertEqual(code, 0, f"{out}\n{err}")
+        self.assertLess(elapsed, 15.0, f"saturated audio took {elapsed:.2f}s")
 
 
 if __name__ == "__main__":

@@ -21,12 +21,17 @@ from typing import TYPE_CHECKING, Final, TypedDict
 
 import cs_analyze
 import cs_area
+import cs_clip_txt
 import cs_cut
+import cs_discover
 import cs_evaluate
+import cs_names
 import cs_plan
 import cs_proc
+import cs_progress
 import cs_recipe
 import cs_replan
+import cs_resume
 import cs_synth
 import cs_synth_write
 from cs_decide import DecideConfig
@@ -236,10 +241,11 @@ def add_command[P: argparse.ArgumentParser](
     )
 
 
-#: One tape's work, given the tape, its work folder, the settings, and the stages: the
-#: folder it produced and how many clips its plan holds.
+#: One tape's work, given the tape, its work folder, settings, stages, and optional slug:
+#: returns the folder it produced and how many clips its plan holds.
 type TapeStep = Callable[
-    [Path, Path, cs_analyze.AnalyzeSettings, cs_analyze.Stages], tuple[Path, int]
+    [Path, Path, cs_analyze.AnalyzeSettings, cs_analyze.Stages, str | None],
+    tuple[Path, int],
 ]
 
 
@@ -261,6 +267,7 @@ def settings_from(args: argparse.Namespace) -> cs_analyze.AnalyzeSettings:
         cut_detector=args.cut_detector,
         cut_threshold=args.cut_threshold,
         cut_pair_threshold=args.cut_pair_threshold,
+        keep_clock_scratch=bool(getattr(args, "keep_clock_scratch", False)),
     )
 
 
@@ -282,6 +289,11 @@ def encode_from(args: argparse.Namespace) -> cs_cut.EncodeSettings:
     return _config_from(cs_cut.EncodeSettings, args, ENCODE_DEST)
 
 
+def _safe(value: object) -> str:
+    """`value` with control, format, line-separator, and surrogate characters escaped."""
+    return cs_clip_txt.escape_controls(cs_names.printable(str(value)))
+
+
 def dispatch(args: argparse.Namespace) -> int:
     """Run the parsed command: its cross-option check, then its handler.
 
@@ -295,7 +307,7 @@ def dispatch(args: argparse.Namespace) -> int:
     try:
         code: int = args.handler(args)
     except CamsplitError as exc:
-        print(f"camsplit: {exc}", file=sys.stderr)
+        print(f"camsplit: {_safe(exc)}", file=sys.stderr)
         return exc.exit_code
     return code
 
@@ -304,15 +316,6 @@ def _require(tools: Sequence[str]) -> None:
     """Look every program up on PATH; MissingToolError names the first one missing."""
     for tool in tools:
         cs_proc.require_tool(tool)
-
-
-def _work_roots(inputs: Sequence[Path], explicit: Path | None) -> list[Path]:
-    """Each input's work folder, all checked before any tape is read: camsplit writes only there."""
-    roots = [cs_area.work_root(tape, explicit) for tape in inputs]
-    for root in roots:
-        cs_area.refuse_a_file_as_work(root)
-        cs_area.check_output_allowed(root, inputs)
-    return roots
 
 
 def _report_one(tape: Path, step: Callable[[], tuple[Path, int]]) -> bool:
@@ -324,9 +327,9 @@ def _report_one(tape: Path, step: Callable[[], tuple[Path, int]]) -> bool:
     try:
         out, clips = step()
     except CamsplitError as exc:
-        print(f"FAIL {tape}: {exc}", file=sys.stdout)
+        print(f"FAIL {_safe(tape)}: {_safe(exc)}", file=sys.stdout)
         return False
-    print(f"OK {tape} -> {out} ({clips} clips)", file=sys.stdout)
+    print(f"OK {_safe(tape)} -> {_safe(out)} ({clips} clips)", file=sys.stdout)
     return True
 
 
@@ -335,16 +338,18 @@ def _clip_count(run: Path) -> int:
     return len(cs_plan.load_plan(run / cs_analyze.PLAN_NAME).clips)
 
 
-def _each_tape(args: argparse.Namespace, step: TapeStep) -> int:
-    """Check the work folders, then run `step` on each tape; 0 if all passed, else 1."""
-    roots = _work_roots(args.input, args.work)
+def _each_tape(args: argparse.Namespace, step: TapeStep, *, need_cut: bool = False) -> int:  # fmt: skip
+    """Discover tapes, check work folders, then run `step` on each; 0 if all passed, else 1."""
+    items = cs_discover.collect_tapes(args.input, args.input_dir, recursive=args.recursive)  # fmt: skip
+    roots = cs_discover.work_roots_for(items, args.input_dir, args.work)
     settings = settings_from(args)
     stages = cs_analyze.default_stages(settings)
-    passed = [
-        _report_one(tape, functools.partial(step, tape, root, settings, stages))
-        for tape, root in zip(args.input, roots, strict=True)
-    ]
-    return 0 if all(passed) else 1
+    pairs = [(i.path, i.slug, r) for i, r in zip(items, roots, strict=True)]
+
+    def _go(t: Path, r: Path, s: str) -> bool:
+        return _report_one(t, functools.partial(step, t, r, settings, stages, s))
+
+    return cs_resume.run_batch(pairs, resume=bool(getattr(args, "resume", False)), need_cut=need_cut, run_one=_go, safe=_safe)  # fmt: skip
 
 
 def _analyze_one(
@@ -352,13 +357,16 @@ def _analyze_one(
     work: Path,
     settings: cs_analyze.AnalyzeSettings,
     stages: cs_analyze.Stages,
+    slug: str | None = None,
     *,
     tool_version: str,
+    progress: cs_progress.Announce = cs_progress.silent,
 ) -> tuple[Path, int]:
-    """Analyze one tape; return its run folder and its plan's clip count."""
+    """Analyze one tape, announcing its steps; return its run folder and clip count."""
     run = cs_analyze.analyze_tape(
-        tape, work, settings, stages, tool_version=tool_version
-    )
+        tape, work, settings, stages, tool_version=tool_version,
+        progress=progress, slug=slug,
+    )  # fmt: skip
     return run, _clip_count(run)
 
 
@@ -367,12 +375,19 @@ def _split_one(
     work: Path,
     settings: cs_analyze.AnalyzeSettings,
     stages: cs_analyze.Stages,
+    slug: str | None = None,
     *,
     tool_version: str,
     enc: cs_cut.EncodeSettings,
+    progress: Callable[[], cs_progress.Announce],
 ) -> tuple[Path, int]:
     """Analyze one tape, then cut it by the new plan; return its clips folder and count."""
-    run, count = _analyze_one(tape, work, settings, stages, tool_version=tool_version)
+    announce = progress()
+    run, count = _analyze_one(
+        tape, work, settings, stages, slug,
+        tool_version=tool_version, progress=announce,
+    )  # fmt: skip
+    announce()
     return cs_cut.cut_tape(tape, run / cs_analyze.PLAN_NAME, enc), count
 
 
@@ -390,13 +405,19 @@ def run_split(args: argparse.Namespace, *, tool_version: str) -> int:
     """Handle `split`: analyze each tape, then cut it by the plan just written.
 
     The exit codes and the per-tape lines are analyze's; an OK line names the clips
-    folder rather than the run folder.
+    folder rather than the run folder. With --progress-lines each tape gets a fresh
+    counter, so its steps print as `tape: step <n> of 8` before its own line.
     """
     _require(ANALYZE_TOOLS)
+    counter = functools.partial(
+        cs_progress.step_counter, "tape", "step", cs_progress.SPLIT_STEPS,
+        cs_progress.print_flushed,
+    )  # fmt: skip
+    progress = counter if args.progress_lines else lambda: cs_progress.silent
     step = functools.partial(
-        _split_one, tool_version=tool_version, enc=encode_from(args)
+        _split_one, tool_version=tool_version, enc=encode_from(args), progress=progress
     )
-    return _each_tape(args, step)
+    return _each_tape(args, step, need_cut=True)
 
 
 def run_replan(args: argparse.Namespace, *, tool_version: str) -> int:

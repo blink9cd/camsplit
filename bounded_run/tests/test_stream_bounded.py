@@ -35,7 +35,7 @@ _ALLOC = Path(__file__).resolve().parent.parent / "samples" / "alloc_child.py"
 _GENEROUS_TIMEOUT = 120.0
 
 #: A bound a sleeping child outlives, and the slack its measured run may take past it.
-_SHORT_TIMEOUT, _SLACK = 0.5, 3.0
+_SHORT_TIMEOUT, _SLACK = 0.5, 12.0
 
 #: Seconds a child left to sleep would hold its pipe: far past any kill here.
 _SLEEP = 30

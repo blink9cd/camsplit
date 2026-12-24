@@ -20,6 +20,8 @@ here loads a library.
 from __future__ import annotations
 
 import ctypes
+import ntpath
+import os
 
 
 class _ThreadEntry32(ctypes.Structure):
@@ -86,3 +88,13 @@ _KERNEL32_SIGNATURES = (
     ("TerminateJobObject", _BOOL, (_HANDLE, ctypes.c_uint32)),
     ("CloseHandle", _BOOL, (_HANDLE,)),
 )
+
+
+def taskkill_bin() -> str:
+    r"""Pin ``%SystemRoot%\System32\taskkill.exe`` when present, else ``"taskkill"``."""
+    root = os.environ.get("SystemRoot")
+    if root:
+        candidate = ntpath.join(root, "System32", "taskkill.exe")
+        if os.path.isfile(candidate):
+            return candidate
+    return "taskkill"

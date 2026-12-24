@@ -1,15 +1,17 @@
 """The orchestrator suites' shared case: categorize run with its reads replaced.
 
-`FakeReads` stands in for read_titles and transcribe, noting each call's scratch folder;
+`FakeReads` stands in for read_titles, describe, transcribe, and the scene service,
+noting each read's scratch folder;
 `OrchestratorCase` runs categorize over `_categorize_fixtures`' area with them. Neither
 holds tests.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -20,8 +22,10 @@ import _categorize_fixtures as fx  # noqa: E402 - import follows the sys.path bo
 import cs_categorize  # noqa: E402 - same bootstrap
 from cs_categorize import Request, Seams  # noqa: E402 - same bootstrap
 from cs_categorize_record import Settings  # noqa: E402 - same bootstrap
+from cs_categorize_tools import SceneJob  # noqa: E402 - same bootstrap
 from cs_categorize_types import (  # noqa: E402 - same bootstrap
     ClipSource,
+    Scene,
     TitleRead,
     Transcript,
 )
@@ -30,14 +34,23 @@ DATED = PurePosixPath("by_year/1997/1997-06-14_1541_family_clip01.mp4")
 UNDATED = PurePosixPath("undated/family_clip02.mp4")
 TITLE = TitleRead(("HAPPY BIRTHDAY",), "read")
 SPEECH = Transcript("blow out the candles", "made")
+SCENE = Scene("A child blows out candles on a cake.", "made", model="qwen2.5vl:3b")
 
 
 class FakeReads:
-    """Stand-ins for read_titles and transcribe that note each call's scratch folder."""
+    """Stand-ins for the reads and the scene service that note each read's scratch folder."""
 
     def __init__(self) -> None:
         self.title: TitleRead = TITLE
         self.speech: Transcript = SPEECH
+        self.scene: Scene = SCENE
+        self.scene_job = SceneJob(4242, "qwen2.5vl:3b", None)
+        self.refuse: Exception | None = None
+        self.stop_error: Exception | None = None
+        self.described: list[Path] = []
+        self.described_hidden: list[tuple[Path, ...]] = []
+        self.opened: list[Settings] = []
+        self.closed = 0
         self.scratches: list[Path] = []
         self.scratch_was_empty: list[bool] = []
         self.transcribed: list[Path] = []
@@ -69,8 +82,38 @@ class FakeReads:
         self.transcribed.append(clip)
         return self.speech
 
+    def describe(
+        self, source: ClipSource, *, ffmpeg: str, port: int, model: str, scratch: Path,
+        hidden: Sequence[Path] = (),
+    ) -> Scene:  # fmt: skip
+        """Note the call and the folders it hides; return the canned caption."""
+        self._note(scratch)
+        self.described.append(source.path)
+        self.described_hidden.append(tuple(hidden))
+        return self.scene
+
+    @contextlib.contextmanager
+    def open_scene(self, settings: Settings) -> Iterator[SceneJob]:
+        """Note the open; raise `refuse` if set, else yield `scene_job` until the run ends.
+
+        A run that ends cleanly then raises `stop_error` if set, as a server that cannot
+        be stopped does.
+        """
+        self.opened.append(settings)
+        if self.refuse is not None:
+            raise self.refuse
+        try:
+            yield self.scene_job
+        finally:
+            self.closed += 1
+        if self.stop_error is not None:
+            raise self.stop_error
+
     def seams(self) -> Seams:
-        return Seams(read_titles=self.read_titles, transcribe=self.transcribe)
+        return Seams(
+            read_titles=self.read_titles, transcribe=self.transcribe,
+            describe=self.describe, open_scene=self.open_scene,
+        )  # fmt: skip
 
 
 class OrchestratorCase(fx.CategorizeCase):

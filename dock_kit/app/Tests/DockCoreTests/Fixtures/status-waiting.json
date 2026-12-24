@@ -1,0 +1,22 @@
+{
+  "format": 1,
+  "name": "example-tool",
+  "display_name": "Example Tool",
+  "help_line": "Drop a folder on the icon to process it.",
+  "state_dir": "/state/example-tool-dock",
+  "history_file": "/state/example-tool-dock/history.jsonl",
+  "notifications_file": "/state/example-tool-dock/app-notifications.json",
+  "draining": false,
+  "waiting": [
+    {"job_id": "00000001765180000000-3fa2c91e", "item": "/music/Paper Lanterns", "action": "run"},
+    {"job_id": "00000001765180000001-0b1c2d3e", "item": "/music/Quiet Harbor", "action": "sync"}
+  ],
+  "running": null,
+  "history": [],
+  "skipped_history_lines": 0,
+  "actions": [
+    {"name": "run", "label": "Process", "confirm": null, "offer_when": null}
+  ],
+  "tracks": null,
+  "a_key_from_a_later_kit": {"ignored": true}
+}

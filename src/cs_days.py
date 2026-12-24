@@ -1,6 +1,7 @@
 """The date stamp's part in the boundary rules: which days to trust, and what a change in one means.
 
-Pure: no IO, no clock, no randomness. A day is a `ClockReading.day`, set whether or not a
+Pure except for `filter_plausible_years` reading `date.today().year` when `max_year == 0`;
+no IO or randomness. A day is a `ClockReading.day`, set whether or not a
 clock parsed with it, so a camera that shows only the date still gives the rules a day.
 `cs_decide` calls these; they read its config through `DayConfig`, so this module need
 not import it back.
@@ -47,6 +48,29 @@ def _day(reading: ClockReading) -> date:
     if reading.day is None:
         raise ValueError(f"clock reading at {reading.t} s has no parsed day")
     return reading.day
+
+
+def filter_plausible_years(
+    readings: Sequence[ClockReading], min_year: int, max_year: int
+) -> tuple[ClockReading, ...]:
+    """Drop readings whose parsed year falls outside `[min_year, max_year]`.
+
+    `min_year <= 0` disables the lower bound; `max_year == 0` uses the current year
+    and `max_year < 0` disables the upper bound. Unparsed readings pass through.
+    """
+    ceiling = date.today().year if max_year == 0 else max_year
+    kept: list[ClockReading] = []
+    for reading in readings:
+        parsed = reading.stamp.date() if reading.stamp is not None else reading.day
+        if parsed is None:
+            kept.append(reading)
+            continue
+        if min_year > 0 and parsed.year < min_year:
+            continue
+        if ceiling > 0 and parsed.year > ceiling:
+            continue
+        kept.append(reading)
+    return tuple(kept)
 
 
 # fuzz-target

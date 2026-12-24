@@ -1,0 +1,16 @@
+{
+  "//": "Type-checking config for the TypeScript compiler (tsc). The modules are served verbatim with no build step, so checkJs verifies the types their JSDoc claims. include names only the page's code; the .mjs suites import node builtins.",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "lib": ["es2022", "dom", "dom.iterable"],
+    "strict": true,
+    "noImplicitAny": false
+  },
+  "include": ["js/**/*.js"],
+  "exclude": ["node_modules"]
+}

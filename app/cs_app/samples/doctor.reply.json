@@ -1,0 +1,18 @@
+{
+  "exit": 0,
+  "report": "[OK] ffmpeg: /usr/bin/ffmpeg\ndoctor: 1 ok · 0 warn · 0 fail\n",
+  "result": {
+    "checks": [
+      {
+        "detail": "/usr/bin/ffmpeg",
+        "fix_action": null,
+        "id": "bin-ffmpeg",
+        "label": "ffmpeg",
+        "status": "ok"
+      }
+    ],
+    "ok": true
+  },
+  "schema": 1,
+  "warnings": []
+}

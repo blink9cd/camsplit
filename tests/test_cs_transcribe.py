@@ -104,6 +104,57 @@ class CheckModelsTests(unittest.TestCase):
             cs_transcribe.check_models(self.model, self.vad)
 
 
+class MissingModelTests(unittest.TestCase):
+    """Why no transcript can be made for want of a model, in words a record may hold."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.model = self.tmp / "model.bin"
+        self.vad = self.tmp / "vad.bin"
+        self.model.write_bytes(b"m")
+        self.vad.write_bytes(b"v")
+
+    def test_both_models_present_is_no_reason(self) -> None:
+        self.assertIsNone(cs_transcribe.missing_model(self.model, self.vad))
+
+    def test_a_missing_model_is_named_with_where_it_goes(self) -> None:
+        self.model.unlink()
+        self.assertEqual(
+            cs_transcribe.missing_model(self.model, self.vad),
+            "no Whisper model: model.bin was not found; link it into camsplit's "
+            "models folder, which categorize --help names, or name a copy with "
+            "--whisper-model",
+        )
+
+    def test_a_missing_vad_model_names_its_own_option(self) -> None:
+        self.vad.unlink()
+        reason = cs_transcribe.missing_model(self.model, self.vad)
+        self.assertEqual(
+            reason,
+            "no voice activity model: vad.bin was not found; link it into camsplit's "
+            "models folder, which categorize --help names, or name a copy with "
+            "--vad-model",
+        )
+
+    def test_the_whisper_model_is_named_first(self) -> None:
+        self.model.unlink()
+        self.vad.unlink()
+        reason = cs_transcribe.missing_model(self.model, self.vad)
+        self.assertIn("--whisper-model", reason or "")
+        self.assertNotIn("--vad-model", reason or "")
+
+    def test_a_reason_names_no_folder(self) -> None:
+        self.model.unlink()
+        reason = cs_transcribe.missing_model(self.model, self.vad)
+        self.assertNotIn(str(self.tmp), reason or "")
+
+    def test_no_whisper_cli_says_what_is_missing(self) -> None:
+        self.assertEqual(
+            cs_transcribe.NO_WHISPER,
+            "Whisper is not installed: whisper-cli was not found on PATH",
+        )
+
+
 class WhisperTimeoutTests(unittest.TestCase):
     def test_zero_length_gets_the_floor(self) -> None:
         self.assertEqual(

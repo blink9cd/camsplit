@@ -1,0 +1,27 @@
+{
+  "schema": 1,
+  "run_id": "run-9",
+  "state": "complete",
+  "tracks": [
+    {"path": "01 Morning Ferry.mp3", "undone": false,
+     "after": {"status": "written", "source": "provider-a", "kind": "synced",
+               "check": {"flags": []}}},
+    {"path": "02 Salt and Cedar.mp3", "undone": false,
+     "after": {"status": "unchanged", "source": null, "kind": "plain",
+               "check": {"flags": []}}},
+    {"path": "03 Copper Kettle.mp3", "undone": false,
+     "after": {"status": "written", "source": "provider-b", "kind": "plain",
+               "check": {"flags": ["short"]}}},
+    {"path": "04 Window Seat.mp3", "undone": false,
+     "after": {"status": "kept existing", "source": "file", "kind": 2,
+               "check": {"flags": []}}},
+    {"path": "05 Long Way Round.mp3", "undone": false, "after": null},
+    {"undone": false,
+     "after": {"status": "not found", "source": ["odd"], "kind": true,
+               "check": {"flags": []}}},
+    {"path": "07 Last Light.mp3", "undone": false,
+     "after": {"status": 7, "source": "provider-a", "kind": 1.5,
+               "check": {"flags": []}}},
+    "not a track"
+  ]
+}

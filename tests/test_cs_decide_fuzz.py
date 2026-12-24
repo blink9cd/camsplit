@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile before any @given
 import cs_days  # noqa: E402 - import follows the sys.path bootstrap above
+import cs_hold_gate  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_pair_rule  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_snap  # noqa: E402 - import follows the sys.path bootstrap above
 from cs_decide import (  # noqa: E402 - import follows the sys.path bootstrap above
@@ -163,11 +164,13 @@ class DecideProperties(unittest.TestCase):
             self.assertLessEqual(end_a, start_b)
         for start, end in spans:
             self.assertTrue(0.0 <= start < end <= sig.duration)
-        # Snow gaps are rejected only as stamp-read picture.
+        # Fades, stamp-read snow, and held-picture gaps stay inside their clip.
         faded = {
             r.t
             for r in result.rejected
-            if r.reason.startswith(("black gap", "snow gap"))
+            if r.reason.startswith(
+                ("black gap", "snow gap", cs_hold_gate.REASON_GAP_HELD)
+            )
         }
         for run in junk_runs(sig.junk, sig.step):
             # A fade the clock ticked on through, or stamp-read snow, stays in its clip.

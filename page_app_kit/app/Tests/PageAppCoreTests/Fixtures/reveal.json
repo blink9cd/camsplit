@@ -1,0 +1,7 @@
+{
+  "id": "r-21",
+  "action": "reveal",
+  "request": {
+    "path": "/path/My Crossword"
+  }
+}

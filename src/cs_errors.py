@@ -37,3 +37,7 @@ class ProcessError(CamsplitError):
     """Raised when a program camsplit runs fails, exits nonzero, or times out."""
 
     exit_code = 1
+
+
+class ServiceError(ProcessError):
+    """Raised when the local Ollama server does not answer, or answers unexpectedly."""

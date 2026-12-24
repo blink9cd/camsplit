@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Literal, NamedTuple
 
-JunkKind = Literal["snow", "blue", "black", "unstable"]
+JunkKind = Literal["snow", "blue", "black", "gray", "unstable"]
 # `cut+date` and `date` are a date-only stamp's counterparts of `cut+clock` and `clock`:
 # the day changed across a cut, or with no cut to explain it.
 BoundaryKind = Literal["gap", "cut+clock", "cut+date", "cut", "clock", "date"]
@@ -105,7 +105,9 @@ class FrameScores(NamedTuple):
     `hold` is how far the picture holds through each frame (`cs_hold`, NaN where unknown),
     or None for scores recorded without it. `motion` is each frame's flow-compensated step
     residual (`cs_motion_flow`), measured only at the `pairs` rule's candidates and NaN
-    elsewhere, or None for scores recorded without it.
+    elsewhere, or None for scores recorded without it. `audio_step` is each candidate cut
+    frame's 24-band log-STFT cosine distance (`cs_audio_step`, NaN elsewhere), or None for
+    scores recorded without it.
     """
 
     scores: tuple[float, ...]
@@ -113,6 +115,7 @@ class FrameScores(NamedTuple):
     seconds: tuple[float, ...]
     hold: tuple[float, ...] | None = None
     motion: tuple[float, ...] | None = None
+    audio_step: tuple[float, ...] | None = None
 
 
 @dataclass(frozen=True)

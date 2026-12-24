@@ -18,6 +18,7 @@ import cs_categorize_record
 import cs_clip_txt
 import cs_commands
 import cs_names
+import cs_progress
 from cs_categorize import Request
 from cs_categorize_record import ClipRecord, Settings
 
@@ -27,19 +28,25 @@ DESCRIPTION = (
     "that is implausible, and copy each clip into a new WORK/categorized/run-NN folder, "
     "under by_year/ when its date is trusted and undated/ when any flag is raised. A "
     "text file beside each copy holds the stamp's reading, any title overlay read from "
-    "its frames, and a local Whisper transcript. The clips folders and every file beside "
-    "their plans are only read."
+    "its frames, a local Ollama scene caption, and a local Whisper transcript. The clips "
+    "folders and every file beside their plans are only read."
 )
 EPILOG = (
-    "Prerequisites: ffmpeg and tesseract on PATH, and whisper-cli with both model files "
-    "unless --no-transcript is given; categorize exits 2 naming a missing one before any "
-    "clip is read. Exits 1 when any clip failed or an input changed during the run."
+    "Prerequisites: ffmpeg and tesseract on PATH. The transcript needs whisper-cli and "
+    "both model files, and the scene caption needs Ollama on PATH and the caption model "
+    "in the Ollama models folder. Without --transcript or --scene each is made when "
+    "installed and otherwise left out, its reason in each text record; the --no- forms "
+    "turn each off. categorize exits 2 naming a missing program, or one a --transcript "
+    "or --scene requires, before any clip is read. Exits 1 when any clip failed or an "
+    "input changed during the run."
 )
-MODELS_HELP = "camsplit never downloads one: name an existing file, or link it there"
+MODELS_HELP = "categorize never downloads one: name an existing file, or link it there"
 #: The --language value that has Whisper detect the language itself.
 AUTO_LANGUAGE = "auto"
 #: A language code Whisper is told: two or three lowercase ASCII letters.
 LANGUAGE_CODE = re.compile(r"[a-z]{2,3}")
+#: A name Ollama could hold: a letter or digit, then letters, digits, and . _ : / -.
+CAPTION_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,199}")
 
 
 def language_code(text: str) -> str:
@@ -49,6 +56,16 @@ def language_code(text: str) -> str:
     raise argparse.ArgumentTypeError(
         f"must be {AUTO_LANGUAGE} or two or three lowercase letters, not {text!r}"
     )
+
+
+def model_name(text: str) -> str:
+    """`text` when it could name an Ollama model; argparse's type error otherwise."""
+    if not CAPTION_MODEL.fullmatch(text):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a model name: a letter or digit, then letters, digits, "
+            "and . _ : / -, at most 200 characters"
+        )
+    return text
 
 
 def register[P: argparse.ArgumentParser](
@@ -79,6 +96,7 @@ def register[P: argparse.ArgumentParser](
         "ancestor named work",
     )  # fmt: skip
     _add_judging_options(command)
+    cs_progress.add_option(command)
     command.set_defaults(
         handler=functools.partial(run_categorize, tool_version=tool_version)
     )
@@ -97,8 +115,23 @@ def _add_judging_options(command: argparse.ArgumentParser) -> None:
         help="hard-link each clip instead of copying it (one volume only; never edit "
         "a linked clip in place, since that edits the original)",
     )  # fmt: skip
-    command.add_argument(
-        "--no-transcript", action="store_true",
+    _add_transcript_options(command)
+    _add_scene_options(command)
+
+
+def _add_transcript_options(command: argparse.ArgumentParser) -> None:
+    """The options deciding whether each clip gets a transcript, and from which models."""
+    need = command.add_mutually_exclusive_group()
+    need.add_argument(
+        "--transcript", dest="transcript", action="store_const", const="require",
+        default="auto",
+        help="require the transcript: exit 2 when whisper-cli or a model file is "
+        "missing; with neither this nor --no-transcript, it is made when both are "
+        "installed and skipped, its reason in each text record, when they are not",
+    )  # fmt: skip
+    need.add_argument(
+        "--no-transcript", dest="transcript", action="store_const", const="off",
+        default="auto",
         help="make no transcript, so whisper-cli and its models are not needed",
     )  # fmt: skip
     command.add_argument(
@@ -117,6 +150,34 @@ def _add_judging_options(command: argparse.ArgumentParser) -> None:
         default=cs_categorize_record.DEFAULT_LANGUAGE,
         help="the spoken language Whisper is told, as two or three lowercase letters; "
         f"{AUTO_LANGUAGE} detects it",
+    )  # fmt: skip
+
+
+def _add_scene_options(command: argparse.ArgumentParser) -> None:
+    """The options deciding whether each clip gets a scene caption, and from which model."""
+    need = command.add_mutually_exclusive_group()
+    need.add_argument(
+        "--scene", dest="scene", action="store_const", const="require",
+        default="auto",
+        help="require the scene caption: exit 2 when Ollama, its models folder, or the "
+        "model is missing; with neither this nor --no-scene, it is made when they are "
+        "installed and left out, its reason in each text record, when they are not",
+    )  # fmt: skip
+    need.add_argument(
+        "--no-scene", dest="scene", action="store_const", const="off", default="auto",
+        help="make no scene caption, so Ollama and its model are not needed",
+    )  # fmt: skip
+    command.add_argument(
+        "--caption-model", type=model_name, metavar="NAME",
+        default=cs_categorize_record.DEFAULT_CAPTION_MODEL,
+        help="the local Ollama vision model that captions each clip; a model Ollama "
+        "runs on its hosted service is refused",
+    )  # fmt: skip
+    command.add_argument(
+        "--ollama-models", type=Path, metavar="DIR",
+        default=cs_categorize_record.default_ollama_models(),
+        help="the folder of Ollama models camsplit's own Ollama server reads; link "
+        "it to the folder your models are in",
     )  # fmt: skip
 
 
@@ -144,26 +205,36 @@ def _print_line(record: ClipRecord) -> None:
     print(clip_line(record), file=sys.stdout, flush=True)
 
 
+def _print_progress(n: int, total: int) -> None:
+    """Print `clips: clip <n> of <total>` as a clip starts, flushed, for a progress bar."""
+    cs_progress.print_flushed(cs_progress.clip_line(n, total))
+
+
 def run_categorize(args: argparse.Namespace, *, tool_version: str) -> int:
     """Handle `categorize`: run it, printing each clip's line as it is done, then the total.
 
+    With --progress-lines each clip's line is preceded by its `clips: clip <n> of <N>`.
     Returns 0 when every clip passed and 1 when any failed; a usage problem, a missing
     program or model, or an unreadable input raises before any write.
     """
     settings = Settings(
         min_confidence=args.min_confidence,
         link=args.link,
-        transcript=not args.no_transcript,
+        transcript=args.transcript,
         whisper_model=args.whisper_model,
         vad_model=args.vad_model,
         language=args.language,
+        scene=args.scene,
+        caption_model=args.caption_model,
+        ollama_models=args.ollama_models,
     )
     request = Request(
         clips_dirs=tuple(args.clips_dir), plan=args.plan, splits=args.splits,
         work=args.work, settings=settings,
     )  # fmt: skip
+    on_clip = _print_progress if args.progress_lines else None
     outcome = cs_categorize.categorize(
-        request, tool_version=tool_version, report=_print_line
+        request, tool_version=tool_version, report=_print_line, on_clip=on_clip
     )
     passed = sum(record.ok for record in outcome.records)
     failed = len(outcome.records) - passed

@@ -1,0 +1,8 @@
+manifest OK: sample-page
+display name: Sample Page
+bundle id: local.pageappkit.sample-page
+installs to: ~/Applications/Sample Page.app
+document: folder, new title "New Sample"
+python floor: 3.12
+actions:
+  echo: timeout 30s, not cancelable

@@ -128,7 +128,7 @@ class ScratchReadTests(OddFolderCase):
         ):
             reason = self.run_on(clips).records[0].reason
         left = f"scratch not removed: [Errno 16] Resource busy: '{source.name}'"
-        self.assertEqual(reason, f"{left}; {left}")
+        self.assertEqual(reason, "; ".join([left] * 3))
 
 
 if __name__ == "__main__":

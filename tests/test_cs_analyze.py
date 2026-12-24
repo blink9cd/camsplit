@@ -204,9 +204,12 @@ class AnalyzeTapeTests(AnalyzeCase):
             self.analyze(FakeStages()), self.work / "family_tape_1" / "run-02"
         )
 
-    def test_stamp_scratch_lies_inside_the_run_dir(self) -> None:
+    def test_keep_clock_scratch_puts_stamp_scratch_inside_the_run_dir(self) -> None:
         fakes = FakeStages()
-        run = self.analyze(fakes)
+        settings = replace(SETTINGS, keep_clock_scratch=True)
+        run = cs_analyze.analyze_tape(
+            self.tape, self.work, settings, fakes.stages(), tool_version=VERSION
+        )
         scratch = run / ".scratch" / "clock"
         self.assertEqual(fakes.called("locate"), [(self.tape, FACTS, scratch)])
         self.assertEqual(fakes.called("clock"), [(self.tape, FACTS, STAMP, scratch)])
@@ -252,11 +255,12 @@ class AnalyzeTapeTests(AnalyzeCase):
         stages = replace(
             fakes.stages(), locate=locate_making_scratch, report=report_making_thumbs
         )
+        settings = replace(SETTINGS, keep_clock_scratch=True)
         cs_analyze.analyze_tape(
-            self.tape, self.work, SETTINGS, stages, tool_version=VERSION
+            self.tape, self.work, settings, stages, tool_version=VERSION
         )
         cs_analyze.analyze_tape(
-            self.tape, self.work, SETTINGS, stages, tool_version=VERSION
+            self.tape, self.work, settings, stages, tool_version=VERSION
         )
         caches = (self.work / ".scratch-caches").read_text(encoding="utf-8")
         self.assertEqual(
@@ -381,6 +385,17 @@ class AnalyzeFailureTests(AnalyzeCase):
             )
         self.assertEqual(fakes.calls, [])
 
+    def test_signals_attaches_audio_step_when_stage_returns_one(self) -> None:
+        fakes = FakeStages()
+        steps = (math.nan, math.nan, 0.05, math.nan)
+        stages = replace(fakes.stages(), audio_steps=lambda *_a: steps)
+        run = cs_analyze.analyze_tape(
+            self.tape, self.work, SETTINGS, stages, tool_version=VERSION
+        )
+        saved = cs_signals.load_signals(run / cs_signals.SIGNALS_NAME)
+        assert saved.signals.frames is not None
+        self.assertEqual(saved.signals.frames.audio_step, steps)
+
 
 class SettingsDocTests(unittest.TestCase):
     def test_settings_serialize_to_plain_dicts(self) -> None:
@@ -459,6 +474,16 @@ class DefaultStagesTests(unittest.TestCase):
                 self.stages.report(self.run_dir, plan, self.tape), Path("r")
             )
         write.assert_called_once_with(self.run_dir, plan, self.tape)
+
+    def test_audio_steps_calls_measure_audio_steps_and_attaches_to_frames(self) -> None:
+        cuts = (CutCandidate(CUT_T, "pairs"),)
+        expected = (math.nan, math.nan, 0.05, math.nan)
+        with mock.patch(
+            "cs_audio_step.measure_audio_steps", return_value=expected
+        ) as measure:
+            result = self.stages.audio_steps(self.tape, DURATION, True, cuts, FRAMES)
+        self.assertEqual(result, expected)
+        measure.assert_called_once_with(self.tape, DURATION, True, cuts, FRAMES)
 
 
 if __name__ == "__main__":

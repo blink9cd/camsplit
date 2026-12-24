@@ -1,0 +1,9 @@
+{
+  "id": "r-10",
+  "action": "confirm",
+  "request": {
+    "title": "Hand over the Goodreads import files for the round that the operator ran this morning, after checking all six gates again",
+    "message": "goodreads-001.csv: 9 rows",
+    "confirm": "Hand Over Files"
+  }
+}

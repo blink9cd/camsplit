@@ -28,6 +28,7 @@ import cs_frames  # noqa: E402 - same bootstrap
 import cs_junk  # noqa: E402 - same bootstrap
 import cs_plan  # noqa: E402 - same bootstrap
 import cs_probe  # noqa: E402 - same bootstrap
+import cs_progress  # noqa: E402 - same bootstrap
 import cs_scratch  # noqa: E402 - same bootstrap
 import cs_synth  # noqa: E402 - same bootstrap
 import cs_synth_write  # noqa: E402 - same bootstrap
@@ -59,10 +60,14 @@ def _dests(name: str) -> set[str]:
     return {action.dest for action in _subparser(name)._actions}
 
 
-#: Analyze's own options: the tapes, the work folder, and the cut detector's three.
+#: Analyze's own options: the tapes, folders, recursion, work folder, and cut detector's three.
 ANALYZE_OWN = {
     "help",
     "input",
+    "input_dir",
+    "recursive",
+    "resume",
+    "keep_clock_scratch",
     "work",
     "cut_detector",
     "cut_threshold",
@@ -76,8 +81,8 @@ class ParserShapeTests(unittest.TestCase):
     def test_analyze_has_one_option_per_threshold_and_its_own(self) -> None:
         self.assertEqual(_dests("analyze"), THRESHOLDS | ANALYZE_OWN)
 
-    def test_split_has_analyzes_options_and_the_encode_options(self) -> None:
-        own = ANALYZE_OWN
+    def test_split_has_analyzes_options_the_encode_options_and_progress(self) -> None:
+        own = ANALYZE_OWN | {"progress_lines"}
         self.assertEqual(_dests("split"), THRESHOLDS | own | ENCODE)
 
     def test_cut_has_the_tape_the_plan_and_the_encode_options(self) -> None:
@@ -207,6 +212,34 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
         self.assertIn(f"OK {self.a} -> {run_a / 'clips'} (2 clips)", out)
         self.assertIn(f"OK {self.b} -> {run_b / 'clips'} (2 clips)", out)
 
+    def test_without_progress_lines_only_the_tape_lines_are_printed(self) -> None:
+        _, out, _ = self.split()
+        run_a, run_b = (self.work / s / "run-01" for s in ("a", "b"))
+        self.assertEqual(
+            out,
+            f"OK {self.a} -> {run_a / 'clips'} (2 clips)\n"
+            f"OK {self.b} -> {run_b / 'clips'} (2 clips)\n",
+        )
+
+    def test_progress_lines_count_eight_steps_before_each_tapes_line(self) -> None:
+        code, out, _ = self.split("--progress-lines")
+        self.assertEqual(code, 0)
+        steps = [f"tape: step {n} of 8" for n in range(1, 9)]
+        run_a, run_b = (self.work / s / "run-01" for s in ("a", "b"))
+        self.assertEqual(
+            out.splitlines(),
+            [*steps, f"OK {self.a} -> {run_a / 'clips'} (2 clips)",
+             *steps, f"OK {self.b} -> {run_b / 'clips'} (2 clips)"],
+        )  # fmt: skip
+
+    def test_analyze_announces_nothing(self) -> None:
+        code, out, _ = run_main(["analyze", "--input", str(self.a)])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.announces, [cs_progress.silent])
+        self.assertEqual(
+            out, f"OK {self.a} -> {self.work / 'a' / 'run-01'} (2 clips)\n"
+        )
+
     def test_a_tape_failing_analysis_is_not_cut_and_the_next_still_runs(self) -> None:
         self.failing.add(self.a)
         code, out, _ = self.split()
@@ -249,6 +282,31 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
         self.assertEqual(code, 2)
         self.assertIn("tesseract", err)
         self.assertEqual(self.calls, [])
+
+    def test_control_and_format_characters_in_tape_or_error_are_escaped(self) -> None:
+        odd = self.a.parent / "bad\x1b[31m\u202e\ntape.mp4"
+        odd.write_bytes(b"tape")
+        self.failing.add(odd)
+        code, out, _ = run_main(["split", "--input", str(odd)])
+        self.assertEqual(code, 1)
+        self.assertEqual(len(out.splitlines()), 1)
+        self.assertNotIn("\x1b", out)
+        self.assertNotIn("\u202e", out)
+        self.assertIn("\\x1b", out)
+        self.assertIn("\\u202e", out)
+
+    def test_dispatch_escapes_control_and_format_characters_on_stderr(self) -> None:
+        args = argparse.Namespace(
+            handler=mock.Mock(side_effect=ProcessError("bad \x1b[31m\u202e\nmsg"))
+        )
+        err = io.StringIO()
+        with redirect_stderr(err):
+            code = cs_commands.dispatch(args)
+        self.assertEqual(code, 1)
+        text = err.getvalue()
+        self.assertEqual(len(text.splitlines()), 1)
+        self.assertNotIn("\x1b", text)
+        self.assertNotIn("\u202e", text)
 
 
 class HelpTests(unittest.TestCase):

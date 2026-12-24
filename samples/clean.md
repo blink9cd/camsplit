@@ -51,7 +51,7 @@ leaves idet calling no frame of the demo clips either field order, so the counts
 and each line reads `bwdif tff, by default: idet's counts tie`.
 
 Clean them again with `--audio`, which filters every audio stream through the chain
-`clean` holds for tape sound (`highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm`) into
+`clean` holds for tape sound (`highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm`) into
 AAC at 192k rather than copying it:
 
 ```bash

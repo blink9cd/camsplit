@@ -1,0 +1,7 @@
+{
+  "id": "bad id/with spaces",
+  "action": "fill",
+  "request": {
+    "folder": "/path/My Crossword"
+  }
+}

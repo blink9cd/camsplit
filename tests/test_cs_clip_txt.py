@@ -1,4 +1,4 @@
-"""Tests for cs_clip_txt: the five-line text record written beside each categorized clip."""
+"""Tests for cs_clip_txt: the six-line text record written beside each categorized clip."""
 
 from __future__ import annotations
 
@@ -21,11 +21,12 @@ from cs_categorize_types import (  # noqa: E402 - import follows the sys.path bo
     DateVote,
     Flag,
     Placement,
+    Scene,
     TitleRead,
     Transcript,
 )
 
-LABELS = ("Clip:", "Camera date:", "Flags:", "Title text:", "Transcript:")
+LABELS = ("Clip:", "Camera date:", "Flags:", "Title text:", "Scene:", "Transcript:")
 DAY = date(1997, 6, 14)
 SOURCE = ClipSource(
     path=Path("clips") / "rec_clip07.mp4",
@@ -42,6 +43,7 @@ VOTE = DateVote(
 DATED = Placement(relpath=PurePosixPath("by_year/1997/x.mp4"), flags=())
 TITLE = TitleRead(lines=("HAPPY BIRTHDAY",), status="read")
 SPEECH = Transcript(text="blow out the candles", status="made")
+SCENE = Scene("A child blows out candles on a cake.", "made", model="qwen2.5vl:3b")
 
 
 def _undated(*flags: Flag) -> Placement:
@@ -98,12 +100,14 @@ class RenderLayoutTests(unittest.TestCase):
 
     def test_the_spec_example(self) -> None:
         self.assertEqual(
-            cs_clip_txt.render(SOURCE, VOTE, DATED, TITLE, SPEECH),
+            cs_clip_txt.render(SOURCE, VOTE, DATED, TITLE, SPEECH, SCENE),
             "Clip:        rec_clip07.mp4  (from rec.mp4 at 00:41:12.300 to 00:47:02.100)\n"
             "Camera date: 1997-06-14 15:41 (camera clock, 41 of 44 readings agree, 0.93;"
             " may be wrong)\n"
             "Flags:       none\n"
             "Title text:  [machine-read] HAPPY BIRTHDAY\n"
+            "Scene:       [machine-generated, local Ollama qwen2.5vl:3b]"
+            " A child blows out candles on a cake.\n"
             "Transcript:  [machine-generated, local Whisper] blow out the candles\n",
         )
 
@@ -112,7 +116,7 @@ class CameraDateTests(unittest.TestCase):
     """The Camera date line: dated, dated without a time, and each undated reason."""
 
     def _date(self, vote: DateVote, placement: Placement) -> str:
-        text = cs_clip_txt.render(SOURCE, vote, placement, TITLE, SPEECH)
+        text = cs_clip_txt.render(SOURCE, vote, placement, TITLE, SPEECH, SCENE)
         return _line(text, "Camera date:")
 
     def test_no_time_read_gives_the_day_alone(self) -> None:
@@ -180,6 +184,7 @@ class FlagsLineTests(unittest.TestCase):
             _undated(Flag.LOW_CONFIDENCE, Flag.OUT_OF_ORDER),
             TITLE,
             SPEECH,
+            SCENE,
         )
         self.assertEqual(_line(text, "Flags:"), "low-confidence, out-of-order")
 
@@ -189,7 +194,7 @@ class TitleLineTests(unittest.TestCase):
 
     def _title(self, title: TitleRead) -> str:
         return _line(
-            cs_clip_txt.render(SOURCE, VOTE, DATED, title, SPEECH), "Title text:"
+            cs_clip_txt.render(SOURCE, VOTE, DATED, title, SPEECH, SCENE), "Title text:"
         )
 
     def test_several_lines_are_joined(self) -> None:
@@ -221,7 +226,7 @@ class ControlCharacterTests(unittest.TestCase):
         # it made the UTF-8 write of the record raise.
         self.assertEqual(cs_clip_txt.one_line("a\ud800b\udfffc"), "a\\ud800b\\udfffc")
         source = dataclasses.replace(SOURCE, tape_name="rec\udc80.mp4")
-        text = cs_clip_txt.render(source, VOTE, DATED, TITLE, SPEECH)
+        text = cs_clip_txt.render(source, VOTE, DATED, TITLE, SPEECH, SCENE)
         self.assertIn("(from rec\\udc80.mp4 at", text)
         text.encode("utf-8")
 
@@ -235,7 +240,7 @@ class ControlCharacterTests(unittest.TestCase):
             (TITLE, "Transcript:", f"not made ({self.SHOWN})"),
         ):
             with self.subTest(label=label, want=want):
-                text = cs_clip_txt.render(SOURCE, VOTE, DATED, title, speech)
+                text = cs_clip_txt.render(SOURCE, VOTE, DATED, title, speech, SCENE)
                 self.assertEqual(_line(text, label), want)
 
 
@@ -253,7 +258,8 @@ class TranscriptLineTests(unittest.TestCase):
 
     def _speech(self, transcript: Transcript) -> str:
         return _line(
-            cs_clip_txt.render(SOURCE, VOTE, DATED, TITLE, transcript), "Transcript:"
+            cs_clip_txt.render(SOURCE, VOTE, DATED, TITLE, transcript, SCENE),
+            "Transcript:",
         )
 
     def test_made_folds_line_breaks(self) -> None:
@@ -268,11 +274,16 @@ class TranscriptLineTests(unittest.TestCase):
             "[machine-generated, local Whisper] (no speech detected)",
         )
 
-    def test_skipped(self) -> None:
-        self.assertEqual(
-            self._speech(Transcript(text="", status="skipped", detail="ignored")),
-            "not made (--no-transcript)",
-        )
+    def test_skipped_gives_its_reason(self) -> None:
+        for detail in (
+            "--no-transcript",
+            "Whisper is not installed: whisper-cli was not found on PATH",
+        ):
+            with self.subTest(detail=detail):
+                self.assertEqual(
+                    self._speech(Transcript(text="", status="skipped", detail=detail)),
+                    f"not made ({detail})",
+                )
 
     def test_failed(self) -> None:
         self.assertEqual(
@@ -294,8 +305,8 @@ FLAGS = st.lists(st.sampled_from(list(Flag)), unique=True).map(
 @st.composite
 def _records(
     draw: st.DrawFn,
-) -> tuple[ClipSource, DateVote, Placement, TitleRead, Transcript]:
-    """A random, internally consistent set of render's five arguments."""
+) -> tuple[ClipSource, DateVote, Placement, TitleRead, Transcript, Scene]:
+    """A random, internally consistent set of render's six arguments."""
     start = draw(st.floats(0.0, 1e6, allow_nan=False))
     name = draw(
         TEXT.filter(lambda s: "/" not in s and "\x00" not in s and s not in ("", "."))
@@ -333,15 +344,23 @@ def _records(
         status=draw(st.sampled_from(["made", "no-speech", "skipped", "failed"])),
         detail=draw(TEXT),
     )
-    return source, vote, Placement(PurePosixPath("x.mp4"), flags), title, transcript
+    scene = Scene(
+        text=draw(TEXT),
+        status=draw(st.sampled_from(["made", "skipped", "failed"])),
+        detail=draw(TEXT),
+        model=draw(TEXT),
+    )
+    placement = Placement(PurePosixPath("x.mp4"), flags)
+    return source, vote, placement, title, transcript, scene
 
 
 class RenderPropertyTests(unittest.TestCase):
-    """Whatever the inputs, the record is five labeled lines and nothing else."""
+    """Whatever the inputs, the record is six labeled lines and nothing else."""
 
     @given(record=_records())
     def test_fuzz_render(
-        self, record: tuple[ClipSource, DateVote, Placement, TitleRead, Transcript]
+        self,
+        record: tuple[ClipSource, DateVote, Placement, TitleRead, Transcript, Scene],
     ) -> None:
         text = cs_clip_txt.render(*record)
         self.assertTrue(text.endswith("\n"))

@@ -230,6 +230,20 @@ class DateBoundaryTests(unittest.TestCase):
         result = decide(tape(clock, duration=30.0), VOTE_2S)
         self.assertEqual([b.kind for b in result.boundaries], ["clock"])
 
+    def test_implausible_future_or_ancient_year_readings_are_ignored(self) -> None:
+        future = date(2062, 12, 25)
+        ancient = date(1972, 1, 1)
+        sig = tape(days_from([(0.0, JUNE), (7.0, future), (14.0, ancient)], 20.0))
+        self.assertEqual(decide(sig, VOTE_2S).boundaries, ())
+
+    def test_year_filter_can_be_disabled_or_explicitly_capped(self) -> None:
+        future = date(2062, 12, 25)
+        sig = tape(days_from([(0.0, JUNE), (10.0, future)], 20.0))
+        cfg_off = DecideConfig(day_vote_s=2.0, min_year=0, max_year=-1)
+        self.assertEqual(len(decide(sig, cfg_off).boundaries), 1)
+        cfg_cap = DecideConfig(day_vote_s=2.0, max_year=2000)
+        self.assertEqual(decide(sig, cfg_cap).boundaries, ())
+
 
 class FirstStampTests(unittest.TestCase):
     def test_a_date_only_clip_takes_its_first_stable_day(self) -> None:
