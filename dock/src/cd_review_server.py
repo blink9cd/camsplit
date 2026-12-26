@@ -243,6 +243,17 @@ def handle_action(
                 "ok": False,
                 "error": {"kind": "native", "detail": "tape does not match session"},
             }
+        if action == "keep-outputs" and (
+            not global_defaults or not global_defaults.get("keep_dest")
+        ):
+            return 403, {
+                "id": msg_id,
+                "ok": False,
+                "error": {
+                    "kind": "native",
+                    "detail": "keep destination is not configured",
+                },
+            }
         body = cd_review_tape.apply_session_defaults(action, body, global_defaults)
     else:
         # Global actions (`doctor`, `setup-models`) use only server-pinned defaults.

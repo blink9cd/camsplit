@@ -1,4 +1,4 @@
-"""Red-first regression tests for camsplit Wave 2B GUI/CLI parity (core modules)."""
+"""Regression tests for camsplit GUI and CLI parity (core modules)."""
 
 from __future__ import annotations
 
@@ -79,15 +79,15 @@ class FindToolTests(unittest.TestCase):
 
 
 class GuiFriendlyCopyTests(unittest.TestCase):
-    """User-visible notes avoid telling GUI users to run CLI flags or --help."""
+    """User-visible notes guide both GUI Settings and CLI flag users."""
 
-    def test_report_dropped_hint_points_to_settings_not_cli_flag(self) -> None:
+    def test_report_dropped_hint_names_settings_and_cli_flag(self) -> None:
         page = cs_report.render_html(_sample_plan(), {})
-        self.assertNotIn("--min-clip 0", page)
+        self.assertIn("--min-clip 0", page)
         self.assertIn("Min clip", page)
         self.assertIn("Settings", page)
 
-    def test_transcribe_and_ollama_messages_avoid_cli_flags(self) -> None:
+    def test_transcribe_and_ollama_messages_name_settings_and_cli_flags(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             missing_w = root / "whisper.bin"
@@ -95,12 +95,14 @@ class GuiFriendlyCopyTests(unittest.TestCase):
             vad.write_bytes(b"v")
             reason = cs_transcribe.missing_model(missing_w, vad)
             assert reason is not None
-            self.assertNotIn("--whisper-model", reason)
-            self.assertNotIn("categorize --help", reason)
+            self.assertIn("--whisper-model", reason)
+            self.assertIn("--vad-model", reason)
+            self.assertIn("categorize --help", reason)
             self.assertIn("Setup models", reason)
-            self.assertNotIn("--ollama-models", cs_ollama_server.NO_MODELS_FOLDER)
-            self.assertNotIn("categorize --help", cs_ollama_server.NO_MODELS_FOLDER)
-            self.assertNotIn("--caption-model", cs_ollama_server.NO_MODEL)
+            self.assertIn("--ollama-models", cs_ollama_server.NO_MODELS_FOLDER)
+            self.assertIn("categorize --help", cs_ollama_server.NO_MODELS_FOLDER)
+            self.assertIn("--caption-model", cs_ollama_server.NO_MODEL)
+            self.assertIn("categorize --help", cs_ollama_server.NO_MODEL)
             self.assertIn("Setup models", cs_ollama_server.NO_MODEL)
 
 

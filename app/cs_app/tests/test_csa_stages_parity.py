@@ -1,4 +1,4 @@
-"""Full branch-coverage tests for Review backend Wave 2B parity (csa_actions / csa_stages)."""
+"""Full branch-coverage tests for Review backend stage parity (csa_actions / csa_stages)."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def _write_plan(run_dir: Path) -> Path:
 
 
 class ReviewParityActionsTest(unittest.TestCase):
-    """CAM-P02, CAM-P04, CAM-P08 backend actions and full csa_stages coverage."""
+    """Review backend actions and full csa_stages coverage."""
 
     def test_new_stage_actions_are_declared_in_manifest_and_dispatcher(self) -> None:
         manifest = json.loads(

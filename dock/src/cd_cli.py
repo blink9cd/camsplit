@@ -158,10 +158,10 @@ def _optional_mode(
     return "auto"
 
 
-def _global_defaults(routed: cd_route.Routed) -> dict[str, str]:
-    """Extract server-pinned work/model defaults from *routed* for doctor, setup, and review."""
+def _global_defaults(routed: cd_route.Routed) -> dict[str, object]:
+    """Extract server-pinned work/model/keep defaults from *routed* for doctor, setup, and review."""
     cat = routed.categorize
-    defaults: dict[str, str] = {}
+    defaults: dict[str, object] = {"keep_retire": routed.keep_retire}
     if routed.work is not None:
         defaults["work"] = str(routed.work)
     if routed.keep_dest is not None:

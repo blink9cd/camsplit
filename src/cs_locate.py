@@ -352,7 +352,6 @@ def locate_stamp(path: Path, facts: ProbeFacts, scratch: Path) -> StampBox | Non
     for n, t in enumerate(sample_times(facts.duration, LOCATE_SAMPLES), start=1):
         image = scratch / f"locate_{n:02d}.pgm"
         # -n: never overwrite an existing file; a name already present fails the grab.
-        # native-input: ffmpeg locate_stamp
         cs_proc.run_bounded(
             locate_argv(ffmpeg, path, t, image),
             LOCATE_TIMEOUT_S,

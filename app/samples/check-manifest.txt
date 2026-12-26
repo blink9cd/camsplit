@@ -8,6 +8,11 @@ actions:
   load-run: timeout 30s, not cancelable
   update-plan: timeout 30s, not cancelable
   cut-plan: timeout 3600s, cancelable
+  clean-clips: timeout 3600s, cancelable
+  categorize-clips: timeout 3600s, cancelable
+  replan-run: timeout 600s, not cancelable
+  compare-clip: timeout 3600s, cancelable
+  keep-outputs: timeout 3600s, not cancelable
   doctor: timeout 60s, not cancelable
   setup-models: timeout 3600s, cancelable
 doctor action: doctor

@@ -102,7 +102,7 @@ final class FakePanels: NativePanels {
   var openedFiles: [URL] = []
   var openFileResult = true
   var secretResult: SecretSheetResult = .cancel
-  var askedSecrets: [(spec: SecretSpec, configured: Bool, modeOK: Bool, symlinked: Bool)] = []
+  var askedSecrets: [(spec: SecretSpec, state: SecretSheetState)] = []
   var lastRole: WindowRole?
 
   func chooseFolder(from role: WindowRole, done: @escaping @MainActor (String?) -> Void) {
@@ -156,16 +156,15 @@ final class FakePanels: NativePanels {
     done: @escaping @MainActor (SecretSheetResult) -> Void
   ) {
     enterSecret(
-      spec, configured: configured, modeOK: true, symlinked: false, from: role, done: done)
+      spec, state: SecretSheetState(configured: configured), from: role, done: done)
   }
 
   func enterSecret(
-    _ spec: SecretSpec, configured: Bool, modeOK: Bool, symlinked: Bool, from role: WindowRole,
+    _ spec: SecretSpec, state: SecretSheetState, from role: WindowRole,
     done: @escaping @MainActor (SecretSheetResult) -> Void
   ) {
     lastRole = role
-    askedSecrets.append(
-      (spec: spec, configured: configured, modeOK: modeOK, symlinked: symlinked))
+    askedSecrets.append((spec: spec, state: state))
     done(secretResult)
   }
 }

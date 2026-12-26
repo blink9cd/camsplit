@@ -126,7 +126,7 @@ def _refuse_shared_or_far(  # pragma: only-on posix
 ) -> None:
     """Refused unless `folder` is this user's alone and on `data_dir`'s volume.
 
-    Judged by owner and mode, so on Windows, which reports every folder as writable by
+    Judged by user UID and mode, so on Windows, which reports every folder as writable by
     all, it always refuses, as it should: an app is installed on macOS.
     """
     if found.st_uid != uid:

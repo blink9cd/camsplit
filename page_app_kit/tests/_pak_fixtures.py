@@ -215,8 +215,7 @@ def make_install_kit(test: unittest.TestCase) -> InstallKit:
     base = make_host_kit(test, script=ENTRY, product=pak_install.EXECUTABLE)
     icons = IconTools(base=base.tools.run)
     probe = PythonProbe(base=icons.run)
-    # The user the temporary home belongs to, so require_app_folder and make_private
-    # accept it.
+    # The temporary home's user UID, so require_app_folder and make_private accept it.
     host = dataclasses.replace(base.host, uid=base.home.lstat().st_uid, run=probe.run)
     client = base.host.script.parent
     client.mkdir(parents=True)

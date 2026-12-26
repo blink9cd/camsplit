@@ -61,7 +61,7 @@ private func secretSettings(
   #expect(saved["configured"] as? Bool == true)
   #expect(saved["mode_ok"] as? Bool == true)
   #expect(panels.askedSecrets.count == 1)
-  #expect(panels.askedSecrets[0].configured == false)
+  #expect(panels.askedSecrets[0].state.configured == false)
 
   // Secret value must NEVER appear in any message delivered to the WebView.
   for text in received.texts {
@@ -104,8 +104,8 @@ private func secretSettings(
   #expect(chmod(filePath, 0o644) == 0)
   panels.secretResult = .fixPermissions
   bridge.handle(message("p-2", "open-secret-sheet", ["id": "tmdb-token"]))
-  #expect(panels.askedSecrets.last?.modeOK == false)
-  #expect(panels.askedSecrets.last?.symlinked == false)
+  #expect(panels.askedSecrets.last?.state.modeOK == false)
+  #expect(panels.askedSecrets.last?.state.symlinked == false)
   let tightened = bodyOf(received.reply("p-2"))
   #expect(tightened["configured"] as? Bool == true)
   #expect(tightened["mode_ok"] as? Bool == true)
@@ -118,7 +118,7 @@ private func secretSettings(
     at: URL(filePath: filePath), withDestinationURL: victim)
   panels.secretResult = .save("replacement-secret")
   bridge.handle(message("p-3", "open-secret-sheet", ["id": "tmdb-token"]))
-  #expect(panels.askedSecrets.last?.symlinked == true)
+  #expect(panels.askedSecrets.last?.state.symlinked == true)
   let replaced = bodyOf(received.reply("p-3"))
   #expect(replaced["configured"] as? Bool == true)
   #expect(replaced["mode_ok"] as? Bool == true)

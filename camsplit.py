@@ -20,7 +20,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-__version__ = "0.4.0"
+__version__ = "0.5.1"
 
 # This project's modules live in src/, which is not what a script's sys.path[0] points
 # at (that is this file's own directory). Inserted unconditionally: the suites insert

@@ -4,7 +4,7 @@ Kept beside `pak_manifest_extra` so every manifest module stays well under the f
 cap. Imports only `pak_manifest_extra`'s shared error and shape helpers, never `pak_manifest`.
 
 - ``secrets``: optional list of up to 16 declared secret targets under ``~/`` that the Swift
-  app collects through a native secure sheet and writes atomically with owner-only permissions
+  app collects through a native secure sheet and writes atomically with user-only permissions
   (``0600`` by default, or ``0400``). Secret values never enter JavaScript or HTML.
 - ``doctor_action``: optional action name referencing one declared key in ``actions``; when
   present, the Swift app exposes a native ``Preflight / Doctor…`` menu item in the app menu.
@@ -41,12 +41,13 @@ MAX_SECRETS: Final = 16
 #: The longest secret label and help text accepted.
 MAX_SECRET_LABEL: Final = 80
 MAX_SECRET_HELP: Final = 400
-#: Default POSIX file mode for a stored secret (owner read/write only).
+#: Default POSIX file mode for a stored secret (user read/write only).
 DEFAULT_SECRET_MODE: Final = 0o600
-#: Allowed owner-only, non-executable readable modes for a stored secret.
+#: Allowed user-only, non-executable readable modes for a stored secret.
 ALLOWED_SECRET_MODES: Final = frozenset({0o400, 0o600})
 
 _SECRET_ID: Final = re.compile(r"[a-z][a-z0-9-]{0,31}")
+# prose: ignore[review-tag] ASCII env-var regex
 _ENV_KEY: Final = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
 _OCTAL_MODE: Final = re.compile(r"0[0-7]{3}")
 _HOME_PREFIX: Final = "~/"
@@ -209,7 +210,7 @@ def _target(value: object, where: str) -> str:
 
 
 def _env_key(value: object, where: str) -> str | None:
-    """Validate optional ``env_key``: ``None`` or ``^[A-Z][A-Z0-9_]{0,63}$``."""
+    """Validate optional ``env_key``: ``None`` or an ASCII uppercase identifier (1..64 chars)."""
     if value is None:
         return None
     if not isinstance(value, str) or _ENV_KEY.fullmatch(value) is None:
@@ -223,18 +224,18 @@ def _mode(value: object, where: str) -> int:
     if isinstance(value, str):
         if _OCTAL_MODE.fullmatch(value) is None:
             raise ManifestError(
-                f"{where} must be an owner-only mode (0600 or 0400): {value!r}"
+                f"{where} must be a user-only mode (0600 or 0400): {value!r}"
             )
         parsed = int(value, 8)
     elif type(value) is int:
         parsed = value
     else:
         raise ManifestError(
-            f"{where} must be an owner-only mode (0600 or 0400): {value!r}"
+            f"{where} must be a user-only mode (0600 or 0400): {value!r}"
         )
     if parsed not in ALLOWED_SECRET_MODES:
         raise ManifestError(
-            f"{where} must be an owner-only mode (0600 or 0400): {value!r}"
+            f"{where} must be a user-only mode (0600 or 0400): {value!r}"
         )
     return parsed
 

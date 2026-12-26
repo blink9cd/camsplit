@@ -1,4 +1,4 @@
-"""Red-first tests for Dock Wave 2B GUI/CLI parity (CAM-P01 to CAM-P10)."""
+"""Regression tests for Dock GUI and CLI parity."""
 
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ import dk_manifest  # noqa: E402 - on sys.path through dock
 
 
 class ManifestParityTest(unittest.TestCase):
-    """camsplit.dock.json satisfies CAM-P01, CAM-P04, CAM-P05, CAM-P07, CAM-P10."""
+    """camsplit.dock.json declares settings, global actions, and stage commands."""
 
     def test_global_actions_exempt_and_run_has_again_label(self) -> None:
         manifest = dk_manifest.load_manifest(dock.MANIFEST)
@@ -67,7 +67,7 @@ class ManifestParityTest(unittest.TestCase):
 
 
 class GlobalRecordAndDoctorTest(unittest.TestCase):
-    """CAM-P01, CAM-P03, CAM-P10: schema-1 records, off/require modes, fix actions."""
+    """Schema-1 records, off/require modes, and inline fix actions."""
 
     def test_doctor_emits_schema1_record_and_respects_off_and_require(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -143,7 +143,7 @@ class GlobalRecordAndDoctorTest(unittest.TestCase):
 
 
 class RouteAndJobParityTest(dock_case.JobCase):
-    """CAM-P05 & CAM-P10: clean options + crf/preset forwarding + resume scope."""
+    """Clean options, crf/preset forwarding, and resume scope routing."""
 
     def test_route_forwards_clean_options_and_encoding_crf_preset(self) -> None:
         parser = camsplit.build_parser()
@@ -210,7 +210,7 @@ class RouteAndJobParityTest(dock_case.JobCase):
 
 
 class StagesAndReviewServerTest(dock_case.JobCase):
-    """CAM-P04, CAM-P08, CAM-P09: standalone Dock stages + loopback picker/defaults."""
+    """Standalone Dock stages plus loopback tape picker and session defaults."""
 
     def test_analyze_cut_replan_compare_keep_via_cd_cli(self) -> None:
         opened: list[list[str]] = []

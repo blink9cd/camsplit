@@ -222,7 +222,7 @@ class SignOutFolderTest(unittest.TestCase):
     @unittest.skipIf(
         sys.platform == "win32", "POSIX directory modes do not exist on Windows"
     )
-    def test_require_app_folder_refuses_group_writable_and_other_owner_ancestors(
+    def test_require_app_folder_refuses_group_writable_and_other_user_ancestors(
         self,
     ) -> None:
         data_dir = self.kit.home / "data"
@@ -236,7 +236,7 @@ class SignOutFolderTest(unittest.TestCase):
         with self.assertRaises(app_bundle.Refused):
             app_location.require_app_folder(apps, data_dir, uid)
 
-        parent = self.kit.home / "other-owner"
+        parent = self.kit.home / "other-user"
         parent.mkdir(mode=0o755)
         apps2 = parent / "Applications"
         apps2.mkdir(mode=0o755)

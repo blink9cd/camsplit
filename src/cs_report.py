@@ -191,7 +191,7 @@ def _dropped_sections(plan: Plan, ctx: _Context) -> str:
     parts = [_dropped_section(n, d, ctx) for n, d in enumerate(plan.dropped, start=1)]
     keep = (
         "<p>These spans were too short to be clips. Set Min clip to 0 in Settings "
-        "(Cut detection) and run again to keep them.</p>"
+        "(Cut detection) or pass --min-clip 0 and run again to keep them.</p>"
         if parts
         else ""
     )
@@ -265,7 +265,6 @@ def _make_thumbs_dir(run_dir: Path) -> Path:
 
 def run_thumb(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """Run one report thumbnail ffmpeg call under THUMB_MEMORY_LIMIT."""
-    # native-input: ffmpeg report_thumb
     return cs_proc.run_bounded(argv, timeout, memory_limit=THUMB_MEMORY_LIMIT)
 
 

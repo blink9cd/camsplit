@@ -36,8 +36,8 @@ there, so a real fault beside it exits 1. A client that accepts only 0, 1, and 2
 where that one cannot, and `menubar_kit`'s tests hold them equal.
 
 In the text form, a timeout beside a real reason is printed after it, under a
-`Ran out of time:` heading and without its kind. `agent_status` compares a row's reasons to know
-whether anything new is wrong: it reads that heading as a partial answer, so a slow read is
+`Ran out of time:` heading and without its kind. A caller comparing a row's reasons to know
+whether anything new is wrong reads that heading as a partial answer, so a slow read is
 neither a new cause nor a sign that an old one is gone. Timeouts that are the only reasons stay
 under the verdict, since exit 75 already says it. Every reason's text is printed on one line,
 its line breaks as spaces: a line inside one could read as a heading and hide the reasons after

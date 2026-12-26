@@ -23,13 +23,22 @@ python app.py --mode uninstall-app
 
 ## Actions
 
-The manifest (`camsplit-review.page-app.json`) declares five actions handled by
+The manifest (`camsplit-review.page-app.json`) declares ten actions handled by
 `cs_app/cs_app.py`:
 
 - `load-run`: loads `plan.json` and thumbnails from a run folder.
 - `update-plan`: applies boundary toggles, deletions, and promotions, atomically replaces
   `plan.json` and `report.html`, and returns the refreshed review state.
 - `cut-plan`: runs `camsplit` clip encoding on the reviewed plan and tape.
+- `clean-clips`: runs `camsplit clean` over the run's clips with the selected video and
+  audio options.
+- `categorize-clips`: runs `camsplit categorize` on the run's clips to read titles,
+  transcribe audio, caption scenes, and organize clips by date.
+- `replan-run`: re-applies cut-decision parameters (`--min-clip`) against the run's saved
+  `signals.json` to write a new `run-NN` plan.
+- `compare-clip`: runs `camsplit compare` (video or audio) on a sample slice of the tape.
+- `keep-outputs`: runs `camsplit keep` to move finished clips into the configured keep
+  destination folder and optionally retire the work folder.
 - `doctor`: runs preflight diagnostics (also wired to `App > Preflight / Doctor…`).
 - `setup-models`: downloads and SHA-256 verifies missing Whisper/VAD models and pulls the
   configured local Ollama caption model.

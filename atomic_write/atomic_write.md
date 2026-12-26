@@ -241,7 +241,7 @@ it:
   still refused, by the open. This too is the forged file arriving a moment
   later, with the same reach: whoever can do it can write the folder.
 - **The contents can change after the read.** The bytes are those of one moment;
-  nothing holds the file still afterwards.
+  nothing holds the file still afterward.
 
 ### A volume with no file numbers
 
@@ -275,12 +275,12 @@ above).
   one filesystem; across a mount boundary it quietly becomes a copy, which is
   the very window this closes.
 - **`fsync` before the rename.** The rename's atomicity says nothing about
-  durability: a crash afterwards could otherwise publish an empty file under
+  durability: a crash afterward could otherwise publish an empty file under
   the target's name.
 - **The mode set on the descriptor.** `mkstemp` creates at 0600 and the rename
   carries that through, so four writers were publishing files no server
   could read.
-  Setting it on the descriptor rather than afterwards leaves no window in which
+  Setting it on the descriptor rather than afterward leaves no window in which
   the finished bytes sit on disk under the wrong mode. Windows has no POSIX mode
   bits, so none is set there; `os.fchmod` does not exist on it below Python
   3.13, and this project's floor is 3.12.

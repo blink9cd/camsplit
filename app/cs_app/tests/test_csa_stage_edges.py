@@ -1,4 +1,4 @@
-"""Red-first tests for Fix Round 1 in app/cs_app/src (csa_stages, csa_actions)."""
+"""Regression tests for edge cases in app/cs_app/src (csa_stages, csa_actions)."""
 
 from __future__ import annotations
 
@@ -74,10 +74,10 @@ def _write_clean(clean_dir: Path, source: str, name: str) -> None:
     )
 
 
-class CsaFixRound1Test(unittest.TestCase):
-    """Verify Findings 1 (app side), 5, 6, and 13."""
+class CsaStageEdgesTest(unittest.TestCase):
+    """Covers stale clean dirs, request key/float validation, post-cut updates, and repicked runs."""
 
-    def test_f01_categorize_clips_ignores_stale_clean_dir(self) -> None:
+    def test_categorize_clips_ignores_stale_clean_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "work"
             run_dir = work / "tape" / "run-01"
@@ -111,7 +111,7 @@ class CsaFixRound1Test(unittest.TestCase):
             self.assertEqual(reply["exit"], 0)
             self.assertEqual(seen_dirs, [(clips_2,)])
 
-    def test_f05_check_keys_isfinite_optional_path_and_caption_model(self) -> None:
+    def test_check_keys_isfinite_optional_path_and_caption_model(self) -> None:
         for action in (
             "clean-clips",
             "categorize-clips",
@@ -165,7 +165,7 @@ class CsaFixRound1Test(unittest.TestCase):
                 optional_path=csa_actions._optional_path,
             )
 
-    def test_f06_post_cut_updates_record_incrementally_and_propagates_failures(
+    def test_post_cut_updates_record_incrementally_and_propagates_failures(
         self,
     ) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -290,7 +290,7 @@ class CsaFixRound1Test(unittest.TestCase):
             assert rec4 is not None
             self.assertEqual(rec4["categorize_run"], "tape/run-01/clean-2")
 
-    def test_f13_maybe_update_dock_record_matches_run_dir_after_repick(self) -> None:
+    def test_maybe_update_dock_record_matches_run_dir_after_repick(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "work"
             run_dir = work / "old_tape" / "run-01"

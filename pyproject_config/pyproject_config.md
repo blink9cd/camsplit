@@ -85,7 +85,7 @@ It does **not** own:
 - **Validating a raw table's values.** `read_tool_table` hands back whatever
   `tomllib` parsed. Only the consumer knows what shape its own keys should have, which
   is the same boundary drawn below: this module owns path lists, and nothing else.
-- **Scalar config.** A `done_bar_stage = true` marker is read by whoever cares.
+- **Scalar config.** A scalar option like `max_lines` is read by whoever cares.
   Generalizing to "any value of any type" would trade a precise contract for a dict of
   `object` the caller must re-validate anyway.
 - **The consumer's resolved shape.** A gate's own `Config` dataclass names *its* keys

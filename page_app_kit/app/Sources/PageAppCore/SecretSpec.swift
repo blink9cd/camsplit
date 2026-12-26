@@ -3,7 +3,7 @@ import Foundation
 /// One manifest-declared secret stored under the user's home folder.
 ///
 /// The Swift app collects values only through a native secure sheet and writes them atomically
-/// with owner-only permissions; secret values never enter JavaScript or HTML.
+/// with user-only permissions; secret values never enter JavaScript or HTML.
 public struct SecretSpec: Decodable, Equatable, Sendable {
   /// Stable identifier matching `^[a-z][a-z0-9-]{0,31}$`.
   public let id: String
@@ -13,9 +13,10 @@ public struct SecretSpec: Decodable, Equatable, Sendable {
   public let help: String
   /// Home-relative target path (`~/...`), never containing `..`, `.`, `\`, or control chars.
   public let target: String
+  // prose: ignore[review-tag] ASCII env-var regex
   /// Optional environment variable name (`^[A-Z][A-Z0-9_]{0,63}$`) for `KEY=VALUE\n` format.
   public let envKey: String?
-  /// Owner-only POSIX file mode (`0o600` by default, or `0o400`).
+  /// User-only POSIX file mode (`0o600` by default, or `0o400`).
   public let mode: UInt16
 
   static let maxSecrets = 16
@@ -49,7 +50,7 @@ public struct SecretSpec: Decodable, Equatable, Sendable {
   }
 
   /// Decode one secret spec, refusing malformed ids, labels, help text, targets, env keys, or
-  /// non-owner-only modes.
+  /// non-user-only modes.
   public init(from decoder: any Decoder) throws {
     let container = try decoder.container(keyedBy: CodingKeys.self)
     id = try container.decode(String.self, forKey: .id)
@@ -89,10 +90,11 @@ public struct SecretSpec: Decodable, Equatable, Sendable {
       return (.target, "secret target must be a clean ~/ relative path")
     }
     if let envKey, !Self.isWellFormedEnvKey(envKey) {
+      // prose: ignore[review-tag] ASCII env-var regex
       return (.envKey, "secret env_key must match ^[A-Z][A-Z0-9_]{0,63}$")
     }
     if !Self.allowedModes.contains(mode) {
-      return (.mode, "secret mode must be owner-only (0600 or 0400)")
+      return (.mode, "secret mode must be user-only (0600 or 0400)")
     }
     return nil
   }
@@ -126,6 +128,7 @@ public struct SecretSpec: Decodable, Equatable, Sendable {
     return parts
   }
 
+  // prose: ignore[review-tag] ASCII env-var regex
   /// Whether `key` matches `^[A-Z][A-Z0-9_]{0,63}$` as ASCII.
   static func isWellFormedEnvKey(_ key: String) -> Bool {
     let scalars = key.unicodeScalars

@@ -322,9 +322,9 @@ extension BridgeHandler {
       return replyNative(id: id, error.description, to: role)
     }
     let home = secretsHome
-    panels.enterSecret(
-      spec, configured: configured, modeOK: modeOK, symlinked: symlinked, from: role
-    ) { [weak self] outcome in
+    let sheetState = SecretSheetState(
+      configured: configured, modeOK: modeOK, symlinked: symlinked)
+    panels.enterSecret(spec, state: sheetState, from: role) { [weak self] outcome in
       guard let self else { return }
       let result = Self.applySecretOutcome(
         outcome, spec: spec, home: home, symlinked: symlinked)

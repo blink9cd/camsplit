@@ -45,8 +45,8 @@ _VERDICTS: Final = {
 OFF_VERDICT: Final = "off"
 OFF_SUMMARY: Final = "off (switched off)"
 
-#: What `format_lines` prints late reasons under beside a real one. `agent_status` reads it as
-#: a partial answer; its tests hold the two together.
+#: What `format_lines` prints late reasons under beside a real one. Callers read it as
+#: a partial answer so slow reads stay distinct from real faults.
 LATE_HEADING: Final = "Ran out of time:"
 
 #: One row of a report: its label and its value.
@@ -170,8 +170,8 @@ def _reason_lines(report: StatusReport) -> list[str]:
     """One line per reason, with late ones after the real ones under `LATE_HEADING`.
 
     Late reasons that are the only ones stay under the verdict, since the exit code already
-    says it. Every text is kept to one line: `agent_status` reads this form line by line, so a
-    line inside a text could read as a heading that hides the reasons after it.
+    says it. Every text is kept to one line: callers read this form line by line, so a
+    line break inside a text could read as a heading that hides the reasons after it.
     """
     if report.exit_code == EXIT_TIMED_OUT:
         real, late = list(report.reasons), []

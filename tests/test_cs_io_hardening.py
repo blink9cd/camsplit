@@ -1,4 +1,4 @@
-"""Regression tests for Wave 2A fix rounds (core: resume, clean_run, probe, keep, discover, audio_step, names)."""
+"""Regression tests for core I/O and resume hardening (resume, clean_run, probe, keep, discover, audio_step, names)."""
 
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ import cs_resume  # noqa: E402 - same bootstrap
 from cs_types import CutCandidate, FrameScores  # noqa: E402 - same bootstrap
 
 
-class CoreFixRound1Tests(unittest.TestCase):
+class CoreIoHardeningTests(unittest.TestCase):
     """Regression tests for minor findings in core camsplit modules."""
 
     def test_resume_uninert_preserves_quote_on_non_formula_name(self) -> None:

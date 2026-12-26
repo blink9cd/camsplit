@@ -109,7 +109,6 @@ ENCODE_MEMORY_LIMIT = 4 << 30
 
 def run_cut(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """Run one cut ffmpeg call under ENCODE_MEMORY_LIMIT."""
-    # native-input: ffmpeg cut_encode
     return cs_proc.run_bounded(argv, timeout, memory_limit=ENCODE_MEMORY_LIMIT)
 
 

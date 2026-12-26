@@ -1,4 +1,4 @@
-"""Regression tests for Wave 2A camsplit core hardening (CAM-01..CAM-05, CAM-07..09, CAM-12)."""
+"""Regression tests for camsplit core hardening (durations, keep, bounded reads, resume, timeouts, recipe)."""
 
 from __future__ import annotations
 
@@ -89,8 +89,8 @@ def _sample_plan(tape: Path, clips: int = 2) -> cs_plan.Plan:
     )
 
 
-class Cam01DurationFailClosedTests(unittest.TestCase):
-    """CAM-01: Reject non-finite/negative duration and fail closed on NaN checks."""
+class DurationFailClosedTests(unittest.TestCase):
+    """Reject non-finite/negative duration and fail closed on NaN checks."""
 
     def test_probe_rejects_nan_inf_and_negative_duration(self) -> None:
         for raw in ("NaN", "Infinity", "-Infinity", "-0.5"):
@@ -126,8 +126,8 @@ class Cam01DurationFailClosedTests(unittest.TestCase):
             cs_clean.check_cleaned(src, bad_audio, audio=True)
 
 
-class Cam02KeepOpenHardeningTests(unittest.TestCase):
-    """CAM-02: cs_keep uses O_NONBLOCK/O_NOCTTY and fstat/identity verification."""
+class KeepOpenHardeningTests(unittest.TestCase):
+    """cs_keep uses O_NONBLOCK/O_NOCTTY and fstat/identity verification."""
 
     def test_open_flags_include_nonblock_and_noctty_when_supported(self) -> None:
         for name in ("O_NONBLOCK", "O_NOCTTY"):
@@ -164,8 +164,8 @@ class Cam02KeepOpenHardeningTests(unittest.TestCase):
             self.assertFalse(dst.exists())
 
 
-class Cam03BoundedRegularReadsTests(unittest.TestCase):
-    """CAM-03: load_signals, load_truth, and read_splits route via read_regular_bytes."""
+class BoundedRegularReadsTests(unittest.TestCase):
+    """load_signals, load_truth, and read_splits route via read_regular_bytes."""
 
     def test_loaders_reject_oversize_and_non_regular_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -182,8 +182,8 @@ class Cam03BoundedRegularReadsTests(unittest.TestCase):
                     cs_categorize_inputs.read_splits(dummy)
 
 
-class Cam04ResumeMatchedPairTests(unittest.TestCase):
-    """CAM-04: _has_cut_outputs requires a matched (splits*.csv, clips*) pair."""
+class ResumeMatchedPairTests(unittest.TestCase):
+    """_has_cut_outputs requires a matched (splits*.csv, clips*) pair."""
 
     def test_partial_recut_and_mismatched_splits_are_not_complete(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -230,8 +230,8 @@ class Cam04ResumeMatchedPairTests(unittest.TestCase):
             )
 
 
-class Cam05BoundedMediaCallsTests(unittest.TestCase):
-    """CAM-05: probe, locate, cut, and report default to cs_proc.run_bounded."""
+class BoundedMediaCallsTests(unittest.TestCase):
+    """probe, locate, cut, and report default to cs_proc.run_bounded."""
 
     def test_four_media_sites_use_run_bounded(self) -> None:
         calls: list[int] = []
@@ -290,8 +290,8 @@ class Cam05BoundedMediaCallsTests(unittest.TestCase):
             self.assertEqual(len(calls), before_cut + 1)
 
 
-class Cam07RecipeRecursionTests(unittest.TestCase):
-    """CAM-07: parse_recipe catches RecursionError as UsageError."""
+class RecipeRecursionTests(unittest.TestCase):
+    """parse_recipe catches RecursionError as UsageError."""
 
     def test_deeply_nested_json_raises_usage_error(self) -> None:
         with (
@@ -305,8 +305,8 @@ class Cam07RecipeRecursionTests(unittest.TestCase):
             cs_recipe.parse_recipe("[]")
 
 
-class Cam08TimeoutCapTests(unittest.TestCase):
-    """CAM-08: Duration-scaled subprocess timeouts are capped at a finite maximum."""
+class TimeoutCapTests(unittest.TestCase):
+    """Duration-scaled subprocess timeouts are capped at a finite maximum."""
 
     def test_all_six_timeout_sites_cap_huge_duration(self) -> None:
         huge = 1e9
@@ -402,8 +402,8 @@ class Cam08TimeoutCapTests(unittest.TestCase):
         self.assertEqual(seen_t, [cap, cap, cap])
 
 
-class Cam09OsErrorBytesTests(unittest.TestCase):
-    """CAM-09: os_error_reason hides folder paths on POSIX bytes filenames."""
+class OsErrorBytesTests(unittest.TestCase):
+    """os_error_reason hides folder paths on POSIX bytes filenames."""
 
     def test_bytes_filename_strips_folder(self) -> None:
         exc = OSError(errno.ENOENT, "No such file", b"/secret/user/dir/clip.mp4")
@@ -412,8 +412,8 @@ class Cam09OsErrorBytesTests(unittest.TestCase):
         self.assertIn("clip.mp4", reason)
 
 
-class Cam12CoreHardeningBundleTests(unittest.TestCase):
-    """CAM-12 (core): synth lexists, bounded scratch cache read, and review backup size limit."""
+class CoreHardeningBundleTests(unittest.TestCase):
+    """synth lexists, bounded scratch cache read, and review backup size limit."""
 
     def test_synth_check_target_refuses_dangling_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

@@ -1,4 +1,4 @@
-"""Red-first tests for Fix Round 1 in dock/src modules."""
+"""Regression tests for review server, routing, and stage hardening in dock/src modules."""
 
 from __future__ import annotations
 
@@ -85,8 +85,8 @@ def _write_clean_record(
     )
 
 
-class DockFixRound1Test(dock_case.JobCase):
-    """Verify Findings 1, 2, 4, 7, 9, 10, and 11."""
+class DockReviewHardeningTest(dock_case.JobCase):
+    """Covers stale clean fallbacks, replan allowlists, server pinning, and stage edge cases."""
 
     def _run_stage(
         self,
@@ -106,7 +106,7 @@ class DockFixRound1Test(dock_case.JobCase):
             )
         return code, out.getvalue(), err.getvalue()
 
-    def test_f01_stale_clean_dir_falls_back_to_latest_clips(self) -> None:
+    def test_stale_clean_dir_falls_back_to_latest_clips(self) -> None:
         clips_1 = self.split_run / "clips"
         clips_1.mkdir(parents=True)
         (clips_1 / "a_clip01.mp4").write_bytes(b"v1")
@@ -157,7 +157,7 @@ class DockFixRound1Test(dock_case.JobCase):
         argv2 = self.calls()[-1]
         self.assertEqual(argv2[argv2.index("--clips-dir") + 1], str(clean_4))
 
-    def test_f02_replan_uses_subparser_allowlist(self) -> None:
+    def test_replan_uses_subparser_allowlist(self) -> None:
         self.split_run.mkdir(parents=True, exist_ok=True)
         (self.split_run / "signals.json").write_text(
             "{}", encoding="utf-8", newline="\n"
@@ -194,7 +194,7 @@ class DockFixRound1Test(dock_case.JobCase):
         self.assertNotIn("--crf=18", argv)
         self.assertNotIn("--resume", argv)
 
-    def test_f04_server_forwards_models_pins_work_and_keep_dest(self) -> None:
+    def test_server_forwards_models_pins_work_and_keep_dest(self) -> None:
         defaults: dict[str, str] = {
             "work": str(self.work),
             "whisper_model": "/models/w.bin",
@@ -308,7 +308,7 @@ class DockFixRound1Test(dock_case.JobCase):
             str(self.root / "kept"),
         )
 
-    def test_f07_sanitize_line_and_512kib_cap_and_nonempty_name(self) -> None:
+    def test_sanitize_line_and_512kib_cap_and_nonempty_name(self) -> None:
         raw = "hello\u2028world\u2029!\ud800end"
         cleaned = cd_doctor.sanitize_line(raw)
         self.assertNotIn("\u2028", cleaned)
@@ -363,7 +363,7 @@ class DockFixRound1Test(dock_case.JobCase):
         )
         self.assertIsNotNone(dk_global_record.parse_global_record(s_payload))
 
-    def test_f09_setup_models_offers_open_settings_for_bad_caption_and_collision(
+    def test_setup_models_offers_open_settings_for_bad_caption_and_collision(
         self,
     ) -> None:
         models = self.root / "models"
@@ -406,7 +406,7 @@ class DockFixRound1Test(dock_case.JobCase):
             },
         )
 
-    def test_f10_analyze_preserves_parentheses_in_path(self) -> None:
+    def test_analyze_preserves_parentheses_in_path(self) -> None:
         paren_work = self.root / "Family (1998)"
         paren_run = paren_work / SLUG / "run-01"
         paren_run.mkdir(parents=True)
@@ -423,7 +423,7 @@ class DockFixRound1Test(dock_case.JobCase):
         assert rec is not None
         self.assertEqual(rec["split_run"], f"{SLUG}/run-01")
 
-    def test_f11_standalone_analyze_and_categorize_apply_resume_scope(self) -> None:
+    def test_standalone_analyze_and_categorize_apply_resume_scope(self) -> None:
         self.split_run.mkdir(parents=True, exist_ok=True)
         self.script(
             "analyze",

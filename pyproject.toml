@@ -8,7 +8,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "camsplit"
-version = "0.5.0"
+version = "0.5.1"
 description = "Split a long home-video tape into standalone clips at every camera stop."
 readme = "README.md"
 license = "AGPL-3.0-or-later"
@@ -151,6 +151,7 @@ mypy_path = [
   # conventions pyproject_config's suite imports. Without an entry each folder resolves
   # as an empty namespace package, not the module inside it.
   "$MYPY_CONFIG_FILE_DIR/pyproject_config",
+  "$MYPY_CONFIG_FILE_DIR/pyproject_config/src",
   "$MYPY_CONFIG_FILE_DIR/venv_prune",
   "$MYPY_CONFIG_FILE_DIR/nested_checkout",
   "$MYPY_CONFIG_FILE_DIR/tool_subdirs",

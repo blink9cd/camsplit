@@ -71,7 +71,7 @@ enum SaveCopy {
   private static func syncFolder(
     _ folder: String, of destination: String, calls: FileCalls
   ) throws(Failure) {
-    let descriptor = open(folder, O_RDONLY | O_DIRECTORY)
+    let descriptor = open(folder, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     let synced = descriptor >= 0 && calls.sync(descriptor) == 0
     let reason = String(cString: strerror(errno))
     if descriptor >= 0 { close(descriptor) }
@@ -86,14 +86,14 @@ enum SaveCopy {
   private static func copyBytes(
     _ source: String, to target: String, calls: FileCalls
   ) throws(Failure) {
-    let input = open(source, O_RDONLY | O_NOFOLLOW)
+    let input = open(source, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
     guard input >= 0 else { throw failure("\(source) could not be read") }
     defer { close(input) }
     var status = stat()
     guard fstat(input, &status) == 0, status.st_mode & S_IFMT == S_IFREG else {
       throw Failure(description: "\(source) is not a regular file")
     }
-    let output = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, createMode)
+    let output = open(target, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, createMode)
     guard output >= 0 else { throw failure("the copy beside \(target) could not be made") }
     defer { close(output) }
     var buffer = [UInt8](repeating: 0, count: chunkSize)

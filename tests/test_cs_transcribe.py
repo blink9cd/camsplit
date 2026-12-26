@@ -122,7 +122,8 @@ class MissingModelTests(unittest.TestCase):
         self.assertEqual(
             cs_transcribe.missing_model(self.model, self.vad),
             "no Whisper model: model.bin was not found; run Setup models in Camsplit, "
-            "or choose the model file in Settings (Models)",
+            "choose the model file in Settings (Models), or pass --whisper-model / "
+            "--vad-model (see categorize --help)",
         )
 
     def test_a_missing_vad_model_names_its_own_kind(self) -> None:
@@ -131,7 +132,8 @@ class MissingModelTests(unittest.TestCase):
         self.assertEqual(
             reason,
             "no voice activity model: vad.bin was not found; run Setup models in "
-            "Camsplit, or choose the model file in Settings (Models)",
+            "Camsplit, choose the model file in Settings (Models), or pass "
+            "--whisper-model / --vad-model (see categorize --help)",
         )
 
     def test_the_whisper_model_is_named_first(self) -> None:

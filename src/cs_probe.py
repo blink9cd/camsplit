@@ -81,7 +81,6 @@ def probe_argv(tool: str, path: Path, *, demuxer: str | None = None) -> list[str
 
 def run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
     """Run one ffprobe call under PROBE_MEMORY_LIMIT."""
-    # native-input: ffprobe probe
     return cs_proc.run_bounded(argv, timeout, memory_limit=PROBE_MEMORY_LIMIT)
 
 

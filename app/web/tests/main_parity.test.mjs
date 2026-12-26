@@ -57,7 +57,7 @@ function makeElement(id) {
   };
 }
 
-test("CAM-P06/P08/P09/P10: dismiss banner, manual cut, choose-tape in loopback, preserve setup failure banner", async () => {
+test("dismiss banner, manual cut, choose-tape in loopback, preserve setup failure banner", async () => {
   const ids = [
     "run-summary",
     "status-banner",
@@ -176,15 +176,15 @@ test("CAM-P06/P08/P09/P10: dismiss banner, manual cut, choose-tape in loopback, 
   });
   await new Promise((r) => setTimeout(r, 10));
 
-  // CAM-P06: Dismiss banner clears text, error class, and hides banner.
+  // Dismiss banner clears text, error class, and hides banner.
   assert.equal(elements["status-banner"].classList.contains("hidden"), false);
   elements["btn-banner-dismiss"].click();
   assert.equal(elements["status-banner"].classList.contains("hidden"), true);
   assert.equal(elements["status-banner-text"].textContent, "");
-  // CAM-P04/P09: Without camsplit-review-keep-dest meta, Keep Outputs stays hidden in loopback.
+  // Without camsplit-review-keep-dest meta, Keep Outputs stays hidden in loopback.
   assert.equal(elements["btn-keep-outputs"].classList.contains("hidden"), true);
 
-  // CAM-P08: btn-pick-tape stays visible in loopback mode and calls choose-tape.
+  // btn-pick-tape stays visible in loopback mode and calls choose-tape.
   assert.equal(elements["btn-pick-tape"].classList.contains("hidden"), false);
   elements["btn-pick-tape"].click();
   await new Promise((r) => setTimeout(r, 0));
@@ -202,7 +202,7 @@ test("CAM-P06/P08/P09/P10: dismiss banner, manual cut, choose-tape in loopback, 
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(elements["tape-path"].value, "/tapes/moved.mp4");
 
-  // CAM-P08: Invalid then valid manual cut stages a cut chip.
+  // Invalid then valid manual cut stages a cut chip.
   elements["manual-cut-input"].value = "bad";
   elements["btn-add-cut"].click();
   assert.match(elements["status-banner-text"].textContent, /seconds or HH:MM:SS/);
@@ -210,7 +210,7 @@ test("CAM-P06/P08/P09/P10: dismiss banner, manual cut, choose-tape in loopback, 
   elements["btn-add-cut"].click();
   assert.equal(elements["manual-cuts-list"].children.length, 1);
 
-  // CAM-P09: Open doctor panel, then run Setup Models returning exit 1; failure banner stays!
+  // Open doctor panel, then run Setup Models returning exit 1; failure banner stays!
   elements["doctor-panel"].classList.remove("hidden");
   elements["btn-setup-models"].click();
   await new Promise((r) => setTimeout(r, 0));
@@ -244,11 +244,11 @@ test("CAM-P06/P08/P09/P10: dismiss banner, manual cut, choose-tape in loopback, 
   assert.match(elements["status-banner-text"].textContent, /SHA-256 verification failed/);
   assert.equal(elements["status-banner"].classList.contains("error"), true);
 
-  // CAM-P10: recent-missing surfaces a clear message pointing to Open Run Folder.
+  // recent-missing surfaces a clear message pointing to Open Run Folder.
   globalThis.window.pageApp.receive({ event: "recent-missing", path: "/old/run" });
   assert.match(elements["status-banner-text"].textContent, /Open Run Folder/);
 
-  // CAM-P04: Loopback replan click in main.js keeps success banner and does not call load-run.
+  // Loopback replan click in main.js keeps success banner and does not call load-run.
   elements["btn-replan-run"].click();
   await new Promise((r) => setTimeout(r, 0));
   const replan = pending.shift();

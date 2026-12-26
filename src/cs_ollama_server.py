@@ -62,12 +62,14 @@ NOT_INSTALLED = (
     "Ollama is not installed: ollama was not found on PATH or standard install folders"
 )
 NO_MODELS_FOLDER = (
-    "the Ollama models folder was not found; run Setup models in Camsplit, or choose "
-    "the Ollama models folder in Settings (Models)"
+    "the Ollama models folder was not found; run Setup models in Camsplit, choose "
+    "the Ollama models folder in Settings (Models), or pass --ollama-models "
+    "(see categorize --help)"
 )
 NO_MODEL = (
     "the model {model} is not in the Ollama models folder; run Setup models in "
-    "Camsplit, or pick another caption model in Settings (Transcript and caption)"
+    "Camsplit, pick another caption model in Settings (Transcript and caption), "
+    "or pass --caption-model (see categorize --help)"
 )
 
 

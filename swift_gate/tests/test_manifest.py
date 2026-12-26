@@ -220,15 +220,30 @@ class FloorConfigTests(unittest.TestCase):
     def test_a_pyproject_without_the_table_is_an_empty_config(self) -> None:
         self.assertEqual(self._config("[tool.other]\nx = 1\n"), swgate_config.Config())
 
-    def test_the_nearest_pyproject_answers_even_without_the_table(self) -> None:
-        # Nearest-pyproject semantics (the family policy): a pyproject lacking the
-        # table is NOT walked past, so nothing above it can supply the floor.
+    def test_ancestor_floor_is_inherited_and_overridden_by_nearest_source(
+        self,
+    ) -> None:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            write(root / "pyproject.toml", '[tool.swift_gate]\nmacos_floor = "14"\n')
+            (root / ".git").mkdir()
+            write(
+                root / "config" / "gates" / "swift_gate.toml",
+                'macos_floor = "14"\nexclude = ["samples"]\n',
+            )
             write(root / "pkg" / "pyproject.toml", "[tool.other]\nx = 1\n")
-            config = swgate_config.read_config(root / "pkg")
-        self.assertIsNone(config.macos_floor)
+            inherited = swgate_config.read_config(root / "pkg")
+            write(
+                root / "pkg" / ".gates.toml",
+                '[swift_gate]\nmacos_floor = "15"\nexclude = ["local_ex"]\n',
+            )
+            overridden = swgate_config.read_config(root / "pkg")
+        self.assertEqual(inherited.macos_floor, "14")
+        self.assertEqual(inherited.excludes, ((root / "samples").resolve(),))
+        self.assertEqual(overridden.macos_floor, "15")
+        self.assertEqual(
+            overridden.excludes,
+            ((root / "samples").resolve(), (root / "pkg" / "local_ex").resolve()),
+        )
 
     def test_excludes_resolve_against_the_pyproject_dir(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -237,16 +252,23 @@ class FloorConfigTests(unittest.TestCase):
             config = swgate_config.read_config(root / "pkg")
         self.assertEqual(config.excludes, (root / "samples",))
 
-    def test_excludes_allow_parent_relative_sibling_paths(self) -> None:
+    def test_excludes_allow_parent_relative_sibling_paths_within_repo(self) -> None:
         """Nested Swift packages legitimately exclude shared local package sources."""
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
+            (root / ".git").mkdir()
             nested = root / "app" / "menubar"
             write(
                 nested / "pyproject.toml",
                 '[tool.swift_gate]\nexclude = ["../../shared/Sources/Live"]\n',
             )
             config = swgate_config.read_config(nested)
+            write(
+                nested / "pyproject.toml",
+                '[tool.swift_gate]\nexclude = ["../../../outside"]\n',
+            )
+            with self.assertRaises(ConfigError):
+                swgate_config.read_config(nested)
         self.assertEqual(config.excludes, (root / "shared" / "Sources" / "Live",))
 
     def test_a_malformed_config_message_carries_no_absolute_path(self) -> None:

@@ -106,6 +106,7 @@ class CleanStepAndRouteBranchTest(dock_case.JobCase):
             self.assertEqual(
                 rev_mock.call_args.kwargs["global_defaults"],
                 {
+                    "keep_retire": True,
                     "work": str(self.work),
                     "whisper_model": "/models/w.bin",
                     "vad_model": "/models/v.bin",
@@ -126,7 +127,10 @@ class CleanStepAndRouteBranchTest(dock_case.JobCase):
         self.assertEqual(
             cd_cli._optional_mode([], "--transcript", "--no-transcript"), "auto"
         )
-        self.assertEqual(cd_cli._global_defaults(cd_route.Routed(None, [], [])), {})
+        self.assertEqual(
+            cd_cli._global_defaults(cd_route.Routed(None, [], [])),
+            {"keep_retire": True},
+        )
 
     def test_review_tape_picker_validation_and_server_work_pinning(self) -> None:
         self.assertIsNone(cd_review_tape.validate_picked_tape(Path("bad\x00.mp4")))

@@ -218,7 +218,7 @@ package, and is not executable (no execute mode bits and `access(..., X_OK)` fai
 unique `id` (`[a-z][a-z0-9-]{0,31}`), `label` (1 to 80 non-blank characters, no `Cc`/`Cf`),
 optional `help` (at most 400 characters, no `Cc`/`Cf` except newline), `target` (a clean
 `~/...` relative path with no `.`, `..`, `\`, or control characters, unique ignoring case
-and Unicode form), optional `env_key` (`[A-Z][A-Z0-9_]{0,63}` for `KEY=VALUE\n` format, or
+and Unicode form), optional `env_key` (`[A-Z][A-Z0-9_]{0,63}` for `KEY=VALUE\n` format, or <!-- prose: ignore[review-tag] ASCII env-var regex -->
 raw single-line token when omitted), and optional `mode` (`0600` by default, or `0400`).
 `choose-file` accepts optional `extensions` (list of extensions without a leading dot) and
 optional `directories` (`true` to allow picking either a matching file or a regular folder,
@@ -228,7 +228,7 @@ The `open-secret-sheet` native action (`{"id": "<id>"}`) opens a native `NSSecur
 sheet in Swift, creates missing parent folders at `0700`, writes the secret atomically
 (temp file + `fchmod` + `fsync` + `rename`, refusing symlinks anywhere in the path) or
 removes it, and replies **only** `{"id", "configured", "mode_ok"}` (secret values never
-enter JavaScript or HTML). Status checks accept owner read-only `0400` alongside `0600`,
+enter JavaScript or HTML). Status checks accept user read-only `0400` alongside `0600`,
 and the sheet offers `Fix Permissions` (`O_NOFOLLOW` + `fchmod`) for loose regular files
 plus `Remove Symlink` / atomic `Replace Symlink` when a symlink stands at the target leaf
 (parent-directory symlinks remain refused). `secret-status` (`{"id": "<id>"}`) checks
@@ -264,8 +264,8 @@ file is JSON with sorted keys, two-space indentation, and one trailing newline.
 ## Swift library: `PageAppLive`
 
 `app/Package.swift` exports `PageAppLive` as a Swift library product (alongside `PageAppCore`
-and the `page-app` executable), so another macOS host process—such as a `menubar_kit` tray
-app—can open and drive an interactive `page_app_kit` window in-process without duplicating the
+and the `page-app` executable), so another macOS host process (such as a `menubar_kit` tray
+app) can open and drive an interactive `page_app_kit` window in-process without duplicating the
 bridge or WebKit confinement layer.
 
 Public host surface in `PageAppLive`:

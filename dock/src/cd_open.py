@@ -14,7 +14,7 @@ import os
 import stat
 import subprocess
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -114,7 +114,7 @@ def review(
     tape: Path,
     opener: Opener = system_opener,
     *,
-    global_defaults: dict[str, str] | None = None,
+    global_defaults: Mapping[str, object] | None = None,
 ) -> int:
     """Pop out the interactive boundary review UI for *tape*'s last finished run."""
     record = cd_record.latest_record(work, tape)

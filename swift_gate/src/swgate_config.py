@@ -23,6 +23,7 @@ own location.
 from __future__ import annotations
 
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 sys.path.insert(
@@ -33,8 +34,8 @@ import pyproject_config  # noqa: E402 - import follows the sys.path bootstrap ab
 
 from swgate_model import Config, ConfigError  # noqa: E402 - same
 
-_TABLE = "swift_gate"  # the pyproject [tool.<name>] table this tool reads
-_EXCLUDE_KEY = "exclude"  # the path-list key, resolved against the pyproject's dir
+_TABLE = "swift_gate"  # the stage table this tool reads
+_EXCLUDE_KEY = "exclude"  # the path-list key, resolved repo-bounded
 _FLOOR_KEY = "macos_floor"  # the scalar key, validated here
 
 
@@ -44,36 +45,40 @@ def read_config(
     is_file: pyproject_config.IsFileFn = pyproject_config.default_is_file,
     read_text: pyproject_config.ReadTextFn = pyproject_config.default_read_text,
 ) -> Config:
-    """The ``[tool.swift_gate]`` config of the nearest pyproject at or above *start*.
+    """Resolve layered ``swift_gate`` config from ``config/gates/``, ``pyproject.toml``, and ``.gates.toml``.
 
-    No pyproject, or a nearest one without the table, gives an empty :class:`Config`.
-    A malformed file or a wrongly typed value raises :class:`ConfigError`, whose message
-    carries no absolute path.
+    ``exclude`` merges additively (repo-bounded for shared local package paths);
+    ``macos_floor`` uses the nearest ancestor-or-self source. A malformed file or a
+    wrongly typed value raises :class:`ConfigError`, whose message carries no absolute path.
     """
     try:
-        found = pyproject_config.read_tool_table(
-            start, table=_TABLE, is_file=is_file, read_text=read_text
+        sources = pyproject_config.read_gate_sources(
+            _TABLE, start, walk_down=True, is_file=is_file, read_text=read_text
         )
-        if found is None:
-            return Config()
-        # Nested Swift packages legitimately exclude shared local package sources
-        # reached via parent-relative paths, so allow_outside_base is enabled here.
-        excludes = pyproject_config.read_path_lists(
+        excludes = pyproject_config.read_gate_path_lists(
+            _TABLE,
             start,
-            table=_TABLE,
             keys=(_EXCLUDE_KEY,),
+            walk_down=True,
             is_file=is_file,
             read_text=read_text,
-            allow_outside_base=True,
         )[_EXCLUDE_KEY]
     except pyproject_config.ConfigError as exc:
         # One exit-2 class for the whole tool: callers catch swgate_model's ConfigError.
         raise ConfigError(str(exc)) from exc
-    _, table = found
-    return Config(excludes=tuple(excludes), macos_floor=_floor_from(table))
+    if not sources:
+        return Config()
+    here = start.resolve()
+    start_dir = here.parent if is_file(here) else here
+    floor: str | None = None
+    for source in sources:
+        declared = _floor_from(source.table)
+        if declared is not None and start_dir.is_relative_to(source.base_dir.resolve()):
+            floor = declared
+    return Config(excludes=excludes, macos_floor=floor)
 
 
-def _floor_from(table: dict[str, object]) -> str | None:
+def _floor_from(table: Mapping[str, object]) -> str | None:
     """The table's ``macos_floor``, None when absent; :class:`ConfigError` if not a string."""
     floor = table.get(_FLOOR_KEY)
     if floor is not None and not isinstance(floor, str):

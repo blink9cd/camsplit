@@ -69,9 +69,13 @@ def apply_session_defaults(
             if global_defaults.get(key) is not None:
                 copied[key] = global_defaults[key]
                 changed = True
-    if action == "keep-outputs" and global_defaults.get("keep_dest") is not None:
-        copied["dest"] = global_defaults["keep_dest"]
-        changed = True
+    if action == "keep-outputs":
+        if global_defaults.get("keep_dest") is not None:
+            copied["dest"] = global_defaults["keep_dest"]
+            changed = True
+        if isinstance(global_defaults.get("keep_retire"), bool):
+            copied["retire"] = global_defaults["keep_retire"]
+            changed = True
     return copied if changed else body
 
 

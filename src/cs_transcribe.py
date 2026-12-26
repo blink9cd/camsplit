@@ -65,8 +65,9 @@ NO_WHISPER = (
 #: with GUI remediation wording. It names no folder, since it is written into every clip's
 #: text record.
 NO_MODEL = (
-    "no {kind}: {name} was not found; run Setup models in Camsplit, or choose the "
-    "model file in Settings (Models)"
+    "no {kind}: {name} was not found; run Setup models in Camsplit, choose the "
+    "model file in Settings (Models), or pass --whisper-model / --vad-model "
+    "(see categorize --help)"
 )
 
 
@@ -76,10 +77,11 @@ def models_folder() -> Path:
 
 
 def _missing(path: Path, label: str) -> MissingToolError:
-    """The error for one missing model file, naming the Settings field that sets it."""
+    """The error for one missing model file, naming Settings and CLI options."""
     return MissingToolError(
-        f"the {label} file {path} was not found; run Setup models in Camsplit, or "
-        f"choose an existing file in Settings (Models)"
+        f"the {label} file {path} was not found; run Setup models in Camsplit, "
+        "choose an existing file in Settings (Models), or pass --whisper-model / "
+        "--vad-model (see categorize --help)"
     )
 
 

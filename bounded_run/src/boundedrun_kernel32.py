@@ -6,10 +6,10 @@ module on ``sys.path``.
 
 Why these sit apart
 -------------------
-These are transcriptions of the Win32 headers (structure layouts and the function table) with
-no behavior of their own; the job API and IOCP watcher that call through them live in
+These are pure transcriptions of the Win32 headers (structure layouts and the function table)
+with no behavior of their own; the job API and IOCP watcher that call through them live in
 ``boundedrun_winjob.py``, and ``bounded_run`` re-exports the layout names so its tests read them
-from ``bounded_run``.
+where they always have.
 
 Entry point assumptions
 -----------------------

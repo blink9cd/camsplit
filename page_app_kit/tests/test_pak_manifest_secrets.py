@@ -1,7 +1,7 @@
 """Manifest keys for ``secrets``, ``doctor_action``, and their reserved names.
 
 Tests ``secrets`` validation (unique ids, safe ``~/`` relative targets, ``env_key`` format,
-owner-only ``mode``, labels and help text), ``doctor_action`` validation against declared
+user-only ``mode``, labels and help text), ``doctor_action`` validation against declared
 actions, baking, ``describe`` output, and reserved native/menu names.
 """
 

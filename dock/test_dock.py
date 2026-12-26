@@ -8,6 +8,7 @@ reaches the dock's suites through this file.
 
 from __future__ import annotations
 
+import importlib.util
 import io
 import json
 import os
@@ -44,6 +45,35 @@ def _modules(suite: unittest.TestSuite) -> set[str]:
     return found
 
 
+def _type_check_dirs(project: Path, target: Path) -> set[Path]:
+    """Return mypy search dirs for *target*: explicit ``mypy_path`` or derived."""
+    with (project / "pyproject.toml").open("rb") as stream:
+        raw = tomllib.load(stream).get("tool", {}).get("mypy", {}).get("mypy_path")
+    if isinstance(raw, list):
+        return {
+            Path(entry.replace("$MYPY_CONFIG_FILE_DIR", str(project))).resolve()
+            for entry in raw
+        }
+    gate = next(
+        (
+            ancestor / "utilities" / "python_gate" / "python_gate.py"
+            for ancestor in project.resolve().parents[:4]
+            if (ancestor / "utilities" / "python_gate" / "python_gate.py").is_file()
+        ),
+        None,
+    )
+    assert gate is not None, "no mypy_path declared and utilities/python_gate not found"
+    spec = importlib.util.spec_from_file_location("_pg_mypypath", gate)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        sys.modules.pop(spec.name, None)
+    return {Path(entry).resolve() for entry in module.resolve_mypy_paths(target, ())}
+
+
 class AggregatorTest(unittest.TestCase):
     """The wiring: this file folds in every suite in tests/, and mypy sees the dock."""
 
@@ -55,10 +85,9 @@ class AggregatorTest(unittest.TestCase):
         self.assertTrue(expected, "no suite file found in tests/")
 
     def test_the_dock_folders_are_type_checked(self) -> None:
-        with (_HERE.parent / "pyproject.toml").open("rb") as stream:
-            mypy_path = tomllib.load(stream)["tool"]["mypy"]["mypy_path"]
+        dirs = _type_check_dirs(_HERE.parent, _HERE)
         for folder in ("dock", "dock/src", "dock/tests", "camsplit_project"):
-            self.assertIn(f"$MYPY_CONFIG_FILE_DIR/{folder}", mypy_path)
+            self.assertIn((_HERE.parent / folder).resolve(), dirs)
 
 
 class EntryFileTest(unittest.TestCase):

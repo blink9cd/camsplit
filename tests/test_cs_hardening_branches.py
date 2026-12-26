@@ -1,4 +1,4 @@
-"""Branch-coverage tests for Wave 2A hardening paths (cs_keep, cs_discover, cs_proc, cs_resume)."""
+"""Branch-coverage tests for core hardening paths (cs_keep, cs_discover, cs_proc, cs_resume)."""
 
 from __future__ import annotations
 
@@ -21,8 +21,8 @@ import cs_resume  # noqa: E402 - same bootstrap
 from cs_types import ProbeFacts  # noqa: E402 - same bootstrap
 
 
-class Wave2ABranchTests(unittest.TestCase):
-    """Cover every defensive branch added in Wave 2A hardening."""
+class HardeningBranchTests(unittest.TestCase):
+    """Cover every defensive branch in core hardening helpers."""
 
     def test_cap_timeout_handles_non_finite(self) -> None:
         self.assertEqual(cs_proc.cap_timeout(math.inf), cs_proc.MAX_DURATION_TIMEOUT_S)

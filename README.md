@@ -69,9 +69,9 @@ through; [dock_kit/dock_kit_app.md](dock_kit/dock_kit_app.md) covers the app its
 ## Review boundaries
 
 From any finished tape in **Camsplit**, click **Review boundaries** (or run
-`python dock/dock.py review --item <tape> --work <work-folder>`) to pop open the interactive
-boundary review page in your browser on a local loopback server, pre-loaded with that
-tape's run and video path. You can inspect the before and after frames of each kept and
+`python dock/dock.py review --item <tape>` with the work folder in the settings argv) to pop
+open the interactive boundary review page in your browser on a local loopback server,
+pre-loaded with that tape's run and video path. You can inspect the before and after frames of each kept and
 rejected boundary, toggle or delete false cuts, promote rejected ones, save `plan.json`,
 re-cut clips, and run `clean`, `categorize`, `replan`, `compare`, and `keep` without
 installing a second macOS app or Dock icon.

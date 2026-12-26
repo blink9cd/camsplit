@@ -29,7 +29,7 @@ import csa_record
 from cs_errors import CamsplitError
 
 #: Tool version recorded by stage outputs created from Review.
-TOOL_VERSION = "0.4.0"
+TOOL_VERSION = "0.5.1"
 
 type CheckKeys = Callable[[Mapping[str, object], frozenset[str]], None]
 type RequirePath = Callable[[Mapping[str, object], str], Path]

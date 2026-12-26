@@ -141,9 +141,9 @@ class RenderTests(unittest.TestCase):
     ) -> None:
         self.assertIn("Dropped spans", self.page)
         self.assertIn("under --min-clip 1 s", self.page)
-        self.assertNotIn("--min-clip 0", self.page)
+        self.assertIn("--min-clip 0", self.page)
         self.assertIn(
-            "Set Min clip to 0 in Settings (Cut detection) and run again to keep them.",
+            "Set Min clip to 0 in Settings (Cut detection) or pass --min-clip 0 and run again to keep them.",
             self.page,
         )
         self.assertIn("start, 00:00:10.200", self.page)

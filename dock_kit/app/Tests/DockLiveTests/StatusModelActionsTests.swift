@@ -360,7 +360,7 @@ func statusModelDecodesGlobalRecordWhenTopLevelTracksDeclared() async throws {
   let scratch = try LiveScratch()
   let jid = "00000001765180000001-00000001"
   let settings = try writeGlobalRecordFixture(in: scratch, jid: jid)
-  let model = StatusModel(settings: settings)
+  let model = StatusModel(settings: settings, showPriorHistory: true)
   await model.readStatus()
   model.select(jid, origin: .hand)
   #expect(model.detail?.usesGlobalRecord == true)

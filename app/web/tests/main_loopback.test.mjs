@@ -54,7 +54,7 @@ function makeElement(id) {
   };
 }
 
-test("CAM-06: loopback browser hides cancel/reveal buttons and surfaces saveEdits warnings", async () => {
+test("loopback browser hides cancel/reveal buttons and surfaces saveEdits warnings", async () => {
   const ids = [
     "run-summary",
     "status-banner",

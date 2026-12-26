@@ -2,6 +2,21 @@
 
 Notable changes to this project, newest first.
 
+## 0.5.1 - 2026-12-26
+
+### Fixed
+
+- Synced `camsplit.__version__` and `csa_stages.TOOL_VERSION` to `0.5.1`.
+- Restored CLI flag hints (`--whisper-model`, `--vad-model`, `--ollama-models`,
+  `--caption-model`, `--min-clip 0`, and `categorize --help`) alongside Dock Settings hints
+  in missing-model and dropped-span messages.
+- Threaded `keep_retire` (inverted from Dock's "Keep work area active after Keep" setting)
+  into loopback Review sessions and failed closed (`403`) on `keep-outputs` when no keep
+  destination is configured.
+- Updated `app/app.md`, `app/cs_app/cs_app.md`, and `app/samples/check-manifest.txt` to
+  document all ten Review actions, fixed `dock/dock.py review` usage in `README.md`, and
+  stripped the four new `native-input` markers during public export.
+
 ## 0.5.0 - 2026-12-26
 
 ### Added
@@ -9,8 +24,26 @@ Notable changes to this project, newest first.
 - Interactive **Review boundaries** loopback web app launched directly from the Dock app
   (`dock/dock.py review`), supporting plan editing, re-cutting, cleaning, categorizing,
   replanning, video/audio comparison, preflight doctor checks, and model setup.
-- Dock app support for global-action records, standalone stage actions, and macOS standard
-  install-folder fallback (`ffmpeg`, `ffprobe`, `tesseract`, and `ollama`).
+- **Camsplit Review** app (`app/`, built on `page_app_kit` and `menubar_kit`): opens an
+  analyzed run folder to inspect thumbnails, toggle, delete, or promote boundaries, save
+  `plan.json` and `report.html`, run `cut`, `clean`, `categorize`, `replan`, `compare`,
+  and `keep`, and run **Doctor** and **Setup models**.
+- Standalone Dock stage actions (`dock/src/cd_stages.py`, `dock/camsplit.dock.json`): adds
+  `analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`, `compare-audio`, and `keep`
+  actions, global-action records, macOS standard install-folder fallback (`ffmpeg`,
+  `ffprobe`, `tesseract`, and `ollama`), and Settings parity (`--dock-clean`, deinterlace,
+  band lines, chroma shift, denoise, `Resume scope`, `Keep destination folder`, and
+  `Keep work area active after Keep`).
+- `reclock` command (`src/cs_reclock.py`, `src/cs_reclock_cli.py`): re-runs only stamp
+  location and clock reading on `--input` against an existing `signals.json`, preserving
+  saved junk, cuts, frame scores, duration, and audio-step signals while writing a new
+  `signals.json` (with `reclocked_from`) and `plan.json` into the next free `run-NN`
+  folder.
+- `categorize --resume` (`src/cs_categorize_resume.py`): writes per-clip `progress.jsonl`
+  checkpoints and carries over already-passed clips with intact `.mp4` and `.txt` outputs
+  from matching prior runs without re-running OCR, scene captions, or transcription.
+- `categorize --use-latest-signals`, `categorize --date-overrides FILE`
+  (`src/cs_categorize_overrides.py`), `--clean-names`, and `--separate-notes`.
 - Public README screenshots for the Dock app, Review UI, and HTML report.
 
 ### Changed
@@ -27,15 +60,14 @@ Notable changes to this project, newest first.
   icon or its window queues each tape, at any depth in a folder, splits it into clips,
   optionally cleans them (`off`, `video`, or `video+audio`), and sorts the clips by their
   date stamp, one tape at a time. Its window shows the queue, the running tape's
-  progress, and the history, offers Show clips, Open report, and Review boundaries (a
-  local loopback browser pop-out pre-loaded with that tape's run and video path) on a
-  finished run, and sets every option of `split` and `categorize` in its Settings window.
-  `dock/dock.md` covers it. It runs on the dock kit, vendored at `dock_kit/` with the
-  libraries it imports and builds, signs, and installs the app through: `help_formatter`,
-  `atomic_write`, `run_lock`, `signed_app`, `launchd_agent`, `os_schedule_gen`,
-  `inkscape_locate`, `swift_gate`, `pyproject_config`, `venv_prune`, `nested_checkout`,
-  and `tool_subdirs`. `camsplit_project/` finds them from `[tool.camsplit]
-  shared_libraries` in `pyproject.toml`.
+  progress, and the history, offers Show clips and Open report on a finished run, and sets
+  every option of `split` and `categorize` in its Settings window. `dock/dock.md` covers
+  it. It runs on the dock kit, vendored at `dock_kit/` with the libraries it imports and
+  builds, signs, and installs the app through: `help_formatter`, `atomic_write`, `run_lock`,
+  `signed_app`, `launchd_agent`, `os_schedule_gen`, `inkscape_locate`, `swift_gate`,
+  `pyproject_config`, `venv_prune`, `nested_checkout`, and `tool_subdirs`.
+  `camsplit_project/` finds them from `[tool.camsplit] shared_libraries` in
+  `pyproject.toml`.
 - A `Scene:` line in each clip's text record, between `Title text:` and `Transcript:`:
   one sentence from a local Ollama vision model (`qwen2.5vl:3b` by default,
   `--caption-model` for another) looking at five frames of the clip with the date stamp
@@ -54,19 +86,6 @@ Notable changes to this project, newest first.
   order while skipping hidden entries, `.part` files, symlinked folders, symlinked files
   escaping the root, and camsplit's own output folders, assigning collision-free flat
   slugs and protecting every input tree from writes.
-- `reclock` command (`src/cs_reclock.py`, `src/cs_reclock_cli.py`): re-runs only stamp
-  location and clock reading on `--input` against an existing `signals.json`, preserving
-  saved junk, cuts, frame scores, duration, and audio-step signals while writing a new
-  `signals.json` (with `reclocked_from`) and `plan.json` into the next free `run-NN`
-  folder.
-- `categorize --resume` (`src/cs_categorize_resume.py`): writes per-clip `progress.jsonl`
-  checkpoints and carries over already-passed clips with intact `.mp4` and `.txt`
-  outputs from matching prior runs without re-running OCR, scene captions, or
-  transcription.
-- `categorize --use-latest-signals` (reads `signals.json` from the highest-numbered
-  sibling `run-NN` folder beside the plan's run folder) and
-  `categorize --date-overrides FILE` (`src/cs_categorize_overrides.py`, applies verified
-  date or undated overrides from JSON).
 - `--progress-lines` on `split` and `categorize` (`src/cs_progress.py`): prints flushed
   progress lines (`tape: step <n> of 8`, `clips: clip <n> of <N>`) for progress bars
   without changing default output.
@@ -82,15 +101,6 @@ Notable changes to this project, newest first.
   `setup-models` downloads missing pinned Whisper and VAD models over HTTPS with
   SHA-256 verification, symlink checks right before atomic replacement, and isolated
   loopback `ollama pull` with `OLLAMA_NO_CLOUD=1` (refusing cloud models).
-- **Camsplit Review** app (`app/`, built on `page_app_kit` and `menubar_kit`): opens an
-  analyzed run folder to inspect thumbnails, toggle, delete, or promote boundaries, save
-  `plan.json` and `report.html`, run `cut`, `clean`, `categorize`, `replan`, `compare`,
-  and `keep`, and run **Doctor** and **Setup models**.
-- Standalone Dock stage actions and Settings parity (`dock/dock.py`,
-  `dock/camsplit.dock.json`): adds `analyze`, `cut`, `clean`, `categorize`, `replan`,
-  `compare`, `compare-audio`, and `keep` actions alongside the `Clean` settings group
-  (`--dock-clean`, deinterlace, band lines, chroma shift, denoise), `Resume scope`,
-  `Keep destination folder`, and `Keep work area active after Keep`.
 - Flat-gray no-signal detection (`gray` junk kind, `--gray-chroma-max`, default `12.0`):
   treats neutral flat-gray digitizer screens as junk gaps rather than recording frames.
 - Plausible-year filtering (`--min-year`, default `1975`; `--max-year`, default `0` for

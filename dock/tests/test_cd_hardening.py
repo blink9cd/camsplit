@@ -1,4 +1,4 @@
-"""Regression tests for Wave 2A dock hardening (CAM-04, CAM-10, CAM-11, CAM-12)."""
+"""Regression tests for dock hardening (latest clips, setup-models integrity, arrow split, review server)."""
 
 from __future__ import annotations
 
@@ -27,8 +27,8 @@ import cd_review_server  # noqa: E402 - same bootstrap
 import cd_setup_models  # noqa: E402 - same bootstrap
 
 
-class Cam04DockLatestClipsTests(unittest.TestCase):
-    """CAM-04 (dock): _latest_clips_dir skips partial clips-2 with no matching splits CSV."""
+class DockLatestClipsTests(unittest.TestCase):
+    """_latest_clips_dir skips partial clips-2 with no matching splits CSV."""
 
     def test_skips_unpaired_clips_2_and_picks_paired_clips(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -51,8 +51,8 @@ class Cam04DockLatestClipsTests(unittest.TestCase):
             self.assertEqual(found, (clips1, 1))
 
 
-class Cam10SetupModelsIntegrityTests(unittest.TestCase):
-    """CAM-10: _setup_file_model verifies SHA-256 and write_verified_stream re-checks symlink."""
+class SetupModelsIntegrityTests(unittest.TestCase):
+    """_setup_file_model verifies SHA-256 and write_verified_stream re-checks symlink."""
 
     def test_existing_file_with_same_size_but_wrong_sha_is_redownloaded(self) -> None:
         good = b"good-model-bytes"
@@ -114,8 +114,8 @@ class Cam10SetupModelsIntegrityTests(unittest.TestCase):
             self.assertGreaterEqual(checks, 2)
 
 
-class Cam11DockArrowSplitTests(unittest.TestCase):
-    """CAM-11 (dock): _clips_folder splits from the right when tape name holds ' -> '."""
+class DockArrowSplitTests(unittest.TestCase):
+    """_clips_folder splits from the right when tape name holds ' -> '."""
 
     def test_ok_line_with_arrow_in_tape_name(self) -> None:
         tape = Path("/tapes/a -> b.mp4")
@@ -126,8 +126,8 @@ class Cam11DockArrowSplitTests(unittest.TestCase):
         )
 
 
-class Cam12DockHardeningTests(unittest.TestCase):
-    """CAM-12 (dock): NUL check in cd_doctor, asset cap and NaN rejection in cd_review_server."""
+class DockHardeningTests(unittest.TestCase):
+    """NUL check in cd_doctor, asset cap and NaN rejection in cd_review_server."""
 
     def test_doctor_rejects_nul_in_model_paths(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

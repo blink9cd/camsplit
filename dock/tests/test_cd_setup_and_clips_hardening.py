@@ -1,4 +1,4 @@
-"""Regression tests for Wave 2A fix round 1 (dock: CAM-10, CAM-04, NUL guards)."""
+"""Regression tests for dock setup-models, clips validation, and NUL-path guards."""
 
 from __future__ import annotations
 
@@ -49,8 +49,8 @@ def _seams(models_dir: Path) -> cd_setup_models.SetupSeams:
     )
 
 
-class Cam10SetupModelsHardeningTests(unittest.TestCase):
-    """CAM-10: TOCTOU OSError handling, hardened _file_sha256, and reparse check."""
+class SetupModelsHardeningTests(unittest.TestCase):
+    """TOCTOU OSError handling, hardened _file_sha256, and reparse check."""
 
     def test_setup_file_model_catches_toctou_oserror_during_inspection(self) -> None:
         data = b"model-bytes"
@@ -259,8 +259,8 @@ class Cam10SetupModelsHardeningTests(unittest.TestCase):
                 cd_setup_models.write_verified_stream(io.BytesIO(data), spec, dest)
 
 
-class Cam04LatestClipsAndSplitsTests(unittest.TestCase):
-    """CAM-04: _latest_clips_dir validates all listed/planned clips; splits_for filters."""
+class LatestClipsAndSplitsTests(unittest.TestCase):
+    """_latest_clips_dir validates all listed/planned clips; splits_for filters."""
 
     def test_latest_clips_dir_skips_partial_clips2_for_complete_clips(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

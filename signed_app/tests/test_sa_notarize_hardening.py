@@ -1,4 +1,4 @@
-"""Wave 2 hardening tests for `sa_notarize` (AGT-13)."""
+"""Hardening tests for `sa_notarize`."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import sa_notarize  # noqa: E402 - on sys.path once _app_fixtures is imported
 
 
 class NotarizeHardeningTest(unittest.TestCase):
-    """AGT-13: pinned absolute system tool paths and RecursionError guard."""
+    """Pinned absolute system tool paths and RecursionError guard."""
 
     def test_system_tool_paths_are_absolute(self) -> None:
         self.assertEqual(getattr(sa_notarize, "_DITTO", None), "/usr/bin/ditto")

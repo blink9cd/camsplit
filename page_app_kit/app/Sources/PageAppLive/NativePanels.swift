@@ -22,6 +22,19 @@ public enum SecretSheetResult: Equatable, Sendable {
   case cancel
 }
 
+/// Current on-disk state of a secret passed when opening the native secret sheet.
+public struct SecretSheetState: Equatable, Sendable {
+  public let configured: Bool
+  public let modeOK: Bool
+  public let symlinked: Bool
+
+  public init(configured: Bool, modeOK: Bool = true, symlinked: Bool = false) {
+    self.configured = configured
+    self.modeOK = modeOK
+    self.symlinked = symlinked
+  }
+}
+
 /// The panels the native actions show. Each answers once, on the main actor, with the chosen
 /// path or nil when the panel was dismissed.
 @MainActor
@@ -52,7 +65,7 @@ public protocol NativePanels: AnyObject {
     done: @escaping @MainActor (SecretSheetResult) -> Void)
   /// Ask the person to manage a declared secret, including permission and leaf-symlink recovery.
   func enterSecret(
-    _ spec: SecretSpec, configured: Bool, modeOK: Bool, symlinked: Bool, from role: WindowRole,
+    _ spec: SecretSpec, state: SecretSheetState, from role: WindowRole,
     done: @escaping @MainActor (SecretSheetResult) -> Void)
 }
 
@@ -68,10 +81,10 @@ extension NativePanels {
 
   /// Default forwarding for existing conformers that only implement basic secret entry.
   public func enterSecret(
-    _ spec: SecretSpec, configured: Bool, modeOK: Bool, symlinked: Bool, from role: WindowRole,
+    _ spec: SecretSpec, state: SecretSheetState, from role: WindowRole,
     done: @escaping @MainActor (SecretSheetResult) -> Void
   ) {
-    enterSecret(spec, configured: configured, from: role, done: done)
+    enterSecret(spec, configured: state.configured, from: role, done: done)
   }
 }
 
@@ -154,23 +167,23 @@ public final class AppKitPanels: NativePanels {
     done: @escaping @MainActor (SecretSheetResult) -> Void
   ) {
     enterSecret(
-      spec, configured: configured, modeOK: true, symlinked: false, from: role, done: done)
+      spec, state: SecretSheetState(configured: configured), from: role, done: done)
   }
 
   public func enterSecret(
-    _ spec: SecretSpec, configured: Bool, modeOK: Bool, symlinked: Bool,
+    _ spec: SecretSpec, state: SecretSheetState,
     from role: WindowRole = .main, done: @escaping @MainActor (SecretSheetResult) -> Void
   ) {
     let alert = NSAlert()
     let modeText = String(format: "%04o", spec.mode)
-    let needsRecovery = symlinked || (configured && !modeOK)
+    let needsRecovery = state.symlinked || (state.configured && !state.modeOK)
     alert.alertStyle = needsRecovery ? .warning : .informational
     alert.messageText = spec.label
-    if symlinked {
+    if state.symlinked {
       alert.informativeText =
         "A symbolic link exists at \(spec.target). Remove it or save a new value to replace it "
         + "atomically (mode \(modeText))."
-    } else if configured && !modeOK {
+    } else if state.configured && !state.modeOK {
       alert.informativeText =
         "The file at \(spec.target) has loose permissions. Fix permissions to mode \(modeText) or save a new value."
     } else {
@@ -179,17 +192,16 @@ public final class AppKitPanels: NativePanels {
     }
     let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 320, height: 24))
     field.placeholderString =
-      symlinked
+      state.symlinked
       ? "Paste new value to replace link…"
-      : (configured ? "Paste new value to replace…" : "Paste or type secret…")
+      : (state.configured ? "Paste new value to replace…" : "Paste or type secret…")
     alert.accessoryView = field
-    let buttons = Self.secretButtons(
-      configured: configured, modeOK: modeOK, symlinked: symlinked, modeText: modeText)
+    let buttons = Self.secretButtons(state: state, modeText: modeText)
     var cancelButton: NSButton?
-    for (title, key, result) in buttons {
-      let button = alert.addButton(withTitle: title)
-      button.keyEquivalent = key
-      if symlinked, result == .cancel {
+    for specButton in buttons {
+      let button = alert.addButton(withTitle: specButton.title)
+      button.keyEquivalent = specButton.key
+      if state.symlinked, specButton.result == .cancel {
         cancelButton = button
       }
     }
@@ -199,7 +211,7 @@ public final class AppKitPanels: NativePanels {
       let entered = field.stringValue
       field.stringValue = ""
       let index = response.rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
-      let chosen = buttons.indices.contains(index) ? buttons[index].2 : .cancel
+      let chosen = buttons.indices.contains(index) ? buttons[index].result : .cancel
       done(chosen == .save("") ? .save(entered) : chosen)
     }
     if let window = windowFor(role) {
@@ -212,26 +224,34 @@ public final class AppKitPanels: NativePanels {
     }
   }
 
-  /// Ordered `(title, keyEquivalent, result)` buttons for the secret sheet.
+  /// One button in the native secret sheet.
+  private struct SecretSheetButton {
+    let title: String
+    let key: String
+    let result: SecretSheetResult
+  }
+
+  /// Ordered buttons for the secret sheet.
   private static func secretButtons(
-    configured: Bool, modeOK: Bool, symlinked: Bool, modeText: String
-  ) -> [(String, String, SecretSheetResult)] {
-    if symlinked {
+    state: SecretSheetState, modeText: String
+  ) -> [SecretSheetButton] {
+    if state.symlinked {
       return [
-        ("Cancel", "\r", .cancel),
-        ("Remove Symlink", "", .removeSymlink),
-        ("Replace Symlink", "", .save("")),
+        SecretSheetButton(title: "Cancel", key: "\r", result: .cancel),
+        SecretSheetButton(title: "Remove Symlink", key: "", result: .removeSymlink),
+        SecretSheetButton(title: "Replace Symlink", key: "", result: .save("")),
       ]
     }
-    var buttons: [(String, String, SecretSheetResult)] = [
-      ("Save", "\r", .save("")),
-      ("Cancel", "\u{1b}", .cancel),
+    var buttons: [SecretSheetButton] = [
+      SecretSheetButton(title: "Save", key: "\r", result: .save("")),
+      SecretSheetButton(title: "Cancel", key: "\u{1b}", result: .cancel),
     ]
-    if configured && !modeOK {
-      buttons.append(("Fix Permissions (\(modeText))", "", .fixPermissions))
+    if state.configured && !state.modeOK {
+      buttons.append(
+        SecretSheetButton(title: "Fix Permissions (\(modeText))", key: "", result: .fixPermissions))
     }
-    if configured {
-      buttons.append(("Remove", "", .remove))
+    if state.configured {
+      buttons.append(SecretSheetButton(title: "Remove", key: "", result: .remove))
     }
     return buttons
   }
