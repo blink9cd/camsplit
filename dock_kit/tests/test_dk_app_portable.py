@@ -48,15 +48,15 @@ def _add_notarize_tools(kit: AppKit) -> list[list[str]]:
         parts = list(argv)
         recorded.append(parts)
         tool = parts[0]
-        if tool == "ditto":
+        if tool == "/usr/bin/ditto":
             Path(parts[-1]).write_bytes(_FAKE_ZIP_BYTES)
             return done(parts, 0)
-        if tool == "xcrun" and len(parts) > 1 and parts[1] == "notarytool":
+        if tool == "/usr/bin/xcrun" and len(parts) > 1 and parts[1] == "notarytool":
             payload = json.dumps({"id": _FAKE_SUBMISSION_ID, "status": "Accepted"})
             return done(parts, 0, out=payload)
-        if tool == "xcrun" and len(parts) > 1 and parts[1] == "stapler":
+        if tool == "/usr/bin/xcrun" and len(parts) > 1 and parts[1] == "stapler":
             return done(parts, 0)
-        if tool == "spctl":
+        if tool == "/usr/sbin/spctl":
             return done(parts, 0)
         return base_run(argv, cwd=cwd, timeout=timeout)
 
@@ -72,6 +72,7 @@ class PortableBuildTest(unittest.TestCase):
         self.out_dir = self.kit.base.home / "dist"
         self.out_dir.mkdir(mode=0o700)
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app build requires POSIX")
     def test_builds_signed_portable_bundle_with_secure_timestamp(self) -> None:
         recorded = _add_notarize_tools(self.kit)
         result = dk_app_install.build_portable_app(
@@ -112,6 +113,7 @@ class PortableBuildTest(unittest.TestCase):
         self.assertFalse(self.kit.state.exists())
         self.assertFalse(any("lsregister" in step for step in self.kit.log))
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app build requires POSIX")
     def test_skips_linked_worktree_refusal(self) -> None:
         # Simulate a linked worktree where git-dir != git-common-dir and a stale staging dir.
         self.kit.base.tools.git_dir = ".git/worktrees/lane"
@@ -130,6 +132,7 @@ class PortableBuildTest(unittest.TestCase):
         self.assertTrue(result.bundle.is_dir())
         self.assertFalse(stale.exists())
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app build requires POSIX")
     def test_secure_timestamp_false_uses_timestamp_none(self) -> None:
         recorded = _add_notarize_tools(self.kit)
         result = dk_app_portable.build_portable_app(
@@ -156,6 +159,7 @@ class PortableBuildTest(unittest.TestCase):
             },
         )
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app build requires POSIX")
     def test_notarizes_bundle_when_profile_is_given(self) -> None:
         _add_notarize_tools(self.kit)
         result = dk_app_portable.build_portable_app(
@@ -359,6 +363,7 @@ class PortableCliTest(unittest.TestCase):
         self.assertEqual(caught.exception.code, 2)
         return err.getvalue()
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app build requires POSIX")
     def test_cli_build_portable_happy_path(self) -> None:
         code = self.run_cli(
             "--mode",
@@ -372,6 +377,7 @@ class PortableCliTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("built ", self.kit.base.out.getvalue())
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app build requires POSIX")
     def test_cli_build_portable_with_notarize_profile(self) -> None:
         recorded = _add_notarize_tools(self.kit)
         code = self.run_cli(

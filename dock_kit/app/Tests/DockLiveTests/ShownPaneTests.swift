@@ -140,3 +140,74 @@ func aRecordsImageIsKeptUntilItsFileChanges() async throws {
   try FileManager.default.removeItem(atPath: path)
   #expect(await loader.recordPicture(path: path, recordDir: folder) == nil)
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func shownPaneShowsRunErrorsAsReviewCalloutsAheadOfActionCallouts() async throws {
+  let scratch = try LiveScratch()
+  let run = try finishedRun(
+    1, album: "Album",
+    record: #"""
+      , "b": "b.png", "a": "b.png", "how": "3%", "notes": ["wrote tags"],
+       "step_errors": ["art: cover fetch timed out", "tags: read-only file"]
+      """#,
+    in: scratch)
+  try pngData(side: 4).write(to: URL(filePath: scratch.path("Album/.runs/1/b.png")))
+  let state = scratch.path("state")
+  let status = #"""
+    {"format": 1, "name": "example-tool", "display_name": "Example Tool", "help_line": null,
+     "state_dir": "\#(state)", "history_file": "\#(state)/history.jsonl",
+     "notifications_file": "\#(state)/app-notifications.json", "draining": false,
+     "waiting": [], "running": null, "history": [\#(run)],
+     "skipped_history_lines": 0,
+     "media": {"before": "b", "after": "a", "before_label": "Before", "after_label": "After"},
+     "cover": {"files": ["cover.png"], "embedded": false, "row_thumbnail": true,
+       "show_on_finished": true, "show_squareness": true},
+     "actions": [{"name": "run", "label": "Fix", "confirm": null, "offer_when": null,
+       "symbol": null, "tracks": null, "offered_on": ["run"], "pictures": null,
+       "callouts": [{"field": "off", "tone": "review", "text": "Cover is {how} off",
+         "fallback_text": "Cover is off"}]}],
+     "tracks": {"schema": {"field": "schema", "equals": 1}, "list": "tracks", "name": "name",
+       "outcome": "outcome", "unreached": "ended", "details": [], "look_if_nonempty": [],
+       "outcomes": {"fixed": "done"}, "changes": "changes", "run_notes": "notes",
+       "run_errors": "step_errors"}}
+    """#
+  try scratch.write(status, to: "status.json")
+  let model = try liveModel(scratch)
+  await model.readStatus()
+  #expect(
+    await eventually {
+      model.shown != nil && model.paneIsCurrent && model.shown?.strip != nil
+    })
+  let callouts = try #require(model.shown?.callouts)
+  #expect(callouts.map(\.tone) == [.review, .review, .review])
+  #expect(
+    callouts.map(\.text) == [
+      "art: cover fetch timed out",
+      "tags: read-only file",
+      "Cover is 3% off",
+    ])
+  #expect(callouts.map(\.action) == [nil, nil, nil])
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func shownPaneOmitsRunErrorsWhenManifestDoesNotDeclareField() async throws {
+  let scratch = try LiveScratch()
+  let run = try finishedRun(
+    1, album: "Album",
+    record: #", "b": "b.png", "a": "b.png", "how": "3%", "step_errors": ["ignored"]"#,
+    in: scratch)
+  try pngData(side: 4).write(to: URL(filePath: scratch.path("Album/.runs/1/b.png")))
+  try writeFinishedStatus([run], in: scratch)
+  let model = try liveModel(scratch)
+  await model.readStatus()
+  #expect(
+    await eventually {
+      model.shown != nil && model.paneIsCurrent && model.shown?.strip != nil
+    })
+  let callouts = try #require(model.shown?.callouts)
+  #expect(callouts.map(\.tone) == [.review])
+  #expect(callouts.map(\.text) == ["Cover is 3% off"])
+  #expect(callouts.map(\.action) == [nil])
+}

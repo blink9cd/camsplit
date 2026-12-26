@@ -71,7 +71,9 @@ func writeFinishedStatus(
 /// A model whose every command prints *scratch*'s `status.json`.
 @MainActor
 func liveModel(
-  _ scratch: borrowing LiveScratch, swapLimit: Duration = StatusModel.swapLimit
+  _ scratch: borrowing LiveScratch,
+  swapLimit: Duration = StatusModel.swapLimit,
+  showPriorHistory: Bool = true
 ) throws -> StatusModel {
   _ = NSApplication.shared
   try scratch.write("exec /bin/cat \"$(dirname \"$0\")/status.json\"\n", to: "entry.sh")
@@ -82,7 +84,8 @@ func liveModel(
     """#
   return StatusModel(
     settings: try JSONDecoder().decode(AppSettings.self, from: Data(settings.utf8)),
-    swapLimit: swapLimit)
+    swapLimit: swapLimit,
+    showPriorHistory: showPriorHistory)
 }
 
 /// The labels of the pictures *model* shows, none when it shows no panel.

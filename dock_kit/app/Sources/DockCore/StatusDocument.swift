@@ -201,7 +201,8 @@ public struct ActionInfo: Decodable, Sendable, Equatable {
   public let name: String
   /// The button's text.
   public let label: String
-  /// The text shown before it runs; its one field is `{item_name}`.
+  /// The text shown before it runs; its fields are `{item_name}` and, for file-pick actions,
+  /// `{file_name}`.
   public let confirm: String?
   /// When it is offered after a run, or nil for always.
   public let offerWhen: OfferWhen?
@@ -228,15 +229,31 @@ public struct ActionInfo: Decodable, Sendable, Equatable {
   /// The title of the button that runs a finished item again, on ``run`` alone; nil, or
   /// absent from a kit before the field, for no such button.
   public let againLabel: String?
+  /// The file picker shown before queueing this action, or nil when it takes no file.
+  public let pickFile: FilePickSpec?
+  /// The toolbar menu label grouping this global action, or nil for a standalone button.
+  public let group: String?
+  /// The SF Symbol on the toolbar menu for ``group``, or nil for no menu symbol.
+  public let groupSymbol: String?
+  /// The optional section heading inside the menu for ``group``, or nil for unlabeled.
+  public let subgroup: String?
+  /// Whether this action is offered on finished rows with no run record.
+  public let offerWithoutRecord: Bool
+  /// Whether a global action is blocked when required settings fail validation.
+  public let requiresSetting: Bool
 
   /// Whether this action runs globally without a dropped item.
   public var isGlobal: Bool { scope == .global }
 
   enum CodingKeys: String, CodingKey {
-    case name, label, confirm, tracks, symbol, pictures, media, callouts, scope
+    case name, label, confirm, tracks, symbol, pictures, media, callouts, scope, group, subgroup
     case offerWhen = "offer_when"
     case offeredOn = "offered_on"
     case againLabel = "again_label"
+    case pickFile = "pick_file"
+    case groupSymbol = "group_symbol"
+    case offerWithoutRecord = "offer_without_record"
+    case requiresSetting = "requires_setting"
   }
 
   /// An action as a test or a caller builds it; the decoder fills the same fields.
@@ -244,7 +261,9 @@ public struct ActionInfo: Decodable, Sendable, Equatable {
     name: String, label: String, confirm: String?, offerWhen: OfferWhen?,
     tracks: TracksSpec? = nil, symbol: String? = nil, offeredOn: [String] = [ActionInfo.run],
     pictures: [PictureInfo] = [], media: MediaSpec? = nil, callouts: [CalloutSpec] = [],
-    scope: ActionScope = .item, againLabel: String? = nil
+    scope: ActionScope = .item, againLabel: String? = nil, pickFile: FilePickSpec? = nil,
+    group: String? = nil, groupSymbol: String? = nil, subgroup: String? = nil,
+    offerWithoutRecord: Bool = false, requiresSetting: Bool = true
   ) {
     self.name = name
     self.label = label
@@ -258,6 +277,12 @@ public struct ActionInfo: Decodable, Sendable, Equatable {
     self.callouts = callouts
     self.scope = scope
     self.againLabel = againLabel
+    self.pickFile = pickFile
+    self.group = group
+    self.groupSymbol = groupSymbol
+    self.subgroup = subgroup
+    self.offerWithoutRecord = offerWithoutRecord
+    self.requiresSetting = requiresSetting
   }
 
   /// Every key a kit before it printed may be absent or null, and reads as its default.
@@ -275,7 +300,14 @@ public struct ActionInfo: Decodable, Sendable, Equatable {
       media: try keyed.decodeIfPresent(MediaSpec.self, forKey: .media),
       callouts: try keyed.decodeIfPresent([CalloutSpec].self, forKey: .callouts) ?? [],
       scope: try keyed.decodeIfPresent(ActionScope.self, forKey: .scope) ?? .item,
-      againLabel: try keyed.decodeIfPresent(String.self, forKey: .againLabel))
+      againLabel: try keyed.decodeIfPresent(String.self, forKey: .againLabel),
+      pickFile: try keyed.decodeIfPresent(FilePickSpec.self, forKey: .pickFile),
+      group: try keyed.decodeIfPresent(String.self, forKey: .group),
+      groupSymbol: try keyed.decodeIfPresent(String.self, forKey: .groupSymbol),
+      subgroup: try keyed.decodeIfPresent(String.self, forKey: .subgroup),
+      offerWithoutRecord: try keyed.decodeIfPresent(Bool.self, forKey: .offerWithoutRecord)
+        ?? false,
+      requiresSetting: try keyed.decodeIfPresent(Bool.self, forKey: .requiresSetting) ?? true)
   }
 }
 
@@ -319,59 +351,4 @@ public struct OfferBecause: Decodable, Sendable, Equatable {
   public let field: String
   public let above: Int
   public let reason: String
-}
-
-/// Why a status document was not read.
-public enum DecodeFailure: Error, Equatable, Sendable, CustomStringConvertible {
-  /// Not JSON, or JSON that is not an object.
-  case notJSON
-  /// `format` is missing or is not 1.
-  case unsupportedFormat
-  /// A format 1 document with a field missing or of the wrong type, named by its path.
-  case malformed(field: String)
-
-  public var description: String {
-    switch self {
-    case .notJSON: return "the status is not JSON"
-    case .unsupportedFormat: return "the status is not format 1"
-    case .malformed(let field): return "the status has a bad \(field)"
-    }
-  }
-}
-
-/// Reads a status document, refusing any format but 1.
-public enum StatusDecode {
-  /// The one format this app reads.
-  public static let format = 1
-
-  /// The document in *data*, or why it could not be read.
-  public static func decode(_ data: Data) -> Result<StatusDocument, DecodeFailure> {
-    let decoder = JSONDecoder()
-    guard case .object(let fields)? = try? decoder.decode(JSONValue.self, from: data) else {
-      return .failure(.notJSON)
-    }
-    guard fields["format"] == .number(Double(format)) else {
-      return .failure(.unsupportedFormat)
-    }
-    do {
-      return .success(try decoder.decode(StatusDocument.self, from: data))
-    } catch let error as DecodingError {
-      return .failure(.malformed(field: fieldPath(of: error)))
-    } catch {  // coverage: ignore: JSONDecoder throws only DecodingError
-      return .failure(.malformed(field: ""))
-    }
-  }
-
-  /// The dotted path of the field a decoding error names: `waiting.1.action`.
-  static func fieldPath(of error: DecodingError) -> String {
-    let path: [CodingKey]
-    switch error {
-    case .keyNotFound(let key, let context): path = context.codingPath + [key]
-    case .typeMismatch(_, let context), .valueNotFound(_, let context),
-      .dataCorrupted(let context):
-      path = context.codingPath
-    @unknown default: path = []  // coverage: ignore: no other case exists today
-    }
-    return path.map { $0.intValue.map(String.init) ?? $0.stringValue }.joined(separator: ".")
-  }
 }

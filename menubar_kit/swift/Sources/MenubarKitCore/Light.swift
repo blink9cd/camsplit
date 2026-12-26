@@ -23,7 +23,7 @@ public enum Light: Sendable, Equatable {
   public var spokenName: String {
     switch self {
     case .good: "healthy"
-    case .attention: "needs a look"
+    case .attention: "alert"
     case .failed: "failed"
     case .unknown: "cannot judge"
     case .finding: "finding"

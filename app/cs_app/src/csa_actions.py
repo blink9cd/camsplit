@@ -8,6 +8,7 @@ updates, and schema-1 JSON reply envelopes for ``PageAppCore``.
 from __future__ import annotations
 
 import io
+import math
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Final
@@ -17,6 +18,7 @@ import cd_setup_models
 import cs_cut
 import cs_report
 import cs_review
+import csa_stages
 from cs_errors import CamsplitError, UsageError
 
 #: Envelope schema version required by PageAppCore's ReplyShaper.
@@ -42,14 +44,17 @@ def error_reply(exit_code: int, message: str) -> dict[str, object]:
 
 
 def _ok_reply(
-    result: dict[str, object], report: str = "", exit_code: int = 0
+    result: dict[str, object],
+    report: str = "",
+    exit_code: int = 0,
+    warnings: list[str] | None = None,
 ) -> dict[str, object]:
     """Build a standard schema-1 success/status reply envelope."""
     return {
         "schema": ENVELOPE_SCHEMA,
         "exit": exit_code,
         "report": report,
-        "warnings": [],
+        "warnings": list(warnings) if warnings else [],
         "result": result,
     }
 
@@ -113,21 +118,54 @@ def _load_run(body: Mapping[str, object]) -> dict[str, object]:
     return _ok_reply(state, f"Loaded {state['slug']} ({clip_count} clips)\n")
 
 
+def _dict_list(body: Mapping[str, object], key: str) -> list[Mapping[str, object]]:
+    """Read an optional list of JSON objects from *body*."""
+    value = body.get(key, [])
+    if not isinstance(value, list) or any(not isinstance(x, Mapping) for x in value):
+        raise BadRequest(f"field {key!r} must be a list of objects")
+    return list(value)
+
+
+def _float_list(body: Mapping[str, object], key: str) -> list[float]:
+    """Read an optional list of finite numbers (non-bool) from *body*."""
+    value = body.get(key, [])
+    if not isinstance(value, list) or any(
+        isinstance(x, bool) or not isinstance(x, (int, float)) or not math.isfinite(x)
+        for x in value
+    ):
+        raise BadRequest(f"field {key!r} must be a list of finite numbers")
+    return [float(x) for x in value]
+
+
 def _update_plan(body: Mapping[str, object]) -> dict[str, object]:
-    """Apply boundary edits, remap thumbnails, atomically save plan/report, and reload."""
+    """Apply boundary edits, manual cuts, trims, remap thumbnails, and save atomically."""
     _check_keys(
         body,
-        frozenset({"run_dir", "delete_indices", "toggle_indices", "promote_indices"}),
+        frozenset(
+            {
+                "run_dir",
+                "delete_indices",
+                "toggle_indices",
+                "promote_indices",
+                "add_cuts",
+                "boundary_edits",
+                "clip_trims",
+            }
+        ),
     )
     run_dir = _require_path(body, "run_dir")
     delete_indices = _int_list(body, "delete_indices")
     toggle_indices = _int_list(body, "toggle_indices")
     promote_indices = _int_list(body, "promote_indices")
+    add_cuts = _float_list(body, "add_cuts")
+    boundary_edits = _dict_list(body, "boundary_edits")
+    clip_trims = _dict_list(body, "clip_trims")
     if not run_dir.is_dir():
         return error_reply(2, f"{run_dir} is not a folder")
     if (run_dir / cs_report.REPORT_NAME).is_symlink():
         return error_reply(2, "report.html is a symlink; refusing to overwrite")
     plan_path = run_dir / "plan.json"
+    warnings: list[str] = []
     try:
         plan = cs_review.load_plan_safe(plan_path)
         edited = cs_review.apply_boundary_edits(
@@ -135,21 +173,32 @@ def _update_plan(body: Mapping[str, object]) -> dict[str, object]:
             delete_indices=delete_indices,
             toggle_indices=toggle_indices,
             promote_indices=promote_indices,
+            add_cuts=add_cuts,
+            boundary_edits=boundary_edits,
+            clip_trims=clip_trims,
         )
-        cs_review.remap_thumbnails_atomic(
-            run_dir,
-            plan,
-            edited,
-            delete_indices=delete_indices,
-            toggle_indices=toggle_indices,
-            promote_indices=promote_indices,
-        )
+        # Validate and atomically save plan.json before mutating or deleting thumbnails.
         cs_review.save_plan_atomic(plan_path, edited)
+        try:
+            cs_review.remap_thumbnails_atomic(
+                run_dir,
+                plan,
+                edited,
+                delete_indices=delete_indices,
+                toggle_indices=toggle_indices,
+                promote_indices=promote_indices,
+                add_cuts=add_cuts,
+                boundary_edits=boundary_edits,
+            )
+        except (CamsplitError, OSError) as exc:
+            warnings.append(f"thumbnails not updated: {exc}")
         cs_review.refresh_report_atomic(run_dir, edited)
         state = cs_review.load_review_state(run_dir)
     except CamsplitError as exc:
         return error_reply(2, str(exc))
-    return _ok_reply(state, f"Saved plan ({len(edited.clips)} clips)\n")
+    return _ok_reply(
+        state, f"Saved plan ({len(edited.clips)} clips)\n", warnings=warnings
+    )
 
 
 def _parse_encode_settings(body: Mapping[str, object]) -> cs_cut.EncodeSettings:
@@ -178,25 +227,68 @@ def _parse_encode_settings(body: Mapping[str, object]) -> cs_cut.EncodeSettings:
 
 
 def _cut_plan(body: Mapping[str, object]) -> dict[str, object]:
-    """Encode clips from the reviewed ``plan.json`` and its tape."""
-    _check_keys(body, frozenset({"run_dir", "tape", "crf", "preset", "audio_bitrate"}))
+    """Encode clips from the reviewed ``plan.json`` and optionally clean/categorize."""
+    _check_keys(
+        body,
+        frozenset(
+            {
+                "run_dir",
+                "tape",
+                "work",
+                "crf",
+                "preset",
+                "audio_bitrate",
+                "clean_mode",
+                "deinterlace",
+                "band_lines",
+                "chroma_shift",
+                "denoise",
+                "categorize",
+                "resume",
+                "whisper_model",
+                "vad_model",
+                "ollama_models",
+                "caption_model",
+                "language",
+                "transcript",
+                "scene",
+                "link",
+                "min_confidence",
+            }
+        ),
+    )
     run_dir = _require_path(body, "run_dir")
     tape = _require_path(body, "tape")
     enc = _parse_encode_settings(body)
     try:
         clips_dir = cs_cut.cut_tape(tape, run_dir / "plan.json", enc)
-    except CamsplitError as exc:
+        post = csa_stages.post_cut_pipeline(
+            body, run_dir, tape, clips_dir, optional_path=_optional_path
+        )
+    except (CamsplitError, ValueError) as exc:
         return error_reply(1, str(exc))
     count = sum(
         1
         for p in clips_dir.iterdir()
-        if p.is_file()
+        if not p.is_symlink()
+        and p.is_file()
+        and not p.name.startswith(".")
         and p.suffix == cs_cut.CLIP_SUFFIX
         and not p.name.endswith(cs_cut.PART_SUFFIX)
     )
+    report = f"Cut {count} clips into {clips_dir.name}\n"
+    if post.summary is not None:
+        report += f"{post.summary}\n"
     return _ok_reply(
-        {"ok": True, "clips_dir": str(clips_dir), "clip_count": count},
-        f"Cut {count} clips into {clips_dir.name}\n",
+        {
+            "ok": post.failed_stage is None,
+            "clips_dir": str(clips_dir),
+            "output_dir": str(post.output_dir),
+            "clip_count": count,
+        },
+        report,
+        exit_code=0 if post.failed_stage is None else 1,
+        warnings=post.warnings,
     )
 
 
@@ -227,10 +319,15 @@ def _doctor(body: Mapping[str, object]) -> dict[str, object]:
 
 def _setup_models(body: Mapping[str, object]) -> dict[str, object]:
     """Download/verify Whisper + VAD models and pull Ollama caption model."""
-    _check_keys(body, frozenset({"ollama_models", "caption_model"}))
+    _check_keys(
+        body,
+        frozenset({"whisper_model", "vad_model", "ollama_models", "caption_model"}),
+    )
     caption = _caption_model(body)
     buf = io.StringIO()
     code, results = cd_setup_models.run_setup_models(
+        whisper_model=_optional_path(body, "whisper_model"),
+        vad_model=_optional_path(body, "vad_model"),
         ollama_models=_optional_path(body, "ollama_models"),
         caption_model=caption,
         stream=buf,
@@ -249,11 +346,76 @@ def _setup_models(body: Mapping[str, object]) -> dict[str, object]:
     )
 
 
+def _clean_clips(body: Mapping[str, object]) -> dict[str, object]:
+    """Run clean on the latest clips folder of a run."""
+    return csa_stages.handle_clean_clips(
+        body,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        optional_path=_optional_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+    )
+
+
+def _categorize_clips(body: Mapping[str, object]) -> dict[str, object]:
+    """Run categorize on the latest clips/clean folder of a run."""
+    return csa_stages.handle_categorize_clips(
+        body,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        optional_path=_optional_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+    )
+
+
+def _replan_run(body: Mapping[str, object]) -> dict[str, object]:
+    """Run replan from a run folder's signals.json."""
+    return csa_stages.handle_replan_run(
+        body,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        optional_path=_optional_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+    )
+
+
+def _compare_clip(body: Mapping[str, object]) -> dict[str, object]:
+    """Run video or audio filter comparison."""
+    return csa_stages.handle_compare_clip(
+        body,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        optional_path=_optional_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+    )
+
+
+def _keep_outputs(body: Mapping[str, object]) -> dict[str, object]:
+    """Copy run outputs to a destination folder and optionally retire the work area."""
+    return csa_stages.handle_keep_outputs(
+        body,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        optional_path=_optional_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+    )
+
+
 #: Declared backend actions, matching camsplit-review.page-app.json.
 ACTIONS: Final[Mapping[str, ActionHandler]] = {
     "load-run": _load_run,
     "update-plan": _update_plan,
     "cut-plan": _cut_plan,
+    "clean-clips": _clean_clips,
+    "categorize-clips": _categorize_clips,
+    "replan-run": _replan_run,
+    "compare-clip": _compare_clip,
+    "keep-outputs": _keep_outputs,
     "doctor": _doctor,
     "setup-models": _setup_models,
 }

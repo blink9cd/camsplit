@@ -81,6 +81,87 @@ class StaleReportSymlinkTests(unittest.TestCase):
         self.assertTrue(self.victim.is_file())
 
 
+class PortableHardeningTests(unittest.TestCase):
+    """Cross-platform coverage for stale-report symlink refusal, no-follow copy, and source filters."""
+
+    def test_clear_stale_reports_refuses_symlinked_codecov_portable(self) -> None:
+        with TemporaryDirectory() as tmp:
+            scratch = Path(tmp).resolve() / "scratch"
+            codecov = scratch / "codecov"
+            report = write(codecov / "Floor.json", "{}")
+            real_is_symlink = Path.is_symlink
+
+            def fake_symlink(path: Path) -> bool:
+                if path == codecov:
+                    return True
+                return real_is_symlink(path)
+
+            with (
+                mock.patch.object(
+                    Path, "is_symlink", autospec=True, side_effect=fake_symlink
+                ),
+                self.assertRaises(swgate_stages.ScratchError) as caught,
+            ):
+                swgate_stages._clear_stale_reports(scratch)
+            self.assertEqual(caught.exception.action, "clear")
+            self.assertTrue(report.is_file())
+
+    def test_copy_regular_nofollow_copies_and_rejects_non_regular_or_existing(
+        self,
+    ) -> None:
+        import stat
+
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            src = write(base / "src.bin", "data")
+            dest = base / "out.bin"
+            self.assertEqual(swgate_scratch.copy_regular_nofollow(src, dest), dest)
+            self.assertEqual(dest.read_text(encoding="utf-8"), "data")
+            with self.assertRaises(FileExistsError):
+                swgate_scratch.copy_regular_nofollow(src, dest)
+            fake_dir = mock.Mock(st_mode=stat.S_IFDIR | 0o755)
+            with (
+                mock.patch.object(os, "fstat", return_value=fake_dir),
+                self.assertRaises(OSError),
+            ):
+                swgate_scratch.copy_regular_nofollow(src, base / "out2.bin")
+
+    def test_package_sources_filters_non_swift_excluded_non_regular_and_missing(
+        self,
+    ) -> None:
+        import stat
+
+        with TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            pkg = make_package(
+                base / "pkg",
+                {
+                    "Sources/A/Real.swift": "let a = 1\n",
+                    "Sources/A/Skip.swift": "let b = 2\n",
+                    "Sources/A/FakeLink.swift": "let c = 3\n",
+                    "Sources/A/README.md": "docs\n",
+                },
+            )
+            fake_link = pkg / "Sources" / "A" / "FakeLink.swift"
+            real_lstat = os.lstat
+
+            def fake_lstat(path: Path) -> os.stat_result:
+                if Path(path) == fake_link:
+                    return os.stat_result(
+                        (stat.S_IFLNK | 0o777, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+                    )
+                return real_lstat(path)
+
+            with mock.patch.object(swgate_subject.os, "lstat", side_effect=fake_lstat):
+                sources = swgate_subject.package_sources(
+                    pkg, (pkg / "Sources" / "A" / "Skip.swift",)
+                )
+            empty_pkg = base / "empty_pkg"
+            empty_pkg.mkdir()
+            self.assertEqual(sources, (pkg / "Sources" / "A" / "Real.swift",))
+            self.assertEqual(swgate_subject.package_sources(empty_pkg, ()), ())
+
+
 class MinPercentValidationTests(unittest.TestCase):
     """M24: --min-percent must be finite and within [0.0, 100.0]."""
 

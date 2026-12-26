@@ -119,3 +119,40 @@ private let failedSyncStatus = """
     NotificationReply.classify(identifier: "x", jobID: newestPaperLanterns, status: nil)
       == .nothing)
 }
+
+/// A status whose newest finished run offers ungrouped, grouped, and file-picker actions.
+private let mixedActionsStatus = """
+  {"format": 1, "name": "example-tool", "state_dir": "/state/example-tool-dock",
+   "history_file": "/state/example-tool-dock/history.jsonl",
+   "notifications_file": "/state/example-tool-dock/app-notifications.json",
+   "draining": false, "waiting": [], "running": null, "skipped_history_lines": 0,
+   "history": [
+     {"job_id": "00000001765180000009-00000009", "item": "/music/Paper Lanterns",
+      "action": "run", "exit_code": 0, "summary": "9 written",
+      "started": "2026-12-08T11:00:00Z", "ended": "2026-12-08T11:05:00Z",
+      "values": {"written": "9"}, "record": ".example/run-9/manifest.json"}],
+   "actions": [
+     {"name": "run", "label": "Process", "confirm": null, "offer_when": null},
+     {"name": "undo", "label": "Undo", "confirm": "Undo {item_name}?", "offer_when": null},
+     {"name": "sync", "label": "Sync timing", "confirm": null, "offer_when": null},
+     {"name": "inspect", "label": "Inspect", "confirm": null, "offer_when": null,
+      "group": "More"},
+     {"name": "choose", "label": "Choose cover", "confirm": null, "offer_when": null,
+      "pick_file": {"extensions": ["jpg"], "prompt": "Choose cover"}}]}
+  """
+
+@Test func announcementExcludesGroupedAndFilePickerActions() throws {
+  let status = try StatusDecode.decode(Data(mixedActionsStatus.utf8)).get()
+  let note = try #require(Announcement.make(jobID: newestPaperLanterns, status: status))
+  #expect(note.actions.map(\.name) == ["undo", "sync"])
+  #expect(note.categoryID == "dock.actions.undo.sync")
+}
+
+@Test func aFilePickerActionAlwaysConfirmsInsteadOfPerformingDirectly() throws {
+  let status = try StatusDecode.decode(Data(mixedActionsStatus.utf8)).get()
+  let choose = try #require(status.actions.first { $0.name == "choose" })
+  let reply = NotificationReply.classify(
+    identifier: "action.choose", jobID: newestPaperLanterns, status: status)
+  #expect(
+    reply == .confirm(jobID: newestPaperLanterns, .action(choose, item: "/music/Paper Lanterns")))
+}

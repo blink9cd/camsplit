@@ -100,9 +100,16 @@ def in_scratch[T](
     return result, left
 
 
-def publish_text(dest: Path, text: str) -> None:
-    """Publish the clip's text record beside its copy."""
-    txt = dest.with_suffix(TXT_SUFFIX)
+def place_clip(source: Path, dest: Path, *, link: bool) -> None:
+    """Create *dest*'s parent folder and copy or hard-link *source* to *dest*."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    (link_clip if link else copy_clip)(source, dest)
+
+
+def publish_text(dest: Path, text: str, *, txt_path: Path | None = None) -> None:
+    """Publish the clip's text record beside its copy or at *txt_path*."""
+    txt = dest.with_suffix(TXT_SUFFIX) if txt_path is None else txt_path
+    txt.parent.mkdir(parents=True, exist_ok=True)
     try:
         publish_bytes(txt, text.encode("utf-8"))
     except FileExistsError as exc:

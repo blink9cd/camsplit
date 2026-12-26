@@ -65,6 +65,7 @@ from dk_settings_spec import (
     parse_collapsed,
     parse_settings,
 )
+from dk_toml_switches import TomlSwitchSpec, parse_toml_switches
 from dk_view_spec import (
     AppSpec,
     RecordSpec,
@@ -114,6 +115,7 @@ _OPTIONAL_KEYS: Final = frozenset(
         "settings",
         "collapsed_groups",
         "secrets",
+        "toml_switches",
     }
 )
 #: A name the app's bundle id and URL scheme can carry, required when `app` is present:
@@ -139,6 +141,8 @@ class Manifest:
     collapsed_groups: tuple[str, ...] = ()
     #: The tool's declared secrets, in declaration order; none for most tools.
     secrets: tuple[SecretSpec, ...] = ()
+    #: The tool's declared TOML boolean switches, in declaration order; none for most tools.
+    toml_switches: tuple[TomlSwitchSpec, ...] = ()
     #: Where a run record names its before and after images; an action's own wins.
     media: MediaSpec | None = None
 
@@ -220,6 +224,10 @@ def parse_manifest(document: object, tool_dir: Path) -> Manifest:
     settings, collapsed = _settings(fields, actions)
     declared_secrets = fields.get("secrets")
     secrets = () if declared_secrets is None else parse_secrets(declared_secrets)
+    declared_switches = fields.get("toml_switches")
+    toml_switches = (
+        () if declared_switches is None else parse_toml_switches(declared_switches)
+    )
     top_record = None if record is None else parse_record(record)
     _check_under_settings(top_record, actions, settings)
     accepts = parse_accepts(fields["accepts"])
@@ -236,6 +244,7 @@ def parse_manifest(document: object, tool_dir: Path) -> Manifest:
         settings=settings,
         collapsed_groups=collapsed,
         secrets=secrets,
+        toml_switches=toml_switches,
         media=parse_media(fields.get("media"), "media"),
     )
 

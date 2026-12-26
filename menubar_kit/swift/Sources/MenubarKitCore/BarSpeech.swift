@@ -3,9 +3,9 @@ import Foundation
 /// The words a tray's count stands for, in both numbers: "needs triage" and "need triage".
 /// Each tray supplies its own.
 public struct CountPhrase: Sendable, Equatable {
-  /// The phrase after a count of one, as "needs a look".
+  /// The phrase after a count of one, as "alert" or "to triage".
   public let singular: String
-  /// The phrase after any other count, as "need a look".
+  /// The phrase after any other count, as "alerts" or "to triage".
   public let plural: String
 
   /// A phrase reading `singular` after a count of one and `plural` after any other.
@@ -27,15 +27,15 @@ public enum BarSpeech {
   /// Read with no count and no dot.
   public static let allClear = "all clear"
   /// Read with no count and the attention dot.
-  public static let attention = "something needs a look"
+  public static let attention = "alert"
   /// Read with no count and the unknown dot.
-  public static let unknown = "something cannot be judged"
+  public static let unknown = "status unknown"
   /// Read with no count and the failed dot.
-  public static let failed = "something failed"
+  public static let failed = "failed"
   /// Read with no count and the finding dot.
-  public static let finding = "something was found"
+  public static let finding = "to triage"
   /// Read with no count and the waiting dot.
-  public static let waiting = "something is waiting"
+  public static let waiting = "waiting"
 
   /// The bar's spoken label for `app` showing `state`: `<app>: <count> <phrase>` with a
   /// count, the dot never changing it; with none, `<app>: ` and the dot's words.

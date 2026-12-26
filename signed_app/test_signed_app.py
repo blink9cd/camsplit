@@ -41,6 +41,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_app_signable.py": 22,
     "test_app_swap.py": 27,
     "test_sa_notarize.py": 17,
+    "test_sa_notarize_hardening.py": 2,
 }
 #: This module's own tests, exactly: counted apart from the grouped floors, so no growth
 #: there can pay for a deleted test here.

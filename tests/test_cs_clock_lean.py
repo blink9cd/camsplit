@@ -22,6 +22,7 @@ import _fuzz_profile  # noqa: E402, F401 - loads the deterministic profile befor
 import _glyph_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_bits  # noqa: E402 - on sys.path once _glyph_fixtures is imported
 import cs_clock  # noqa: E402 - on sys.path once _glyph_fixtures is imported
+import cs_clock_fallback  # noqa: E402 - on sys.path once _glyph_fixtures is imported
 import cs_glyphs  # noqa: E402 - on sys.path once _glyph_fixtures is imported
 import cs_locate  # noqa: E402 - on sys.path once _glyph_fixtures is imported
 
@@ -37,7 +38,13 @@ def _stacked_flags(grays: Sequence[np.ndarray]) -> list[bool]:
     steady = share >= cs_locate.STEADY_MIN
     if not steady.any():
         steady = share >= cs_locate.RECUR_MIN
-    return [cs_glyphs.on_screen(s, steady) for s in strokes]
+    if not steady.any():
+        steady = cs_clock_fallback.window_steady(
+            strokes, min_share=cs_locate.STEADY_MIN
+        )
+    return [
+        cs_glyphs.on_screen(s, steady, max_lag=cs_glyphs.ALIGN_MAX_LAG) for s in strokes
+    ]
 
 
 def _stacked_rows(masks: Sequence[np.ndarray]) -> np.ndarray:
@@ -65,6 +72,16 @@ class OnScreenFlagsTest(unittest.TestCase):
         crops = _crops(SHOWN)
         lazy = cs_bits.Lazy(len(crops), crops.__getitem__)
         self.assertEqual(cs_clock.on_screen_flags(lazy), _stacked_flags(crops))
+
+    def test_flags_keep_horizontally_shifted_stamp_crops(self) -> None:
+        texts = fx.time_texts(12)
+        dates = fx.date_texts(12)
+        shifts = [0] * 8 + [6, 6, -6, -6]
+        crops = [
+            fx.render([t, d], shift=s)
+            for t, d, s in zip(texts, dates, shifts, strict=True)
+        ]
+        self.assertEqual(cs_clock.on_screen_flags(crops), [True] * 12)
 
 
 class LineRowsTest(unittest.TestCase):

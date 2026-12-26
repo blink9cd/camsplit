@@ -41,13 +41,14 @@
         "template": "{clips} {clips:clip|clips}, {dated} dated, {look} {look:needs|need} a look"
       },
       "progress": {
-        "pattern": "^(?P<step>tape|clips): (?:step|clip) (?P<done>\\d+) of (?P<total>\\d+)$",
+        "pattern": "^(?P<step>tape|cut|clips): (?:step|clip) (?P<done>\\d+) of (?P<total>\\d+)$",
         "template": "{step}: {done} of {total}"
       },
       "stop": {
         "signal": "SIGINT",
         "grace_seconds": 60
       },
+      "again_label": "Split again",
       "record": {
         "pattern": "^record: (?P<dir>[a-z0-9_]+/dock/run-\\d+)/",
         "file": "record.json",
@@ -101,7 +102,15 @@
         "run",
         "show",
         "report",
-        "review"
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
       ]
     },
     "report": {
@@ -125,7 +134,15 @@
         "run",
         "show",
         "report",
-        "review"
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
       ]
     },
     "review": {
@@ -153,13 +170,302 @@
         "run",
         "show",
         "report",
-        "review"
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "analyze": {
+      "label": "Analyze only",
+      "symbol": "waveform.path.ecg",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "analyze",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 21600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 30
+      },
+      "summary": {
+        "pattern": "^analyzed (?P<analyzed>\\d+)$",
+        "sums": {},
+        "template": "{analyzed} tape analyzed"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "cut": {
+      "label": "Cut clips",
+      "symbol": "scissors",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "cut",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 21600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 30
+      },
+      "summary": {
+        "pattern": "^cut (?P<cut>\\d+)$",
+        "sums": {},
+        "template": "{cut} {cut:clip|clips} cut"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "clean": {
+      "label": "Clean clips",
+      "symbol": "sparkles",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "clean",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 21600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 30
+      },
+      "summary": {
+        "pattern": "^cleaned (?P<cleaned>\\d+)$",
+        "sums": {},
+        "template": "{cleaned} folder cleaned"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "categorize": {
+      "label": "Categorize clips",
+      "symbol": "tray.full",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "categorize",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 21600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 60
+      },
+      "summary": {
+        "pattern": "^clips (?P<clips>\\d+) · dated (?P<dated>\\d+) · look (?P<look>\\d+)$",
+        "sums": {},
+        "template": "{clips} {clips:clip|clips}, {dated} dated, {look} {look:needs|need} a look"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "replan": {
+      "label": "Replan",
+      "symbol": "arrow.triangle.2.circlepath",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "replan",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 600,
+      "summary": {
+        "pattern": "^replanned (?P<replanned>\\d+)$",
+        "sums": {},
+        "template": "{replanned} plan updated"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "compare": {
+      "label": "Compare filters",
+      "symbol": "rectangle.split.2x1",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "compare",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 3600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 30
+      },
+      "summary": {
+        "pattern": "^compared (?P<compared>\\d+)$",
+        "sums": {},
+        "template": "{compared} comparison opened"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "compare-audio": {
+      "label": "Compare audio",
+      "symbol": "waveform",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "compare-audio",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 3600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 30
+      },
+      "summary": {
+        "pattern": "^compared (?P<compared>\\d+)$",
+        "sums": {},
+        "template": "{compared} audio comparison opened"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
+      ]
+    },
+    "keep": {
+      "label": "Keep outputs",
+      "symbol": "archivebox",
+      "command": [
+        "{python}",
+        "./dock.py",
+        "keep",
+        "--item",
+        "{item}",
+        "{settings}"
+      ],
+      "timeout_seconds": 3600,
+      "summary": {
+        "pattern": "^kept (?P<kept>\\d+)$",
+        "sums": {},
+        "template": "{kept} {kept:file|files} kept"
+      },
+      "offered_on": [
+        "run",
+        "show",
+        "report",
+        "review",
+        "analyze",
+        "cut",
+        "clean",
+        "categorize",
+        "replan",
+        "compare",
+        "compare-audio",
+        "keep"
       ]
     },
     "doctor": {
       "label": "Doctor",
       "symbol": "stethoscope",
       "scope": "global",
+      "requires_setting": false,
       "command": [
         "{python}",
         "./dock.py",
@@ -186,6 +492,7 @@
       "label": "Setup models",
       "symbol": "arrow.down.circle",
       "scope": "global",
+      "requires_setting": false,
       "command": [
         "{python}",
         "./dock.py",
@@ -217,15 +524,23 @@
     "choose_label": "Choose Tapes…"
   },
   "collapsed_groups": [
+    "Clean",
     "Models",
     "Cut detection"
   ],
   "settings": [
     {"key": "work", "label": "Work folder", "group": "Output", "kind": "folder", "args": {"option": "--work"}, "required": true},
     {"key": "link", "label": "Link instead of copy", "group": "Output", "kind": "switch", "args": {"flag": "--link"}},
-    {"key": "resume", "label": "Resume (skip completed tapes)", "group": "Output", "kind": "switch", "args": {"flag": "--resume"}},
+    {"key": "resume", "label": "Resume (skip completed work)", "group": "Output", "kind": "switch", "args": {"flag": "--resume"}},
+    {"key": "resume_scope", "label": "Resume scope", "group": "Output", "kind": "choice", "choices": ["both", "split", "categorize"], "args": {"map": {"both": [], "split": ["--dock-resume-scope", "split"], "categorize": ["--dock-resume-scope", "categorize"]}}, "default_hint": "both"},
     {"key": "keep_clock_scratch", "label": "Keep raw clock crops", "group": "Output", "kind": "switch", "args": {"flag": "--keep-clock-scratch"}},
-    {"key": "clean_mode", "label": "Clean clips", "group": "Output", "kind": "choice", "choices": ["off", "video", "video+audio"], "args": {"map": {"off": [], "video": ["--dock-clean", "video"], "video+audio": ["--dock-clean", "video+audio"]}}, "default_hint": "off"},
+    {"key": "keep_dest", "label": "Keep destination folder", "group": "Output", "kind": "folder", "args": {"option": "--dock-keep-dest"}},
+    {"key": "keep_no_retire", "label": "Keep work area active after Keep", "group": "Output", "kind": "switch", "args": {"flag": "--dock-no-retire"}},
+    {"key": "clean_mode", "label": "Clean clips", "group": "Clean", "kind": "choice", "choices": ["off", "video", "video+audio"], "args": {"map": {"off": [], "video": ["--dock-clean", "video"], "video+audio": ["--dock-clean", "video+audio"]}}, "default_hint": "off"},
+    {"key": "clean_deinterlace", "label": "Deinterlace", "group": "Clean", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": ["--dock-deinterlace", "auto"], "on": ["--dock-deinterlace", "on"], "off": ["--dock-deinterlace", "off"]}}, "default_hint": "auto"},
+    {"key": "clean_band_lines", "label": "Head-switching band lines", "group": "Clean", "kind": "number", "integer": true, "min": 0, "max": 64, "args": {"option": "--dock-band-lines"}, "default_hint": "8"},
+    {"key": "clean_chroma_shift", "label": "Chroma shift pixels", "group": "Clean", "kind": "number", "integer": true, "min": 0, "max": 16, "args": {"option": "--dock-chroma-shift"}, "default_hint": "4"},
+    {"key": "clean_denoise", "label": "Denoise", "group": "Clean", "kind": "choice", "choices": ["light", "none"], "args": {"map": {"light": ["--dock-denoise", "light"], "none": ["--dock-denoise", "none"]}}, "default_hint": "light"},
     {"key": "transcript", "label": "Transcript", "group": "Transcript and caption", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--transcript"], "off": ["--no-transcript"]}}, "default_hint": "auto"},
     {"key": "language", "label": "Language", "group": "Transcript and caption", "kind": "text", "pattern": "auto|[a-z]{2,3}", "args": {"option": "--language"}, "default_hint": "en"},
     {"key": "scene", "label": "Scene caption", "group": "Transcript and caption", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--scene"], "off": ["--no-scene"]}}, "default_hint": "auto"},

@@ -10,8 +10,10 @@ overwritten even under a concurrent writer.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
+import stat
 import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -25,9 +27,15 @@ from cs_errors import InputError, UsageError
 
 #: The reason written into `.scratch-done` when keep retires a work area.
 RETIRE_REASON: Final = "retired by camsplit keep"
+#: O_NOFOLLOW flag when the platform exposes it, else 0.
+_NO_FOLLOW: Final = getattr(os, "O_NOFOLLOW", 0)
 #: Flags for opening a source file read-only without following a final symlink.
 _OPEN_FLAGS: Final = (
-    os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    os.O_RDONLY
+    | _NO_FOLLOW
+    | getattr(os, "O_NONBLOCK", 0)
+    | getattr(os, "O_NOCTTY", 0)
+    | getattr(os, "O_BINARY", 0)
 )
 
 
@@ -166,8 +174,35 @@ def _copy_one(item: KeptFile) -> None:
     tmp_path = Path(handle.name)
     try:
         with handle:
+            linfo = os.lstat(item.source)
+            reparse = bool(
+                getattr(linfo, "st_file_attributes", 0)
+                & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            )
+            if stat.S_ISLNK(linfo.st_mode) or reparse:
+                raise OSError(
+                    errno.ELOOP, "symbolic link not followed", str(item.source)
+                )
+            if not stat.S_ISREG(linfo.st_mode):
+                raise OSError(errno.EINVAL, "not a regular file", str(item.source))
             fd = os.open(item.source, _OPEN_FLAGS)
-            with os.fdopen(fd, "rb") as src:
+            try:
+                src = os.fdopen(fd, "rb")
+            except BaseException:
+                os.close(fd)
+                raise
+            with src:
+                info = os.fstat(src.fileno())
+                if not stat.S_ISREG(info.st_mode):
+                    raise OSError(errno.EINVAL, "not a regular file", str(item.source))
+                if not _NO_FOLLOW and (
+                    linfo.st_ino == 0
+                    or info.st_ino == 0
+                    or (linfo.st_dev, linfo.st_ino) != (info.st_dev, info.st_ino)
+                ):
+                    raise OSError(
+                        errno.ELOOP, "file changed during open", str(item.source)
+                    )
                 shutil.copyfileobj(src, handle)
     except BaseException:
         tmp_path.unlink(missing_ok=True)

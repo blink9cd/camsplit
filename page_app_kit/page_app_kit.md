@@ -200,7 +200,7 @@ key closes it rather than posting `"close"` to the main window. The `open-settin
 action (optional `target` string or null, at most 64 characters, no `Cc` or `Cf` scalars, no
 unknown keys) brings the Settings window forward and delivers
 `{"event": "menu", "item": "settings"}` (with `"target"` when non-null) to it. The
-`sync-window` native action (required JSON object `state`, at most 65,536 UTF-8 bytes
+`sync-window` native action (required JSON object `state`, at most 262,144 UTF-8 bytes
 serialized, no unknown keys) delivers `{"event": "window-sync", "state": <object>}` to the
 peer window. Both native actions are refused with a `native` error when `settings_menu` is
 `false` (the default). `open_file_extensions` refuses launchable, script, installer, bundle,
@@ -220,12 +220,19 @@ optional `help` (at most 400 characters, no `Cc`/`Cf` except newline), `target` 
 `~/...` relative path with no `.`, `..`, `\`, or control characters, unique ignoring case
 and Unicode form), optional `env_key` (`[A-Z][A-Z0-9_]{0,63}` for `KEY=VALUE\n` format, or
 raw single-line token when omitted), and optional `mode` (`0600` by default, or `0400`).
+`choose-file` accepts optional `extensions` (list of extensions without a leading dot) and
+optional `directories` (`true` to allow picking either a matching file or a regular folder,
+default `false`).
+
 The `open-secret-sheet` native action (`{"id": "<id>"}`) opens a native `NSSecureTextField`
 sheet in Swift, creates missing parent folders at `0700`, writes the secret atomically
 (temp file + `fchmod` + `fsync` + `rename`, refusing symlinks anywhere in the path) or
-removes it, and replies **only** `{"id", "configured", "mode_ok"}`—secret values never
-enter JavaScript or HTML. `secret-status` (`{"id": "<id>"}`) checks `lstat` existence and
-mode without reading file contents. When `doctor_action` names a declared action in
+removes it, and replies **only** `{"id", "configured", "mode_ok"}` (secret values never
+enter JavaScript or HTML). Status checks accept owner read-only `0400` alongside `0600`,
+and the sheet offers `Fix Permissions` (`O_NOFOLLOW` + `fchmod`) for loose regular files
+plus `Remove Symlink` / atomic `Replace Symlink` when a symlink stands at the target leaf
+(parent-directory symlinks remain refused). `secret-status` (`{"id": "<id>"}`) checks
+`fstatat(..., AT_SYMLINK_NOFOLLOW)` existence and mode without reading file contents. When `doctor_action` names a declared action in
 `actions`, the app menu adds `Preflight / Doctor…` and posts
 `{"event": "menu", "item": "doctor", "target": "<doctor_action>"}` to the main window.
 

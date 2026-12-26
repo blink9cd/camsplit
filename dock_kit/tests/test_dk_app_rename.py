@@ -79,6 +79,7 @@ class RenameCase(unittest.TestCase):
         self.record_bundle(bundle)
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class InstallRenameTest(RenameCase):
     """A reinstall under a new name removes the bundle of the old one."""
 
@@ -123,6 +124,7 @@ class InstallRenameTest(RenameCase):
         self.assertEqual(self.recorded(), str(self.old))
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class InstallRenameLeftAloneTest(RenameCase):
     """A recorded bundle that fails any one check is left where it is."""
 
@@ -170,6 +172,7 @@ class InstallRenameLeftAloneTest(RenameCase):
         self.assertTrue(self.install_renamed().is_dir())
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class UninstallRenameTest(RenameCase):
     """Uninstall after a rename removes the recorded bundle as well as the named one."""
 
@@ -208,6 +211,7 @@ class UninstallRenameTest(RenameCase):
         self.assertIn(f"removed {self.old}\n", out)
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class RecordedBundleTest(RenameCase):
     """dk_handoff.recorded_bundle reads only an absolute path from ``app.json``."""
 

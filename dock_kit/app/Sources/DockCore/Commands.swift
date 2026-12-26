@@ -19,10 +19,15 @@ public enum Commands {
   }
 
   /// Queues *items* for *action* and drains the queue: what a drop runs. A URL that is not
-  /// a file URL is never passed.
-  public static func enqueue(_ settings: AppSettings, action: String, items: [URL]) -> [String] {
+  /// a file URL is never passed. When *file* is given (for a `pick_file` action), appends
+  /// `--file <file>` after `--items`.
+  public static func enqueue(
+    _ settings: AppSettings, action: String, items: [URL], file: String? = nil
+  ) -> [String] {
     let paths = items.filter(\.isFileURL).map(itemPath)
+    let fileArgs = file.map { ["--file", $0] } ?? []
     return base(settings) + [modeOption, enqueueMode, "--action", action, "--items"] + paths
+      + fileArgs
   }
 
   /// Queues a global *action* (no items) and drains the queue.

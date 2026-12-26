@@ -203,7 +203,7 @@ public enum SecretCodec {
       .replacingOccurrences(of: "\"", with: "\\\"")
   }
 
-  private static func splitLines(_ text: String) -> [String] {
+  static func splitLines(_ text: String) -> [String] {
     guard !text.isEmpty else { return [] }
     // Normalize CRLF at the scalar level so Swift's "\r\n" grapheme cluster splits cleanly.
     var scalars = String.UnicodeScalarView()
@@ -224,7 +224,7 @@ public enum SecretCodec {
     return stripped.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
   }
 
-  private static func joinLines(_ lines: [String]) -> String {
+  static func joinLines(_ lines: [String]) -> String {
     lines.isEmpty ? "" : lines.joined(separator: "\n") + "\n"
   }
 
@@ -281,12 +281,12 @@ public enum SecretCodec {
 }
 
 extension SecretCodec {
-  private enum TomlHeader {
+  enum TomlHeader {
     case table(String)
     case arrayTable
   }
 
-  private static func tomlHeader(_ line: String) -> TomlHeader? {
+  static func tomlHeader(_ line: String) -> TomlHeader? {
     let trimmed = line.trimmingCharacters(in: .whitespaces)
     if trimmed.hasPrefix("[[") { return .arrayTable }
     guard trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") else { return nil }
@@ -295,7 +295,7 @@ extension SecretCodec {
     return .table(name)
   }
 
-  private static func tomlAssignment(_ line: String, key: String) -> Substring? {
+  static func tomlAssignment(_ line: String, key: String) -> Substring? {
     let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
     guard trimmed.hasPrefix(key) else { return nil }
     let afterKey = trimmed.dropFirst(key.count).drop(while: { $0 == " " || $0 == "\t" })
@@ -303,7 +303,7 @@ extension SecretCodec {
     return afterKey.dropFirst()
   }
 
-  private static func applyHeader(
+  static func applyHeader(
     _ header: TomlHeader, currentSection: inout String?, inArrayTable: inout Bool
   ) {
     switch header {
@@ -335,7 +335,12 @@ extension SecretCodec {
   private static func updateToml(
     _ text: String, section: String?, key: String, value: String
   ) -> String {
-    let entry = "\(key) = \"\(escapeQuoted(value))\""
+    updateTomlEntry(text, section: section, key: key, entry: "\(key) = \"\(escapeQuoted(value))\"")
+  }
+
+  static func updateTomlEntry(
+    _ text: String, section: String?, key: String, entry: String
+  ) -> String {
     var lines = splitLines(text)
     var currentSection: String?
     var inArrayTable = false

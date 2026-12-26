@@ -12,8 +12,9 @@ offers Show clips, Open report, and Review boundaries on a finished run. Every o
 Everything but the manifest, the icons, and the job commands is the dock kit's: the
 queue, the runs, the run history, the notifications, the Settings window, the app, and
 every `--mode` below. `dock.py` locates the kit, names the manifest beside it,
-`camsplit.dock.json`, and hands the job commands (`run`, `show`, `report`, `review`, `doctor`, and
-`setup-models`) to `src/cd_cli.py` (`src/cd_cli.md`). The kit's own docs, `dock_kit.md`,
+`camsplit.dock.json`, and hands the job commands (`run`, `show`, `report`, `review`,
+`analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`, `compare-audio`, `keep`,
+`doctor`, and `setup-models`) to `src/cd_cli.py` (`src/cd_cli.md`). The kit's own docs, `dock_kit.md`,
 `dock_kit_manifest.md` and `dock_kit_app.md` in the kit's folder, cover the queue, the
 history, the Settings window and the app in full.
 
@@ -64,7 +65,7 @@ the Settings window rather than queuing.
 
 ## Settings
 
-The Settings window groups the settings as below; Models and Cut detection open
+The Settings window groups the settings as below; Clean, Models, and Cut detection open
 collapsed. A setting left blank passes nothing, so camsplit's own default applies, which
 the field shows in gray. A value is checked before each job (a number in its bounds, a
 text value against its pattern, a folder that exists), and one that fails refuses that
@@ -75,9 +76,16 @@ camsplit's own parser refuses fails the job with camsplit's message instead.
 | --- | --- | --- | --- |
 | Output | Work folder | `--work <folder>` | required |
 | Output | Link instead of copy | `--link` when on | copies |
-| Output | Clean clips (`off`, `video`, `video+audio`) | `--dock-clean <mode>` | off |
-| Output | Resume (skip completed tapes) | `--resume` when on | off |
+| Output | Resume (skip completed work) | `--resume` when on | off |
+| Output | Resume scope (`both`, `split`, `categorize`) | nothing, `--dock-resume-scope split`, `--dock-resume-scope categorize` | `both` |
 | Output | Keep raw clock crops | `--keep-clock-scratch` when on | off |
+| Output | Keep destination folder | `--dock-keep-dest <folder>` | none |
+| Output | Keep work area active after Keep | `--dock-no-retire` when on | retires |
+| Clean | Clean clips (`off`, `video`, `video+audio`) | `--dock-clean <mode>` | `off` |
+| Clean | Deinterlace (`auto`, `on`, `off`) | `--dock-deinterlace <mode>` | `auto` |
+| Clean | Head-switching band lines | `--dock-band-lines <N>` (0 to 64) | `8` |
+| Clean | Chroma shift pixels | `--dock-chroma-shift <N>` (0 to 16) | `4` |
+| Clean | Denoise (`light`, `none`) | `--dock-denoise <mode>` | `light` |
 | Transcript and caption | Transcript (`auto`, `on`, `off`) | nothing, `--transcript`, `--no-transcript` | camsplit's default, shown in gray |
 | Transcript and caption | Language | `--language <code>`: `auto` or two or three lowercase letters | camsplit's default, shown in gray |
 | Transcript and caption | Scene caption (`auto`, `on`, `off`) | nothing, `--scene`, `--no-scene` | camsplit's default, shown in gray |
@@ -145,6 +153,33 @@ A finished row offers three buttons, on a Split tapes row and on each other's ro
 All three read the tape's latest dock record in the work folder; with none, each fails with
 `no finished run of <tape name> in the work folder`.
 
+## Doctor and Setup models
+
+`doctor` and `setup-models` are global actions (`scope: "global"`,
+`requires_setting: false` in `camsplit.dock.json`): neither takes `--item` or requires a
+work folder.
+
+```text
+python dock/dock.py doctor [settings argv...]
+python dock/dock.py setup-models [settings argv...]
+```
+
+- **`doctor`** checks the required Python packages (`scenedetect`, `cv2`, `numpy`,
+  `platformdirs`), core binaries (`ffmpeg`, `ffprobe`, `tesseract`), optional
+  `whisper-cli` and Whisper/VAD model files, optional `ollama` and local caption model
+  manifests, and the work folder when `--work` is passed. It prints one
+  `[OK]`/`[WARN]`/`[FAIL]` line per check, closes with
+  `doctor: <ok> ok · <warn> warn · <fail> fail` and a schema-1 `dock-record:` JSON line,
+  and exits `1` when any required check fails (`0` otherwise).
+- **`setup-models`** downloads missing pinned Whisper (`ggml-large-v3-turbo.bin`) and
+  voice-activity (`ggml-silero-v6.2.0.bin`) models over HTTPS with exact byte-size and
+  SHA-256 verification, refusing symlinks right before atomic `os.replace`. When `ollama`
+  is installed, it starts a private loopback `ollama serve` with `OLLAMA_NO_CLOUD=1`, pulls
+  the configured local caption model (refusing cloud models), and stops the server
+  afterward. It prints one status line per model, closes with
+  `models: <ready> ready · <failed> failed` and a schema-1 `dock-record:` JSON line, and
+  exits `1` when any model fails (`0` otherwise).
+
 ## Stop
 
 Stop sends the job `SIGINT`, as a Ctrl-C, to its whole process group, so camsplit gets
@@ -183,13 +218,15 @@ python dock/dock.py --mode uninstall-app
 
 ## Options
 
-Every argv but the six job commands goes to the kit (`dock_kit/dock_kit.md` lists every kit mode and option; the table below covers everyday use):
+Every argv but the job commands (`run`, `show`, `report`, `review`, the standalone stage
+commands `analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`, `compare-audio`,
+and `keep`, plus the global commands `doctor` and `setup-models`) goes to the kit (`dock_kit/dock_kit.md` lists every kit mode and option; the table below covers everyday use):
 
 | Option | Default | Description |
 | --- | --- | --- |
 | `--mode` | required | `enqueue`, `drain`, `enqueue-and-drain`, `status`, `stop`, `remove`, `forget`, `install-quick-action`, `uninstall-quick-action`, `install-app` or `uninstall-app`. |
 | `--items` | none | The tapes, or folders of tapes, to queue; taken by `enqueue` and `enqueue-and-drain` only. |
-| `--action` | `run` | What those two queue the tapes for: `run`, `show`, `report`, or `review`. |
+| `--action` | `run` | What those two queue the tapes for: `run`, `show`, `report`, `review`, `analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`, `compare-audio`, or `keep`. |
 | `--yes` | off | Those two only: queue more than 50 tapes from dropped folders without asking first. |
 | `--job` | none | The job `stop`, `remove` and `forget` act on. |
 | `--rows` | `5` | How many history rows `--mode status` shows. |

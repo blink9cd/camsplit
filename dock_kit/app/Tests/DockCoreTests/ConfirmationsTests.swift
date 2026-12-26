@@ -35,6 +35,20 @@ private func action(_ name: String) throws -> ActionInfo {
   #expect(Confirmations.action(info, itemName: "n") == "a { b } {other}")
 }
 
+@Test func actionConfirmFillsFileNameAndKeepsLiteralWhenAbsent() {
+  let info = ActionInfo(
+    name: "choose", label: "Choose", confirm: "Use {file_name} for {item_name}?", offerWhen: nil)
+  #expect(
+    Confirmations.action(info, itemName: "Paper Lanterns", fileName: "cover.jpg")
+      == "Use cover.jpg for Paper Lanterns?")
+  #expect(
+    Confirmations.action(info, itemName: "Paper Lanterns", fileName: nil)
+      == "Use {file_name} for Paper Lanterns?")
+  #expect(
+    Confirmations.action(info, itemName: "Paper Lanterns", fileName: "{item_name}.jpg")
+      == "Use {item_name}.jpg for Paper Lanterns?")
+}
+
 @Test func stopAndRemoveNameTheItemAndTheAction() {
   let stop = Confirmations.stop(itemName: "Paper Lanterns", label: "Process")
   #expect(stop.contains("Paper Lanterns"))
@@ -172,4 +186,25 @@ private func picturesRow(_ index: Int) throws -> (HistoryRecord, [ActionInfo]) {
     name: "sync", label: "Sync timing", confirm: nil,
     offerWhen: OfferWhen(field: "undone", above: 0, reason: "Nothing undone", because: causes))
   #expect(Offer.grayedReason(sync, after: record) == "Nothing undone")
+}
+
+@Test func offerWithoutRecordOffersOnARowWithNoRecordWhenRuleAndScopeHold() {
+  let row = HistoryRecord(
+    jobID: "j", item: "/i", action: "find-cover", exitCode: 0, summary: "", started: "", ended: "",
+    values: ["proposed": "1"], record: nil)
+  let useCover = ActionInfo(
+    name: "use-cover", label: "Use this cover", confirm: nil,
+    offerWhen: OfferWhen(field: "proposed", above: 0), offeredOn: ["run", "find-cover"],
+    offerWithoutRecord: true)
+  let choose = ActionInfo(
+    name: "choose-cover", label: "Choose cover", confirm: nil, offerWhen: nil,
+    offeredOn: ["find-cover"], offerWithoutRecord: true)
+  let needsRecord = ActionInfo(
+    name: "shrink", label: "Shrink cover", confirm: nil, offerWhen: nil,
+    offeredOn: ["find-cover"], offerWithoutRecord: false)
+  let actions = [useCover, choose, needsRecord]
+
+  #expect(namesOffered(after: row, in: actions) == ["use-cover", "choose-cover"])
+  // An older row still offers nothing even when offerWithoutRecord is true.
+  #expect(Offer.actions(for: row, isNewestForItem: false, in: actions).isEmpty)
 }

@@ -70,3 +70,16 @@ import Testing
   #expect(argv.suffix(6) == ["--mode", "forget", "--job", job9, "--job", job7])
   #expect(Array(argv.prefix(2)) == Commands.base(try settingsFixture()))
 }
+
+@Test func enqueueWithFileAppendsFileOptionAfterItems() throws {
+  let argv = Commands.enqueue(
+    try settingsFixture(), action: "choose-cover",
+    items: [URL(filePath: "/music/Paper Lanterns", directoryHint: .isDirectory)],
+    file: "/tmp/front cover.jpg")
+  #expect(
+    argv == [
+      "/opt/example/bin/python3", "/opt/example/tool/example_entry.py",
+      "--mode", "enqueue-and-drain", "--action", "choose-cover",
+      "--items", "/music/Paper Lanterns", "--file", "/tmp/front cover.jpg",
+    ])
+}

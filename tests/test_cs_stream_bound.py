@@ -110,11 +110,11 @@ class StreamBoundTests(unittest.TestCase):
             list(cs_proc.stream_raw(["tool"], 3, TIMEOUT_S))
         self.assertIs(caught.exception.__cause__, failed)
 
-    def test_windows_refuses_the_stream_before_it_starts(self) -> None:
+    def test_an_unsupported_platform_refuses_the_stream_before_it_starts(self) -> None:
         # bounded_run's own refusal, raised for real: it reads sys.platform when the
         # stream is made, before anything is spawned.
         with (
-            mock.patch.object(cs_proc.bounded_run.sys, "platform", "win32"),
+            mock.patch.object(cs_proc.bounded_run.sys, "platform", "plan9"),
             mock.patch.object(subprocess, "Popen") as popen,
             self.assertRaisesRegex(
                 ProcessError,

@@ -97,6 +97,7 @@ class InstallCase(unittest.TestCase):
         return dict(json.loads(self.kit.manifest_path.read_text(encoding="utf-8")))
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class InstallTest(InstallCase):
     """A clean install: the bundle, its plist, its resources, its records."""
 
@@ -242,6 +243,7 @@ class InstallTest(InstallCase):
             self.assertNotIn(secret, self.kit.output())
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class UpgradeTest(InstallCase):
     """A second install swaps the new bundle in over the kit's own old one."""
 
@@ -297,6 +299,7 @@ class RefusalTest(InstallCase):
         self.assertIn("no app section", self.refused())
         self.assert_nothing_built()
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
     def test_a_missing_named_role_is_allowed(self) -> None:
         document = self.sample_document()
         actions = document["actions"]
@@ -316,6 +319,7 @@ class RefusalTest(InstallCase):
         self.assertIn("names no role 'sync'", message)
         self.assert_nothing_built()
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
     def test_a_path_that_is_not_an_executable_file_is_refused(self) -> None:
         plain = self.kit.base.home / "plain.txt"
         plain.write_text("", encoding="utf-8", newline="\n")
@@ -343,6 +347,7 @@ class RefusalTest(InstallCase):
         self.assertIn("could not install the app: ", self.kit.base.err.getvalue())
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class RecordedRolesTest(InstallCase):
     """A role the manifest names is recorded in roles.json, and the default is not."""
 
@@ -356,6 +361,7 @@ class RecordedRolesTest(InstallCase):
         self.assertEqual(dk_roles.read_roles(self.kit.state), {"sync": _PYTHON})
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class FailureTest(InstallCase):
     """A failed step leaves no record, and a failed confirm leaves app.json unwritten."""
 

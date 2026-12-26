@@ -6,9 +6,11 @@ import errno
 import hashlib
 import json
 import os
+import stat
 import sys
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -292,6 +294,88 @@ class TapeTests(TempCase):
                 bad = ProbeFacts(duration, 25.0, 720, 576, True)
                 with self.assertRaisesRegex(InputError, "duration"):
                     cs_plan.check_plan_matches(self.plan_for_tape(), self.tape, bad)
+
+
+class ReadRegularBytesTests(TempCase):
+    """Hardening checks for cs_plan.read_regular_bytes."""
+
+    def test_rejects_windows_reparse_point(self) -> None:
+        target = self.dir / "reparse.json"
+        target.write_bytes(b"{}")
+        fake_lstat = SimpleNamespace(
+            st_mode=stat.S_IFREG | 0o644,
+            st_file_attributes=0x400,
+            st_dev=1,
+            st_ino=10,
+        )
+        with (
+            mock.patch.object(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400, create=True),
+            mock.patch.object(os, "lstat", return_value=fake_lstat),
+            self.assertRaises(OSError) as ctx,
+        ):
+            cs_plan.read_regular_bytes(target, max_bytes=64)
+        self.assertEqual(ctx.exception.errno, errno.ELOOP)
+
+    def test_rejects_zero_inode_when_o_nofollow_absent(self) -> None:
+        target = self.dir / "zero-ino.json"
+        target.write_bytes(b"{}")
+        for l_ino, f_ino in ((0, 10), (10, 0), (0, 0)):
+            with self.subTest(l_ino=l_ino, f_ino=f_ino):
+                fake_lstat = SimpleNamespace(
+                    st_mode=stat.S_IFREG | 0o644,
+                    st_file_attributes=0,
+                    st_dev=1,
+                    st_ino=l_ino,
+                )
+                fake_fstat = SimpleNamespace(
+                    st_mode=stat.S_IFREG | 0o644, st_dev=1, st_ino=f_ino
+                )
+                with (
+                    mock.patch.object(os, "O_NOFOLLOW", 0, create=True),
+                    mock.patch.object(os, "lstat", return_value=fake_lstat),
+                    mock.patch.object(os, "fstat", return_value=fake_fstat),
+                    self.assertRaises(OSError) as ctx,
+                ):
+                    cs_plan.read_regular_bytes(target, max_bytes=64)
+                self.assertEqual(ctx.exception.errno, errno.ELOOP)
+
+    def test_rejects_dev_ino_swap_when_o_nofollow_absent(self) -> None:
+        target = self.dir / "swapped.json"
+        target.write_bytes(b"{}")
+        for l_id, f_id in (((1, 10), (1, 99)), ((1, 10), (2, 10))):
+            with self.subTest(l_id=l_id, f_id=f_id):
+                fake_lstat = SimpleNamespace(
+                    st_mode=stat.S_IFREG | 0o644,
+                    st_file_attributes=0,
+                    st_dev=l_id[0],
+                    st_ino=l_id[1],
+                )
+                fake_fstat = SimpleNamespace(
+                    st_mode=stat.S_IFREG | 0o644, st_dev=f_id[0], st_ino=f_id[1]
+                )
+                with (
+                    mock.patch.object(os, "O_NOFOLLOW", 0, create=True),
+                    mock.patch.object(os, "lstat", return_value=fake_lstat),
+                    mock.patch.object(os, "fstat", return_value=fake_fstat),
+                    self.assertRaises(OSError) as ctx,
+                ):
+                    cs_plan.read_regular_bytes(target, max_bytes=64)
+                self.assertEqual(ctx.exception.errno, errno.ELOOP)
+
+    def test_rejects_non_regular_at_lstat_and_fstat(self) -> None:
+        with self.assertRaises(OSError) as ctx:
+            cs_plan.read_regular_bytes(self.dir, max_bytes=64)
+        self.assertEqual(ctx.exception.errno, errno.EINVAL)
+
+        target = self.dir / "swapped-fifo.json"
+        target.write_bytes(b"{}")
+        fake_fstat = SimpleNamespace(st_mode=stat.S_IFIFO | 0o644, st_dev=1, st_ino=10)
+        with (
+            mock.patch.object(os, "fstat", return_value=fake_fstat),
+            self.assertRaises(OSError) as ctx2,
+        ):
+            cs_plan.read_regular_bytes(target, max_bytes=64)
+        self.assertEqual(ctx2.exception.errno, errno.EINVAL)
 
 
 if __name__ == "__main__":

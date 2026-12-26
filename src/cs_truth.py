@@ -28,9 +28,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
+from typing import Final
 
 import cs_area
 import cs_match
+import cs_plan
 from cs_errors import InputError
 from cs_json_check import JsonCheck
 from cs_types import Boundary
@@ -186,16 +188,24 @@ def parse_truth(text: str) -> TruthList:
     return TruthList(tape, _parse_entries(_CHECK.get(doc, "entries", "")))
 
 
+#: Maximum reviewed boundary list byte size read from disk (4 MiB).
+MAX_TRUTH_BYTES: Final = 4 * 1024 * 1024
+
+
 def load_truth(path: Path) -> TruthList:
     """Read and parse the list at `path`; InputError (exit 2) names the file."""
     try:
-        text = path.read_text(encoding="utf-8")
+        text = cs_plan.read_regular_bytes(path, max_bytes=MAX_TRUTH_BYTES).decode(
+            "utf-8"
+        )
     except UnicodeDecodeError as exc:
         raise InputError(f"truth file {path} is not UTF-8 text") from exc
     except OSError as exc:
         raise InputError(
             f"cannot read truth file {path}: {exc.strerror or exc}"
         ) from exc
+    except ValueError as exc:
+        raise InputError(f"cannot read truth file {path}: {exc}") from exc
     try:
         parsed = parse_truth(text)
     except InputError as exc:

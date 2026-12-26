@@ -15,26 +15,20 @@ on, since the drainer appends with the drain lock held.
 
 One line that is not a record is the kit's own: a cleared line, ``{"cleared_newest":
 <item>}``. An item's actions (an undo) act on its newest saved run, not on a row, so when
-`forget` removes an item's newest run while an older run of it stays, it writes one, and
-the item's older rows then offer nothing. A later record of the item
-supersedes it. A reader never counts one as a line skipped, and `forget` drops those that
-no longer hold (superseded, or for an item with no record left) whenever it rewrites.
+`forget` removes an item's newest run while an older run stays, it writes one, and the
+item's older rows then offer nothing. A later record supersedes it. A reader never counts
+one as skipped, and `forget` drops superseded or orphaned ones whenever it rewrites.
 
 A record also names the action run, the values its summary was filled from, and the
-run's own record file, relative to the item. A line written before those fields existed
-reads with their defaults. A record path that could reach outside the item's folder (an
-absolute one, or one with a ``..`` part) is dropped on reading, and the rest of the record
-is kept, since the path is only a pointer the window may follow. A record read under a
-`folder` setting also names that folder's real path, ``record_base``; the key is written
-only when set, so a line without it reads as it always did, and a base that is not an
-absolute path (or one with no record path beside it) is dropped together with the record
-path. A line whose ``job_id``
-breaks the spool's job id rule is not a record: the window hands every id it lists back
-to `forget`, which refuses the whole batch for one malformed id.
+run's own record file, relative to the item (older lines read with defaults). A record
+path that could reach outside the item's folder (absolute or containing ``..``) is
+dropped on reading while keeping the rest. A record read under a `folder` setting also
+names ``record_base`` (written only when set); a non-absolute base or one without a
+record path is dropped with the path. A line with an invalid ``job_id`` is not a record,
+since `forget` refuses the whole batch for one malformed id.
 
 Entry point assumptions: imported with this folder and the sibling ``atomic_write`` and
-``run_lock`` libraries on ``sys.path``. Reads no environment; touches only
-the state folder it is handed.
+``run_lock`` libraries on ``sys.path``. Reads no environment; touches only its state dir.
 """
 
 from __future__ import annotations
@@ -53,7 +47,11 @@ from typing import Final, NamedTuple
 import atomic_write
 import run_lock
 
+import dk_global_record
 from dk_actions import RUN
+from dk_record_path import checked_record_base as checked_record_base
+from dk_record_path import checked_record_pair as checked_record_pair
+from dk_record_path import checked_record_path as checked_record_path
 from dk_spool import JOB_ID_PATTERN, PRIVATE_FILE_MODE, make_private_dir
 
 #: The history file's name inside the state folder.
@@ -76,6 +74,7 @@ _APPEND_FLAGS: Final = (
     os.O_RDWR
     | os.O_APPEND
     | os.O_CREAT
+    | getattr(os, "O_BINARY", 0)
     | getattr(os, "O_NOFOLLOW", 0)
     | getattr(os, "O_NONBLOCK", 0)
 )
@@ -84,7 +83,6 @@ _STRING_FIELDS: Final = ("job_id", "item", "summary", "started", "ended", "actio
 _VALUES_KEY: Final = "values"
 _RECORD_PATH_KEY: Final = "record"
 _RECORD_BASE_KEY: Final = "record_base"
-_PARENT_PART: Final = ".."
 #: The one key of a cleared line: the item whose newest run `forget` removed.
 CLEARED_KEY: Final = "cleared_newest"
 
@@ -192,10 +190,10 @@ def _open_for_append(path: Path) -> int:
     try:
         descriptor = os.open(path, _APPEND_FLAGS, PRIVATE_FILE_MODE)
     except OSError as error:
-        if error.errno == errno.ELOOP:
+        if error.errno == errno.ELOOP:  # pragma: only-on posix
             raise OSError(f"the history is a link, not a file: {path.name}") from error
         raise
-    if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+    if not stat.S_ISREG(os.fstat(descriptor).st_mode):  # pragma: only-on posix
         os.close(descriptor)
         raise OSError(f"the history is not a regular file: {path.name}")
     return descriptor
@@ -269,6 +267,7 @@ def forget(state: Path, job_ids: Collection[str]) -> int:
             cleared = _live_cleared(lines) + _newest_gone(lines, wanted)
             data = _NEWLINE.join(_with_cleared_lines(kept, cleared))
             atomic_write.replace_bytes(path, data, mode=PRIVATE_FILE_MODE)
+            dk_global_record.remove_records(state, wanted)
     return removed
 
 
@@ -462,36 +461,3 @@ def parse_cleared(line: str) -> str | None:
 def _is_string_map(value: object) -> bool:
     """Whether *value* is a JSON object whose every value is a string."""
     return isinstance(value, dict) and all(isinstance(v, str) for v in value.values())
-
-
-def checked_record_path(value: object) -> str | None:
-    """*value* when it is a record path that stays inside the item's folder, else None.
-
-    Kept: a non-empty string holding no NUL, with no leading/trailing/doubled slash and
-    no ``..`` part. Anything else, None included, gives None.
-    """
-    if not isinstance(value, str) or not value or "\x00" in value:
-        return None
-    if any(part == "" or part == _PARENT_PART for part in value.split("/")):
-        return None
-    return value
-
-
-def checked_record_base(value: object) -> str | None:
-    """*value* when it is a record base: an absolute non-root path holding no NUL."""
-    if not isinstance(value, str) or "\x00" in value or not value.startswith("/"):
-        return None
-    return value if value.strip("/") else None
-
-
-def checked_record_pair(record: object, base: object) -> tuple[str | None, str | None]:
-    """The record path *record* and its base *base*, as a reader keeps them.
-
-    The path is kept by `checked_record_path`. A base that is given (not None) but fails
-    `checked_record_base` drops the path with it: read against the item instead, the
-    path would name another file than the run's.
-    """
-    checked = checked_record_base(base)
-    if base is not None and checked is None:
-        return None, None
-    return checked_record_path(record), checked

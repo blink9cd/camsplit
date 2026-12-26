@@ -17,6 +17,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from dk_actions import (
+    FILE_PLACEHOLDER,
     ITEM_PLACEHOLDER,
     PYTHON_PLACEHOLDER,
     PYTHON_ROLE_DEFAULT,
@@ -34,28 +35,38 @@ def action_argv(
     item: Path | None,
     pythons: Mapping[str, str],
     settings: Sequence[str] = (),
+    *,
+    file: Path | None = None,
 ) -> list[str]:
     """*action*'s command for *item*, each interpreter role filled from *pythons*.
 
     `{settings}` becomes the *settings* parts in place, zero or more, each one whole part;
-    every other part maps to one. Raises ManifestError naming the role when *pythons* has
-    no interpreter for it.
+    `{file}` becomes *file* when given; every other part maps to one. Raises ManifestError
+    naming the role when *pythons* has no interpreter for it or when `{file}` has no *file*.
     """
     argv: list[str] = []
     for part in action.command:
         if part == SETTINGS_PLACEHOLDER:
             argv.extend(settings)
         else:
-            argv.append(_argv_part(part, tool_dir, item, pythons))
+            argv.append(_argv_part(part, tool_dir, item, pythons, file))
     return argv
 
 
 def _argv_part(
-    part: str, tool_dir: Path, item: Path | None, pythons: Mapping[str, str]
+    part: str,
+    tool_dir: Path,
+    item: Path | None,
+    pythons: Mapping[str, str],
+    file: Path | None,
 ) -> str:
     """One command part with its placeholder filled or its relative path resolved."""
     if part == ITEM_PLACEHOLDER:
         return str(item)
+    if part == FILE_PLACEHOLDER:
+        if file is None:
+            raise ManifestError(f"no file given for {FILE_PLACEHOLDER}")
+        return str(file)
     role = python_role(part)
     if role is not None:
         return _interpreter(role, pythons)

@@ -31,7 +31,22 @@ import Testing
     try liveSettings(actions: [:]), scratch: scratch, panels: panels)
   bridge.handle(message("n-3", "choose-file", ["extensions": ["json", "txt"]]))
   #expect(panels.askedExtensions == ["json", "txt"])
+  #expect(panels.askedDirectories == false)
   #expect(bodyOf(received.reply("n-3"))["path"] as? String == "/path/words.json")
+}
+
+@MainActor
+@Test func chooseFileWithDirectoriesEnablesDirectoryPicking() async throws {
+  let scratch = try LiveScratch()
+  let panels = FakePanels()
+  panels.file = "/path/export-folder"
+  let (bridge, received) = liveBridge(
+    try liveSettings(actions: [:]), scratch: scratch, panels: panels)
+  bridge.handle(
+    message("n-3d", "choose-file", ["extensions": ["zip"], "directories": true]))
+  #expect(panels.askedExtensions == ["zip"])
+  #expect(panels.askedDirectories == true)
+  #expect(bodyOf(received.reply("n-3d"))["path"] as? String == "/path/export-folder")
 }
 
 @MainActor

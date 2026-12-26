@@ -100,6 +100,9 @@ class EnqueueTests(StateCase):
         document = json.loads(job.path.read_text(encoding="utf-8"))
         self.assertEqual(document, {"item": str(self.items / "real"), "action": "run"})
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX mode bits are not meaningful on NTFS"
+    )
     def test_state_folders_and_job_files_are_private(self) -> None:
         old_umask = os.umask(0o022)
         self.addCleanup(os.umask, old_umask)
@@ -377,16 +380,18 @@ class PendingNamesTests(PlantCase):
         bad = self.plant("00000000000000000001-0123abcd.json", b"{not json")
         self.plant(".staging.json", b"")
         self.plant("notes.txt", b"")
-        for folder in ("", "pending"):
-            (self.state / folder).chmod(0o750)
+        if sys.platform != "win32":
+            for folder in ("", "pending"):
+                (self.state / folder).chmod(0o750)
         self.assertEqual(dk_spool.pending_names(self.state), [bad.name])
         self.assertEqual(bad.read_bytes(), b"{not json")
         self.assertEqual(list((self.state / "rejected").iterdir()), [])
         self.assertTrue((self.state / "running" / f"{_JOB_ID}.json").exists())
-        for folder in ("", "pending"):
-            with self.subTest(folder=folder):
-                mode = stat.S_IMODE((self.state / folder).stat().st_mode)
-                self.assertEqual(mode, 0o750)
+        if sys.platform != "win32":
+            for folder in ("", "pending"):
+                with self.subTest(folder=folder):
+                    mode = stat.S_IMODE((self.state / folder).stat().st_mode)
+                    self.assertEqual(mode, 0o750)
 
 
 class ParseJobTests(unittest.TestCase):
@@ -399,9 +404,10 @@ class ParseJobTests(unittest.TestCase):
         return str(caught.exception)
 
     def test_a_good_job(self) -> None:
+        item = Path("/a/b").resolve()
         path = Path("/state/pending") / f"{_JOB_ID}.json"
-        job = dk_spool.parse_job(path, b'{"item": "/a/b"}')
-        self.assertEqual(job, dk_spool.Job(_JOB_ID, Path("/a/b"), path))
+        job = dk_spool.parse_job(path, json.dumps({"item": str(item)}).encode())
+        self.assertEqual(job, dk_spool.Job(_JOB_ID, item, path))
 
     def test_refusals(self) -> None:
         name = f"{_JOB_ID}.json"

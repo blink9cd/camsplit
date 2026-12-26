@@ -91,12 +91,13 @@ class ValidateTests(OrchestratorCase):
             path.write_bytes(body)
             path.chmod(0o755)
 
-    def test_a_missing_model_is_named_with_its_option(self) -> None:
+    def test_a_missing_model_is_named_with_its_remedy(self) -> None:
         self.vad.unlink()
         message = self.assert_refused(
             MissingToolError, settings=self.settings(transcript="require")
         )
-        self.assertIn("--vad-model", message)
+        self.assertIn("voice-activity model", message)
+        self.assertIn("Setup models", message)
 
     def test_an_unreadable_clip_is_refused_before_any_write(self) -> None:
         clip = self.tape.clips / "family_clip01.mp4"

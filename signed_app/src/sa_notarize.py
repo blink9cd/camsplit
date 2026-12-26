@@ -51,6 +51,10 @@ _READ_CHUNK_BYTES: Final = 65536
 _O_NOFOLLOW: Final = getattr(os, "O_NOFOLLOW", 0)
 _O_NONBLOCK: Final = getattr(os, "O_NONBLOCK", 0)
 _O_BINARY: Final = getattr(os, "O_BINARY", 0)
+#: Absolute macOS system binary paths (never resolved via PATH).
+_DITTO: Final = "/usr/bin/ditto"
+_XCRUN: Final = "/usr/bin/xcrun"
+_SPCTL: Final = "/usr/sbin/spctl"
 
 
 @dataclass(frozen=True)
@@ -139,7 +143,7 @@ def _run_checked(
 
 def _ditto_zip(host: Host, bundle: Path, dest_zip: Path, keychain_profile: str) -> None:
     """Archive `bundle` into `dest_zip` with ``ditto -c -k --keepParent`` and verify it."""
-    argv = ["ditto", "-c", "-k", "--keepParent", str(bundle), str(dest_zip)]
+    argv = [_DITTO, "-c", "-k", "--keepParent", str(bundle), str(dest_zip)]
     _run_checked(host, argv, DITTO_TIMEOUT_S, "ditto", keychain_profile)
     try:
         info = dest_zip.lstat()
@@ -153,7 +157,7 @@ def _parse_json_object(raw: str) -> dict[str, object] | None:
     """Parse `raw` as a JSON object; return None when invalid or not a JSON dict."""
     try:
         parsed: object = json.loads(raw)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError):
         return None
     if not isinstance(parsed, dict):
         return None
@@ -163,7 +167,7 @@ def _parse_json_object(raw: str) -> dict[str, object] | None:
 def _notarytool_submit(host: Host, submit_zip: Path, keychain_profile: str) -> str:
     """Submit `submit_zip` to Apple notarytool, wait, and return the accepted submission ID."""
     argv = [
-        "xcrun",
+        _XCRUN,
         "notarytool",
         "submit",
         str(submit_zip),
@@ -270,21 +274,21 @@ def notarize_bundle(
         submission_id = _notarytool_submit(host, submit_zip, keychain_profile)
         _run_checked(
             host,
-            ["xcrun", "stapler", "staple", str(signed_bundle)],
+            [_XCRUN, "stapler", "staple", str(signed_bundle)],
             STAPLER_TIMEOUT_S,
             "xcrun stapler staple",
             keychain_profile,
         )
         _run_checked(
             host,
-            ["xcrun", "stapler", "validate", str(signed_bundle)],
+            [_XCRUN, "stapler", "validate", str(signed_bundle)],
             STAPLER_TIMEOUT_S,
             "xcrun stapler validate",
             keychain_profile,
         )
         _run_checked(
             host,
-            ["spctl", "-a", "-vv", "-t", "exec", str(signed_bundle)],
+            [_SPCTL, "-a", "-vv", "-t", "exec", str(signed_bundle)],
             SPCTL_TIMEOUT_S,
             "spctl",
             keychain_profile,

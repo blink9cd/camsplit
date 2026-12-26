@@ -3,7 +3,7 @@ import Testing
 @testable import MenubarKitCore
 
 @Test(arguments: [
-  (Light.good, "healthy"), (.attention, "needs a look"), (.failed, "failed"),
+  (Light.good, "healthy"), (.attention, "alert"), (.failed, "failed"),
   (.unknown, "cannot judge"), (.finding, "finding"), (.off, "switched off"),
   (.waiting, "waiting"),
 ])

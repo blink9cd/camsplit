@@ -86,7 +86,7 @@ class DateVote:
     `share` is `winners / voters`, or 0.0 with no voters. `hhmm` ("15:41") and `text`
     come from the earliest voter for `day` whose stamp parsed a time. When none did,
     `hhmm` is None and `text` comes from the earliest voter for `day`. `text` is the raw
-    stamp text the reader decoded.
+    stamp text the reader decoded. `override` is True when supplied by `--date-overrides`.
     """
 
     day: date | None
@@ -95,6 +95,7 @@ class DateVote:
     voters: int
     winners: int
     text: str
+    override: bool = False
 
 
 @dataclass(frozen=True)

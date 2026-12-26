@@ -43,7 +43,7 @@ def _clip(
 
 class SampleTimesTests(unittest.TestCase):
     def test_a_long_clip_gets_half_in_the_window_and_half_after(self) -> None:
-        times = cs_titles.sample_times(90.0)
+        times = cs_titles.sample_times(90.5)
         self.assertEqual(len(times), cs_titles.SAMPLES)
         half = cs_titles.SAMPLES // 2
         head = [t for t in times if t < cs_titles.TITLE_WINDOW_S]
@@ -51,7 +51,18 @@ class SampleTimesTests(unittest.TestCase):
         self.assertEqual(times, (1.25, 3.75, 6.25, 8.75, 20.0, 40.0, 60.0, 80.0))
 
     def test_a_clip_inside_the_window_gets_only_the_window_half(self) -> None:
-        self.assertEqual(cs_titles.sample_times(4.0), (0.5, 1.5, 2.5, 3.5))
+        self.assertEqual(cs_titles.sample_times(4.5), (0.5, 1.5, 2.5, 3.5))
+
+    def test_a_clip_barely_over_the_window_keeps_a_tail_margin(self) -> None:
+        # Clips just over TITLE_WINDOW_S must not pack tail seeks into the last few
+        # milliseconds where the video stream can end before container duration.
+        for duration in (10.01, 10.12, 10.5):
+            with self.subTest(duration=duration):
+                times = cs_titles.sample_times(duration)
+                self.assertEqual(len(times), cs_titles.SAMPLES // 2)
+                self.assertTrue(
+                    all(t <= duration - cs_titles.TAIL_MARGIN_S for t in times)
+                )
 
     def test_a_clip_exactly_the_window_long_gets_only_the_window_half(self) -> None:
         self.assertEqual(
@@ -75,6 +86,8 @@ class SampleTimesTests(unittest.TestCase):
         self.assertEqual(list(times), sorted(set(times)))
         self.assertLessEqual(len(times), cs_titles.SAMPLES)
         self.assertTrue(all(0.0 <= t < duration for t in times))
+        if duration > 2 * cs_titles.TAIL_MARGIN_S:
+            self.assertTrue(all(t <= duration - cs_titles.TAIL_MARGIN_S for t in times))
 
 
 class FoldTests(unittest.TestCase):
@@ -233,7 +246,7 @@ class ReadTitlesTests(_fakes.FakeToolsCase):
         }  # fmt: skip
         (self.tmp / "cfg.json").write_text(json.dumps(cfg), newline="\n")
         return cs_titles.read_titles(
-            _clip(self.clip, 4.0, box),
+            _clip(self.clip, 4.5, box),
             ffmpeg=str(_fakes.fake_tool_path(self.bin, "ffmpeg")),
             tesseract=str(_fakes.fake_tool_path(self.bin, "tesseract")),
             scratch=self.scratch,
@@ -415,7 +428,7 @@ class PublicFrameHelperTests(unittest.TestCase):
         shown = cs_titles.failure_detail(exc, source, (), scratch)
         self.assertIn(str(models), shown)
         got = cs_titles.failure_detail(exc, source, (), scratch, (models,))
-        self.assertEqual(got, "open blobs/sha256-ab: no such file")
+        self.assertEqual(got, f"open {Path('blobs') / 'sha256-ab'}: no such file")
 
 
 if __name__ == "__main__":

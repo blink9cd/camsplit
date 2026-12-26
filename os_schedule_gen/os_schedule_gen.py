@@ -99,6 +99,7 @@ from sched_task_xml import (  # noqa: F401 - re-exported
     RestartPolicy,
     TaskTrigger,
     WeeklyAt,
+    refuse_cmd_injection,
     render_task_xml,
     trigger_for_schedule,
 )
@@ -201,6 +202,7 @@ def build_task_xml(
             working_directory=working_directory,
             execution_limit=execution_limit,
         )
+    refuse_cmd_injection(python, script, args)
     if working_directory is None and script is not None:
         # PureWindowsPath, not Path: each generator's output must be a function of its
         # target platform, never of the host it happens to run on. Plain `Path`

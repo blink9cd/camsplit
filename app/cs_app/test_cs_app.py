@@ -22,6 +22,7 @@ sys.path[:0] = [
 
 import cs_app  # noqa: E402 - beside this file
 import cs_plan  # noqa: E402 - camsplit src/
+import csa_actions  # noqa: E402 - cs_app src/
 from cs_plan import Plan, PlanClip, TapeId  # noqa: E402 - same
 from cs_types import Boundary, Rejected  # noqa: E402 - same
 
@@ -101,6 +102,57 @@ class BackendActionsTest(unittest.TestCase):
             self.assertEqual((thumbs / "b01_before.jpg").read_bytes(), b"REJ1-IMG")
             self.assertEqual((thumbs / "r01_before.jpg").read_bytes(), b"B1-IMG")
 
+    def test_update_plan_saves_plan_before_mutating_thumbs(self) -> None:
+        from cs_errors import UsageError
+
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp) / "run-01"
+            run_dir.mkdir()
+            _write_plan(run_dir)
+            thumbs = run_dir / "thumbs"
+            thumbs.mkdir()
+            (thumbs / "b01_before.jpg").write_bytes(b"B1-IMG")
+            (thumbs / "r01_before.jpg").write_bytes(b"REJ1-IMG")
+
+            # If save_plan_atomic fails, thumbnails must remain completely untouched.
+            with mock.patch(
+                "cs_review.save_plan_atomic", side_effect=UsageError("write refused")
+            ):
+                failed = _invoke(
+                    "update-plan",
+                    {
+                        "run_dir": str(run_dir),
+                        "delete_indices": [0],
+                        "toggle_indices": [],
+                        "promote_indices": [],
+                    },
+                )
+            self.assertEqual(failed["exit"], 2)
+            self.assertEqual((thumbs / "b01_before.jpg").read_bytes(), b"B1-IMG")
+            self.assertEqual((thumbs / "r01_before.jpg").read_bytes(), b"REJ1-IMG")
+
+            # If plan save succeeds but thumbnail remapping fails, plan is saved and warning recorded.
+            with mock.patch(
+                "cs_review.remap_thumbnails_atomic",
+                side_effect=OSError("thumbs read-only"),
+            ):
+                warned = _invoke(
+                    "update-plan",
+                    {
+                        "run_dir": str(run_dir),
+                        "delete_indices": [0],
+                        "toggle_indices": [],
+                        "promote_indices": [],
+                    },
+                )
+            self.assertEqual(warned["exit"], 0)
+            warnings = warned["warnings"]
+            assert isinstance(warnings, list)
+            self.assertTrue(warnings)
+            self.assertIn("thumbnails", warnings[0])
+            reloaded = cs_plan.load_plan(run_dir / "plan.json")
+            self.assertEqual(reloaded.boundaries, ())
+
     def test_cut_plan_invokes_cut_tape_with_settings(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "run-01"
@@ -149,8 +201,17 @@ class BackendActionsTest(unittest.TestCase):
         fake_models = [cd_setup_models.SetupResult("m.bin", "present", "ok")]
         with mock.patch(
             "cd_setup_models.run_setup_models", return_value=(0, fake_models)
-        ):
-            reply2 = _invoke("setup-models", {})
+        ) as setup_mock:
+            reply2 = _invoke(
+                "setup-models",
+                {"whisper_model": "/tmp/w.bin", "vad_model": "/tmp/v.bin"},
+            )
+            self.assertEqual(
+                setup_mock.call_args.kwargs["whisper_model"], Path("/tmp/w.bin")
+            )
+            self.assertEqual(
+                setup_mock.call_args.kwargs["vad_model"], Path("/tmp/v.bin")
+            )
         self.assertEqual(reply2["exit"], 0)
         res2 = reply2["result"]
         assert isinstance(res2, dict)
@@ -253,11 +314,27 @@ class BackendActionsTest(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(buf.getvalue())["exit"], 2)
 
-            # Directory is not a regular file.
+            # Missing request file hits OSError on open across all platforms.
+            buf_missing = io.StringIO()
+            with redirect_stdout(buf_missing):
+                cs_app.main(
+                    ["--action", "doctor", "--request", str(Path(tmp) / "missing.json")]
+                )
+            self.assertEqual(json.loads(buf_missing.getvalue())["exit"], 2)
+
+            # Directory is not a regular file (and non-regular fd via fstat).
             buf_dir = io.StringIO()
             with redirect_stdout(buf_dir):
                 cs_app.main(["--action", "doctor", "--request", tmp])
             self.assertEqual(json.loads(buf_dir.getvalue())["exit"], 2)
+
+            buf_nonreg = io.StringIO()
+            with (
+                mock.patch.object(cs_app.stat, "S_ISREG", return_value=False),
+                redirect_stdout(buf_nonreg),
+            ):
+                cs_app.main(["--action", "doctor", "--request", str(real)])
+            self.assertEqual(json.loads(buf_nonreg.getvalue())["exit"], 2)
 
             # Oversize request file (> 64 KiB).
             big = Path(tmp) / "big.json"
@@ -281,6 +358,47 @@ class BackendActionsTest(unittest.TestCase):
             with redirect_stdout(buf2):
                 cs_app.main(["--action", "doctor", "--request", str(bad)])
             self.assertEqual(json.loads(buf2.getvalue())["exit"], 2)
+
+    def test_cut_plan_ignores_symlink_and_hidden_mp4_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            run_dir = root / "run-01"
+            clips_dir = run_dir / "clips"
+            clips_dir.mkdir(parents=True)
+            real_clip = clips_dir / "tape_clip01.mp4"
+            real_clip.write_bytes(b"real")
+            hidden_clip = clips_dir / "._tape_clip01.mp4"
+            hidden_clip.write_bytes(b"appledouble")
+            link_clip = clips_dir / "tape_clip02.mp4"
+            link_clip.write_bytes(b"sym-placeholder")
+            real_is_symlink = Path.is_symlink
+
+            def fake_is_symlink(self_p: Path) -> bool:
+                return True if self_p == link_clip else real_is_symlink(self_p)
+
+            with (
+                mock.patch.object(
+                    csa_actions.cs_cut, "cut_tape", return_value=clips_dir
+                ),
+                mock.patch.object(Path, "is_symlink", fake_is_symlink),
+            ):
+                reply = csa_actions.dispatch(
+                    "cut-plan",
+                    {"run_dir": str(run_dir), "tape": str(root / "tape.mp4")},
+                )
+            self.assertEqual(reply["exit"], 0)
+            result = reply["result"]
+            assert isinstance(result, dict)
+            self.assertEqual(result["clip_count"], 1)
+
+
+def load_tests(
+    loader: unittest.TestLoader, tests: unittest.TestSuite, _pattern: str | None
+) -> unittest.TestSuite:
+    """unittest's hook: this file's own tests, plus every suite in tests/."""
+    suite_dir = _HERE / "tests"
+    tests.addTests(loader.discover(str(suite_dir), top_level_dir=str(suite_dir)))
+    return tests
 
 
 if __name__ == "__main__":  # pragma: no cover - direct test execution

@@ -96,6 +96,7 @@ class AppCliCase(unittest.TestCase):
         return dict(json.loads(path.read_text(encoding="utf-8")))
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class InstallAppModeTest(AppCliCase):
     """--mode install-app installs; the signing setting defaults under the home."""
 
@@ -166,6 +167,7 @@ class UninstallAppModeTest(AppCliCase):
         self.assertFalse((self.kit.state / dk_handoff.APP_FILE).exists())
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class InstallPathTest(AppCliCase):
     """Both installs take the installing shell's PATH from one helper."""
 
@@ -200,6 +202,7 @@ class InstallPathTest(AppCliCase):
         self.assertEqual(self.settings()["path"], _INSTALL_PATH)
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class QuickActionMenuImageTest(AppCliCase):
     """install-quick-action draws the manifest's menu icon, or keeps the system icon."""
 
@@ -280,6 +283,7 @@ class QuickActionMenuImageTest(AppCliCase):
         self.assert_system_icon_kept()
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class QuickActionAppIconTest(AppCliCase):
     """install-quick-action gives the installed bundle the app's icon, or warns."""
 
@@ -323,6 +327,7 @@ class QuickActionAppIconTest(AppCliCase):
         self.assertIn(f"installed {self.bundle()}", self.out)
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class ServicesRefreshTest(AppCliCase):
     """install-quick-action ends by refreshing the Services cache, never failing on it."""
 

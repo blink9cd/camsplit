@@ -30,6 +30,8 @@ import time
 from collections.abc import Callable, Sequence
 from typing import TypeVar
 
+from boundedrun_capture import OutputLimitExceeded
+
 #: Seconds allowed for the pipes to drain after the tree kill. Generous relative to the 0.94s
 #: taskkill + immediate drain measured on Windows: this is a safety net, not a tuning knob, and
 #: exceeding it means the kill did not work, which we report rather than wait out.
@@ -183,7 +185,7 @@ def _kill_and_reap(proc: subprocess.Popen[_Stream], kill_tree_fn: KillTreeFn) ->
     kill_tree_fn(proc.pid)
     try:
         proc.communicate(timeout=KILL_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
+    except (subprocess.TimeoutExpired, OutputLimitExceeded):
         pass  # the caller's re-raised interrupt is the outcome; see the docstring
 
 

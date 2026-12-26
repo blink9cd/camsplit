@@ -6,12 +6,13 @@ Pipeline per tape: `row_blend` -> `band_mask` -> `on_screen` -> `line_spans` -> 
 
 from __future__ import annotations
 
-from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from itertools import combinations
 
 import numpy as np
+
+import cs_glyphs_verify
 
 #: Ink is gray in [level - BAND_BELOW, level + BAND_ABOVE].
 BAND_BELOW = 40.0
@@ -49,12 +50,17 @@ EXTRA_SEEDS = 40
 KMEANS_ITERATIONS = 15
 #: A cluster with fewer members is dropped rather than trusted as a template.
 CLUSTER_MIN_MEMBERS = 3
+#: Majority label share needed to keep a k-means cluster as a template.
+CLUSTER_MIN_PURITY = cs_glyphs_verify.CLUSTER_MIN_PURITY
 #: A position allows a character class seen there in at least this share of its labels.
 CLASS_MIN_SHARE = 0.02
 #: A cell with less mean ink than this is empty.
 INK_MIN = 0.025
 #: A best correlation under this is no match.
-SCORE_MIN = 0.3
+SCORE_MIN = 0.55
+#: Below this correlation, a match must beat its runner-up by at least MARGIN_MIN.
+SCORE_CLEAR = 0.85
+MARGIN_MIN = 0.08
 #: A line that does not parse tries its this-many lowest-margin cells at their runner-up,
 #: up to REPAIR_MAX_SWAPS of them at once.
 REPAIR_CELLS = 4
@@ -95,16 +101,31 @@ def band_mask(gray: np.ndarray, level: float) -> np.ndarray:
     return np.asarray((gray >= level - BAND_BELOW) & (gray <= level + BAND_ABOVE))
 
 
-def on_screen(mask: np.ndarray, steady: np.ndarray) -> bool:
+def on_screen(mask: np.ndarray, steady: np.ndarray, *, max_lag: int = 0) -> bool:
     """Whether the mask lights at least ON_SCREEN_SHARE of the steady stroke pixels.
 
-    `steady` is coerced to bool, so any nonzero value marks a stroke pixel.
+    `steady` is coerced to bool, so any nonzero value marks a stroke pixel. When
+    `max_lag > 0`, horizontal shifts in [-max_lag, +max_lag] are also checked so a
+    horizontally shifted stamp is not dropped as off-screen.
     """
     steady = np.asarray(steady, bool)
     total = int(np.count_nonzero(steady))
     if total == 0:
         return False
-    return int(np.count_nonzero(mask & steady)) >= ON_SCREEN_SHARE * total
+    mask = np.asarray(mask, bool)
+    need = ON_SCREEN_SHARE * total
+    if int(np.count_nonzero(mask & steady)) >= need:
+        return True
+    if max_lag <= 0 or int(np.count_nonzero(mask)) < need:
+        return False
+    limit = min(max_lag, mask.shape[1] - 1)
+    for lag in range(1, limit + 1):
+        if (
+            int(np.count_nonzero(mask[:, lag:] & steady[:, :-lag])) >= need
+            or int(np.count_nonzero(mask[:, :-lag] & steady[:, lag:])) >= need
+        ):
+            return True
+    return False
 
 
 def _runs(flags: Sequence[bool] | np.ndarray) -> list[tuple[int, int]]:
@@ -325,35 +346,6 @@ def _unit_rows(vectors: np.ndarray) -> np.ndarray:
     return centered / (np.linalg.norm(centered, axis=1, keepdims=True) + _UNIT_EPS)
 
 
-def _check_training(
-    cells: Sequence[np.ndarray],
-    labels: Sequence[str],
-    positions: Sequence[tuple[int, int]],
-) -> None:
-    """Reject training input train cannot use."""
-    if not cells:
-        raise ValueError("no cells to train on")
-    if not len(cells) == len(labels) == len(positions):
-        raise ValueError("cells, labels, and positions differ in length")
-    if any(len(label) != 1 for label in labels):
-        raise ValueError("each label is one character, a space for blank")
-
-
-def _allowed_classes(
-    labels: Sequence[str], positions: Sequence[tuple[int, int]]
-) -> dict[tuple[int, int], frozenset[str]]:
-    """Per position, the classes with at least CLASS_MIN_SHARE of its labels."""
-    seen: dict[tuple[int, int], Counter[str]] = {}
-    for label, position in zip(labels, positions, strict=True):
-        seen.setdefault(position, Counter())[char_class(label)] += 1
-    return {
-        position: frozenset(
-            c for c, n in counts.items() if n >= CLASS_MIN_SHARE * counts.total()
-        )
-        for position, counts in seen.items()
-    }
-
-
 def _kmeans(vectors: np.ndarray, labels: np.ndarray, seed: int) -> np.ndarray:
     """Spherical k-means centroids, seeded by distinct label means and sampled cells."""
     names = sorted(set(labels.tolist()))
@@ -381,22 +373,6 @@ def _kmeans(vectors: np.ndarray, labels: np.ndarray, seed: int) -> np.ndarray:
     return centroids
 
 
-def _named_clusters(
-    vectors: np.ndarray, labels: np.ndarray, centroids: np.ndarray
-) -> tuple[np.ndarray, tuple[str, ...]]:
-    """Clusters with enough members, each named by its members' majority label."""
-    assigned = np.argmax(vectors @ centroids.T, axis=1)
-    kept, names = [], []
-    for k in range(len(centroids)):
-        members = labels[assigned == k]
-        if len(members) < CLUSTER_MIN_MEMBERS:
-            continue
-        values, counts = np.unique(members, return_counts=True)
-        names.append(str(values[np.argmax(counts)]))
-        kept.append(k)
-    return centroids[kept], tuple(names)
-
-
 def train(
     cells: Sequence[np.ndarray],
     labels: Sequence[str],
@@ -406,14 +382,16 @@ def train(
     """Learn a tape's glyph templates from labeled cells; the same input gives the same model.
 
     `labels[i]` is cell i's character (a space for blank) and `positions[i]` its (line,
-    cell index). A misread label is outvoted inside the cluster of the glyph it really is.
-    Cells of different heights are fitted to the largest shape. Raises ValueError on
-    empty or mismatched input.
+    cell index). A misread label is outvoted inside the cluster of the glyph it really is,
+    and impure clusters below CLUSTER_MIN_PURITY are dropped. Cells of different heights
+    are fitted to the largest shape. Raises ValueError on empty or mismatched input.
     """
-    _check_training(cells, labels, positions)
+    cs_glyphs_verify.check_training(cells, labels, positions)
     shape = (max(c.shape[0] for c in cells), max(c.shape[1] for c in cells))
     inked = [i for i, label in enumerate(labels) if label != BLANK]
-    allowed = _allowed_classes(labels, positions)
+    allowed = cs_glyphs_verify.allowed_classes(
+        labels, positions, char_class, CLASS_MIN_SHARE
+    )
     if not inked:
         return GlyphModel(
             np.zeros((0, shape[0] * shape[1]), np.float32), (), allowed, shape
@@ -422,7 +400,9 @@ def train(
         np.array([fit_cell(cells[i], shape).ravel() for i in inked], np.float64)
     )
     names = np.array([labels[i] for i in inked])
-    templates, kept = _named_clusters(vectors, names, _kmeans(vectors, names, seed))
+    templates, kept = cs_glyphs_verify.named_clusters(
+        vectors, names, _kmeans(vectors, names, seed), CLUSTER_MIN_MEMBERS
+    )
     return GlyphModel(templates.astype(np.float32), kept, allowed, shape)
 
 
@@ -451,7 +431,10 @@ def _read_cell(
         return (BLANK if _BLANK_CLASS in classes else UNREADABLE), None
     if len(ranked) == 1:
         return ranked[0][1], None
-    return ranked[0][1], (ranked[0][0] - ranked[1][0], ranked[1][1])
+    margin = ranked[0][0] - ranked[1][0]
+    if ranked[0][0] < SCORE_CLEAR and margin < MARGIN_MIN:
+        return UNREADABLE, None
+    return ranked[0][1], (margin, ranked[1][1])
 
 
 def _repair(

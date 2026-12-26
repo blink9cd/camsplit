@@ -267,7 +267,8 @@ class DrainLockTest(DrainCase):
         self.drain()
         lock = self.state / "drain.lock"
         self.assertEqual(dk_drain.lock_path(self.state), lock)
-        self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(lock.stat().st_mode), 0o600)
         self.assertFalse(run_lock.is_held(lock, private=True))
 
     def test_a_job_enqueued_during_a_run_is_run(self) -> None:

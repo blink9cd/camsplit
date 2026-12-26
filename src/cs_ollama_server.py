@@ -18,7 +18,6 @@ from __future__ import annotations
 import contextlib
 import os
 import select
-import shutil
 import socket
 import subprocess
 import sys
@@ -59,15 +58,16 @@ _LOG_TAIL_BYTES = 8 * 1024
 CLOUD_SUFFIX, CLOUD_TAG, CLOUD_NAME_TAG = "-cloud", ":cloud", "-cloud:"
 #: The tag Ollama lists for a model pulled without one.
 LATEST_TAG = ":latest"
-NOT_INSTALLED = "Ollama is not installed: ollama was not found on PATH"
+NOT_INSTALLED = (
+    "Ollama is not installed: ollama was not found on PATH or standard install folders"
+)
 NO_MODELS_FOLDER = (
-    "the Ollama models folder was not found: link the ollama folder in camsplit's "
-    "models folder, which categorize --help names, to the folder your Ollama models are "
-    "in, or name that folder with --ollama-models"
+    "the Ollama models folder was not found; run Setup models in Camsplit, or choose "
+    "the Ollama models folder in Settings (Models)"
 )
 NO_MODEL = (
-    "the model {model} is not in the Ollama models folder: pull it with Ollama into "
-    "that folder, or name another with --caption-model"
+    "the model {model} is not in the Ollama models folder; run Setup models in "
+    "Camsplit, or pick another caption model in Settings (Transcript and caption)"
 )
 
 
@@ -77,7 +77,7 @@ def refuse_cloud(model: str) -> None:
     name = model.lower()
     if name.endswith(CLOUD_SUFFIX) or CLOUD_TAG in name or CLOUD_NAME_TAG in name:
         raise UsageError(
-            f"--caption-model {model} names a model Ollama runs on its hosted service; "
+            f"caption model {model} names a model Ollama runs on its hosted service; "
             "camsplit only uses a model on this machine"
         )
 
@@ -131,7 +131,9 @@ def _wait_exit_event(  # pragma: no cover - macOS alone; its tests skip elsewher
             queue.control([watch], 1, max(0.0, grace))
 
 
-def _wait_unreaped(process: subprocess.Popen[bytes], grace: float) -> None:
+def _wait_unreaped(  # pragma: only-on posix
+    process: subprocess.Popen[bytes], grace: float
+) -> None:
     """Wait up to `grace` seconds for `process` to exit without reaping its pid."""
     # Typeshed marks os.waitid Linux-only, though macOS provides it from Python 3.13.
     waitid = getattr(os, "waitid", None)
@@ -191,7 +193,11 @@ class Server:
         with self._stop_lock:
             if not self.tree_killed.is_set():
                 try:
-                    if self.process.returncode is None:
+                    # On Windows, terminate() hard-kills only the leader and detaches
+                    # children before taskkill /T can walk them; kill the tree directly.
+                    if (
+                        sys.platform != "win32" and self.process.returncode is None
+                    ):  # pragma: only-on posix
                         self.process.terminate()
                         _wait_unreaped(self.process, grace)
                     cs_proc.kill_tree(self.process.pid)
@@ -273,7 +279,7 @@ def start(
     `log_dir` must exist; the server's output goes to LOG_NAME there. A server that does
     not become ready is stopped before the error is raised.
     """
-    ollama = shutil.which(OLLAMA)
+    ollama = cs_proc.find_tool(OLLAMA)
     if ollama is None:
         raise MissingToolError(NOT_INSTALLED)
     if not models.is_dir():

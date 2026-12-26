@@ -175,7 +175,10 @@ class DefaultRunnerTests(unittest.TestCase):
 
     def test_default_runner_without_ffprobe_is_missing_tool(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            with mock.patch.dict(os.environ, {"PATH": tmp}):
+            with (
+                mock.patch.dict(os.environ, {"PATH": tmp}),
+                mock.patch.object(cs_proc, "STANDARD_TOOL_DIRS", ()),
+            ):
                 with self.assertRaisesRegex(MissingToolError, "ffprobe"):
                     cs_probe.probe(Path("x.mp4"))
 

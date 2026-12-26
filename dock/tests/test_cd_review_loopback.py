@@ -113,6 +113,21 @@ class ReviewServerLoopbackTest(unittest.TestCase):
     def _good_host(self) -> str:
         return f"127.0.0.1:{self.port}"
 
+    def _assert_rejected_post(
+        self,
+        path: str,
+        *,
+        headers: list[tuple[str, str]] | dict[str, str],
+        body: bytes | None = None,
+    ) -> None:
+        try:
+            status, _, _ = self._request("POST", path, headers=headers, body=body)
+        except (ConnectionResetError, ConnectionAbortedError):
+            # Windows may reset the loopback socket when the server rejects a POST
+            # before draining its request body.
+            return
+        self.assertEqual(status, 403)
+
     def test_host_and_fetch_site_validation_on_get_and_post(self) -> None:
         host = self._good_host()
         bad_hosts: list[list[tuple[str, str]]] = [
@@ -126,13 +141,11 @@ class ReviewServerLoopbackTest(unittest.TestCase):
                 status, _, _ = self._request("GET", path, headers=hdrs)
                 self.assertEqual(status, 403)
             for path in ("/api/action", "/api/close"):
-                status, _, _ = self._request(
-                    "POST",
+                self._assert_rejected_post(
                     path,
                     headers=[*hdrs, ("X-Review-Token", self.token)],
                     body=b"{}",
                 )
-                self.assertEqual(status, 403)
         status, _, _ = self._request(
             "GET", "/", headers={"Host": host, "Sec-Fetch-Site": "cross-site"}
         )
@@ -142,8 +155,7 @@ class ReviewServerLoopbackTest(unittest.TestCase):
         host = self._good_host()
         for path in ("/api/action", "/api/close"):
             for bad_origin in ("http://example.com", "null", "http://127.0.0.1:9999"):
-                status, _, _ = self._request(
-                    "POST",
+                self._assert_rejected_post(
                     path,
                     headers={
                         "Host": host,
@@ -152,9 +164,7 @@ class ReviewServerLoopbackTest(unittest.TestCase):
                     },
                     body=b"{}",
                 )
-                self.assertEqual(status, 403)
-            status, _, _ = self._request(
-                "POST",
+            self._assert_rejected_post(
                 path,
                 headers={
                     "Host": host,
@@ -163,14 +173,12 @@ class ReviewServerLoopbackTest(unittest.TestCase):
                 },
                 body=b"{}",
             )
-            self.assertEqual(status, 403)
             for bad_tok in (
                 [],
                 [("X-Review-Token", "wrong")],
                 [("X-Review-Token", "\xe9")],
             ):
-                status, _, _ = self._request(
-                    "POST",
+                self._assert_rejected_post(
                     path,
                     headers=[
                         ("Host", host),
@@ -178,7 +186,6 @@ class ReviewServerLoopbackTest(unittest.TestCase):
                         *bad_tok,
                     ],
                 )
-                self.assertEqual(status, 403)
 
     def test_get_page_reload_assets_headers_and_traversal_block(self) -> None:
         host = self._good_host()
@@ -315,6 +322,17 @@ class ReviewServerLoopbackTest(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertNotIn(b"private", data)
         self.close_event.set()
+        self.dispatcher.reset_mock()
+        status, _, _ = self._request(
+            "POST",
+            "/api/action",
+            headers=base,
+            body=json.dumps({"id": "6", "action": "doctor", "request": {}}).encode(
+                "utf-8"
+            ),
+        )
+        self.assertEqual(status, 503)
+        self.dispatcher.assert_not_called()
         status, _, data = self._request("POST", "/api/close", headers=base, body=b"")
         self.assertEqual(status, 200)
         self.assertTrue(self.thread.is_alive())

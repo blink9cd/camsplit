@@ -1,10 +1,11 @@
 """The `--progress-lines` option of `split` and `categorize`, and the lines it prints.
 
-With the option, `split` prints `tape: step <n> of 8` as each of a tape's steps starts
-and `categorize` prints `clips: clip <n> of <total>` before each clip, each on stdout and
-flushed at once, so a caller reading the output as it comes can drive a progress bar.
-A reader matches them as `^(tape|clips): (step|clip) <n> of <total>$`, so the forms are
-a contract. Without the option nothing here prints: every announce is `silent`.
+With the option, `split` prints `tape: step <n> of 8` as each of a tape's steps starts,
+then `cut: clip <n> of <total>` before each clip is encoded, and `categorize` prints
+`clips: clip <n> of <total>` before each clip, each on stdout and flushed at once, so a
+caller reading the output as it comes can drive a progress bar. A reader matches them as
+`^(tape|cut|clips): (step|clip) <n> of <total>$`, so the forms are a contract. Without
+the option nothing here prints: every announce is `silent`.
 """
 
 from __future__ import annotations
@@ -40,6 +41,16 @@ def step_counter(
         out(f"{label}: {noun} {next(numbers)} of {total}")
 
     return announce
+
+
+def cut_line(n: int, total: int) -> str:
+    """The line split prints before encoding a clip: `cut: clip <n> of <total>`."""
+    return f"cut: clip {n} of {total}"
+
+
+def print_cut_progress(n: int, total: int) -> None:
+    """Print `cut: clip <n> of <total>` before a clip encodes, flushed."""
+    print_flushed(cut_line(n, total))
 
 
 def clip_line(n: int, total: int) -> str:

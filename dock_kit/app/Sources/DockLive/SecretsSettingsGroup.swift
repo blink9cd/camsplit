@@ -42,7 +42,11 @@ struct SecretsSettingsGroup: View {
         }
       }
     }
-    .onAppear { model.refreshSecretStatus() }
+    .onAppear {
+      model.refreshSecretStatus()
+      openFocusedSecret()
+    }
+    .onChange(of: model.secretFocus) { openFocusedSecret() }
     .sheet(item: $editing) { spec in
       SecretEntrySheet(spec: spec) { value in
         let error = model.saveSecret(spec, value: value)
@@ -52,6 +56,16 @@ struct SecretsSettingsGroup: View {
         editing = nil
       }
     }
+  }
+
+  /// When a global record's `open-secret` button asked to edit a declared secret, open its
+  /// entry sheet and clear the request.
+  private func openFocusedSecret() {
+    guard let id = model.secretFocus,
+      let spec = model.secretSpecs.first(where: { $0.id == id })
+    else { return }
+    model.secretFocus = nil
+    editing = spec
   }
 }
 

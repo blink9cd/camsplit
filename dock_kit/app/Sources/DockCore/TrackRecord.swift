@@ -118,7 +118,21 @@ public enum TrackRecord {
   /// are, so a long list never pushes the tracks out of view; none without a `run_notes`
   /// path, or from a record of another format, whose rows are refused too.
   public static func runNotes(_ record: JSONValue, spec: TracksSpec) -> [String] {
-    guard let path = spec.runNotesField,
+    runList(record, path: spec.runNotesField, spec: spec)
+  }
+
+  /// The whole-step error lines *record* holds, in order, capped as ``runNotes(_:spec:)``
+  /// is; none without a `run_errors` path, or from a record of another format.
+  public static func runErrors(_ record: JSONValue, spec: TracksSpec) -> [String] {
+    runList(record, path: spec.runErrorsField, spec: spec)
+  }
+
+  /// One capped top-level list of strings at *path*, or none without a path or matching
+  /// schema format.
+  private static func runList(
+    _ record: JSONValue, path: String?, spec: TracksSpec
+  ) -> [String] {
+    guard let path,
       record.value(at: spec.schemaField) == .number(Double(spec.schemaValue))
     else { return [] }
     return TrackReasons.capped(TrackReasons.recorded(record.value(at: path)))

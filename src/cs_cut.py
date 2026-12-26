@@ -25,6 +25,7 @@ from __future__ import annotations
 import csv
 import io
 import re
+import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -33,6 +34,7 @@ import cs_area
 import cs_plan
 import cs_probe
 import cs_proc
+import cs_progress
 from cs_errors import ProcessError, UsageError
 from cs_plan import PlanClip
 from cs_publish import publish_bytes, publish_file
@@ -100,9 +102,26 @@ def part_path(out: Path) -> Path:
     return out.with_suffix(PART_SUFFIX)
 
 
+#: Memory bound for one clip encode ffmpeg invocation (measured ~617 MiB peak RSS on
+#: macOS 720p H.264/AAC; 4 GiB gives ~6.6x headroom).
+ENCODE_MEMORY_LIMIT = 4 << 30
+
+
+def run_cut(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run one cut ffmpeg call under ENCODE_MEMORY_LIMIT."""
+    # native-input: ffmpeg cut_encode
+    return cs_proc.run_bounded(argv, timeout, memory_limit=ENCODE_MEMORY_LIMIT)
+
+
+#: Runners that invoke the real ffmpeg binary on PATH.
+_REAL_RUNNERS: tuple[cs_proc.Runner, ...] = (cs_proc.run, run_cut)
+
+
 def encode_timeout(seconds: float) -> float:
-    """The time one clip of `seconds` may take to encode."""
-    return ENCODE_TIMEOUT_BASE_S + seconds * ENCODE_TIMEOUT_PER_SECOND
+    """The time one clip of `seconds` may take to encode, capped at a finite maximum."""
+    return cs_proc.cap_timeout(
+        ENCODE_TIMEOUT_BASE_S + seconds * ENCODE_TIMEOUT_PER_SECOND
+    )
 
 
 def clip_argv(
@@ -137,7 +156,7 @@ def confirm_clip(
     """
     facts = prober(out)
     span = clip.end - clip.start
-    if abs(facts.duration - span) > 1.0 / fps + ROUNDING_ALLOWANCE_S:
+    if not (abs(facts.duration - span) <= 1.0 / fps + ROUNDING_ALLOWANCE_S):
         raise ProcessError(
             f"{out} lasts {facts.duration:.3f} s, not the planned {span:.3f} s"
         )
@@ -218,7 +237,7 @@ def _start(
     before = cs_area.fingerprint_input(tape)
     facts = prober(tape)
     cs_plan.check_plan_matches(plan, tape, facts)
-    ffmpeg = cs_proc.require_tool("ffmpeg") if runner is cs_proc.run else "ffmpeg"
+    ffmpeg = cs_proc.require_tool("ffmpeg") if runner in _REAL_RUNNERS else "ffmpeg"
     return plan, before, facts, ffmpeg
 
 
@@ -227,14 +246,16 @@ def cut_tape(
     plan_path: Path,
     enc: EncodeSettings,
     *,
-    runner: cs_proc.Runner = cs_proc.run,
+    runner: cs_proc.Runner = run_cut,
     prober: Prober = cs_probe.probe,
+    on_clip: cs_progress.OnClip | None = None,
 ) -> Path:
     """Cut every clip of the plan at `plan_path` from `tape`; return the clips folder.
 
     Everything is written beside the plan. A plan made for another tape, or one inside
     an input folder, is refused before any write. ffmpeg is looked up on PATH only when
-    the default runner is used, so a test passing its own needs none installed.
+    the default runner is used, so a test passing its own needs none installed. `on_clip`
+    hears each clip's number and total before its encode starts.
     """
     plan, before, facts, ffmpeg = _start(tape, plan_path, runner, prober)
     run_dir = plan_path.parent
@@ -242,8 +263,10 @@ def cut_tape(
         lambda: cs_area.next_free(run_dir, CLIPS_STEM), Path.mkdir
     )
     job = _Job(ffmpeg, tape, facts, enc, runner, prober)
+    tick = cs_progress.clip_counter(on_clip, len(plan.clips))
     rows: list[tuple[PlanClip, str]] = []
     for clip in plan.clips:
+        tick()
         name = clip_name(plan.slug, clip.index)
         _cut_one(job, clip, clips_dir / name)
         rows.append((clip, f"{clips_dir.name}/{name}"))

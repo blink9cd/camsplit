@@ -52,6 +52,71 @@
       "timeout_seconds": 3600,
       "cancelable": true
     },
+    "clean-clips": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "clean-clips",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 3600,
+      "cancelable": true
+    },
+    "categorize-clips": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "categorize-clips",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 3600,
+      "cancelable": true
+    },
+    "replan-run": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "replan-run",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 600,
+      "cancelable": false
+    },
+    "compare-clip": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "compare-clip",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 3600,
+      "cancelable": true
+    },
+    "keep-outputs": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "keep-outputs",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 3600,
+      "cancelable": false
+    },
     "doctor": {
       "command": [
         "{python}",

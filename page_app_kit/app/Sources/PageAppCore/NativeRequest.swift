@@ -6,6 +6,8 @@ public enum NativeRequest: Equatable, Sendable {
   case chooseFolder
   /// Pick a file with one of `extensions` (any file when empty).
   case chooseFile(extensions: [String])
+  /// Pick either a file with one of `extensions` (any file when empty) or a directory.
+  case chooseFileOrDirectory(extensions: [String])
   /// Pick a destination for a copy of `source`, offering `suggestedName`.
   case saveFile(source: String, suggestedName: String)
   /// Show `path` in Finder.
@@ -30,7 +32,8 @@ public enum NativeRequest: Equatable, Sendable {
   /// The longest `open-settings` target accepted, in Unicode scalars.
   static let maxSettingsTarget = 64
   /// The largest serialized `sync-window` state object accepted, in UTF-8 bytes.
-  static let maxSyncWindowBytes = 65_536
+  /// Set to 256 KiB to leave headroom above clients' 128 KiB project state files.
+  static let maxSyncWindowBytes = 262_144
 
   /// The `native` error detail for a request missing the fields `action` needs.
   static func badRequest(_ action: NativeAction) -> String {
@@ -46,8 +49,11 @@ public enum NativeRequest: Equatable, Sendable {
     case .chooseFolder: .success(.chooseFolder)
     case .cancel: .success(.cancel)
     case .chooseFile:
-      decodeBody(FileFields.self, for: action, from: request) {
-        .chooseFile(extensions: $0.extensions ?? [])
+      decodeBody(FileFields.self, for: action, from: request) { fields in
+        let exts = fields.extensions ?? []
+        return fields.directories == true
+          ? .chooseFileOrDirectory(extensions: exts)
+          : .chooseFile(extensions: exts)
       }
     case .saveFile:
       decodeBody(SaveFields.self, for: action, from: request) {
@@ -121,7 +127,7 @@ public enum NativeRequest: Equatable, Sendable {
     return .success(.openSettings(target: target))
   }
 
-  /// Decode `sync-window`: required JSON object `state` (<= 65,536 UTF-8 bytes serialized),
+  /// Decode `sync-window`: required JSON object `state` (<= 262,144 UTF-8 bytes serialized),
   /// and no unknown keys.
   private static func decodeSyncWindow(_ request: Data) -> Result<NativeRequest, BridgeError> {
     guard let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any] else {
@@ -136,7 +142,7 @@ public enum NativeRequest: Equatable, Sendable {
       return .failure(.native(badRequest(.syncWindow)))
     }
     guard stateData.count <= maxSyncWindowBytes else {
-      return .failure(.native("the sync-window state is larger than 65536 bytes"))
+      return .failure(.native("the sync-window state is larger than \(maxSyncWindowBytes) bytes"))
     }
     return .success(.syncWindow(state: stateData))
   }
@@ -158,6 +164,7 @@ public enum NativeRequest: Equatable, Sendable {
 /// `choose-file`'s fields.
 private struct FileFields: Decodable {
   let extensions: [String]?
+  let directories: Bool?
 }
 
 /// `save-file`'s fields.

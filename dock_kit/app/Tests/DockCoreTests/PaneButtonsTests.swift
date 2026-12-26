@@ -236,7 +236,7 @@ private func enabledIntents(_ detail: RunDetail) -> [Intent] {
   for row in Rows.rows(status) {
     let shown = try detail(row.id, in: status)
     let unpictured = shown.intents.filter {
-      guard case .action(let info, _) = $0 else { return true }
+      guard case .action(let info, _, _) = $0 else { return true }
       return !pictured.contains(info.name)
     }
     #expect(enabledIntents(shown) == unpictured, "job \(row.id)")
@@ -292,4 +292,26 @@ private func historyBeforeTheOfferKeys() throws -> StatusDocument {
     }
     #expect(old.offered == new.offered, "job \(row.id)")
   }
+}
+
+@Test func offerWithoutRecordEnablesButtonsAndPicturesOnARecordlessRow() throws {
+  let text = try fixtureText("status-pictures.json")
+    .replacingOccurrences(
+      of: #""record": ".example/undo-12/manifest.json""#,
+      with: #""record": null"#
+    )
+    .replacingOccurrences(
+      of: #""name": "sync", "label": "Sync timing""#,
+      with: #""name": "sync", "label": "Sync timing", "offer_without_record": true"#)
+  let status = try StatusDecode.decode(json(text)).get()
+  let undoRow = try detail("00000001765180000012-00000012", in: status)
+  let sync = status.actions[2]
+  #expect(sync.offerWithoutRecord)
+  #expect(undoRow.reason(for: sync) == nil)
+  #expect(undoRow.button(for: sync).isEnabled)
+  #expect(Pictures.shown(for: undoRow).map(\.action) == ["sync"])
+
+  // Without offer_without_record, a recordless row still grays out with changedNothing.
+  let runRow = try detail(job6, in: try history())
+  #expect(runRow.reason(for: runRow.actions[1]) == PaneReason.changedNothing)
 }

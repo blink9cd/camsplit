@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 import tempfile
 import unittest
@@ -21,12 +22,16 @@ _TAPE = Path("/inputs/tape.mp4")
 class ReviewServerHelpersTest(unittest.TestCase):
     def test_inject_meta_escapes_values_before_head_close(self) -> None:
         html = "<html><head><title>R</title></head><body></body></html>"
+        run_dir = Path('/tmp/a"b')
+        tape = Path("/tmp/c<d>.mp4")
         out = cd_review_server.inject_meta(
-            html, token="tok123", run_dir=Path('/tmp/a"b'), tape=Path("/tmp/c<d>.mp4")
+            html, token="tok123", run_dir=run_dir, tape=tape
         )
+        expected_run = str(run_dir).replace('"', "&quot;")
+        expected_tape = str(tape).replace("<", "&lt;").replace(">", "&gt;")
         self.assertIn('name="camsplit-review-token" content="tok123"', out)
-        self.assertIn('name="camsplit-review-run" content="/tmp/a&quot;b"', out)
-        self.assertIn('name="camsplit-review-tape" content="/tmp/c&lt;d&gt;.mp4"', out)
+        self.assertIn(f'name="camsplit-review-run" content="{expected_run}"', out)
+        self.assertIn(f'name="camsplit-review-tape" content="{expected_tape}"', out)
         self.assertIn("</head>", out)
 
     def test_host_origin_fetch_site_and_token_helpers(self) -> None:
@@ -107,6 +112,8 @@ class ReviewServerHelpersTest(unittest.TestCase):
                 self.assertIsNone(cd_review_server.safe_asset(root, bad), bad)
             self.assertIsNone(cd_review_server._read_regular_bytes(root / "missing"))
             self.assertIsNone(cd_review_server._read_regular_bytes(root / "js"))
+            # Character device opens on both Windows and POSIX, exercising fstat non-regular guard.
+            self.assertIsNone(cd_review_server._read_regular_bytes(Path(os.devnull)))
 
     def test_handle_action_checks_token_action_and_session_scope(self) -> None:
         fake_dispatch = mock.Mock(return_value={"schema": 1, "exit": 0, "result": {}})

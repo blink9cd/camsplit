@@ -77,6 +77,140 @@ public enum SecretStore {
     {
       return .failure(.symlinkRefused("refusing symlink in secret target path"))
     }
+    return writeTempAndRename(parentFD: parentFD, leaf: leaf, data: data, spec: spec)
+  }
+
+  /// Whether `spec.target`'s leaf (not a parent directory) is a symbolic link.
+  public static func isLeafSymlink(for spec: SecretSpec, home: URL) -> Bool {
+    guard let (parents, leaf) = splitTarget(spec.target),
+      case .success(let parentFD?) = openExistingParent(parents: parents, home: home)
+    else { return false }
+    defer { close(parentFD) }
+    var info = stat()
+    return fstatat(parentFD, leaf, &info, AT_SYMLINK_NOFOLLOW) == 0
+      && (info.st_mode & S_IFMT) == S_IFLNK
+  }
+
+  /// Tighten an existing regular secret file to `spec.mode` using `O_NOFOLLOW` and `fchmod`.
+  ///
+  /// Refuses symlinks and non-regular files. A file with mode `0000` cannot be opened
+  /// with `O_RDONLY`, so callers can offer saving a new value atomically instead.
+  public static func fixPermissions(
+    for spec: SecretSpec, home: URL
+  ) -> Result<SecretStatus, SecretError> {
+    guard let (parents, leaf) = splitTarget(spec.target) else {
+      return .failure(.invalidTarget("secret target must be a clean ~/ relative path"))
+    }
+    switch openExistingParent(parents: parents, home: home) {
+    case .failure(let error):
+      return .failure(error)
+    case .success(nil):
+      return .success(SecretStatus(id: spec.id, configured: false, modeOK: false))
+    case .success(let parentFD?):
+      defer { close(parentFD) }
+      let descriptor = openat(parentFD, leaf, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+      guard descriptor >= 0 else {
+        if errno == ENOENT {
+          return .success(SecretStatus(id: spec.id, configured: false, modeOK: false))
+        }
+        if errno == ELOOP {
+          return .failure(.symlinkRefused("refusing symlink in secret target path"))
+        }
+        return .failure(
+          .ioFailure(
+            "could not open secret file to fix permissions; save a new value to replace it"
+          ))
+      }
+      defer { close(descriptor) }
+      var info = stat()
+      guard fstat(descriptor, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else {
+        return .failure(.invalidTarget("secret target is not a regular file"))
+      }
+      guard fchmod(descriptor, mode_t(spec.mode)) == 0 else {  // coverage: ignore: FS error only
+        return .failure(.ioFailure("could not update secret file permissions"))
+      }
+      var updated = stat()
+      guard fstat(descriptor, &updated) == 0 else {  // coverage: ignore: kernel/FS error only
+        return .failure(.ioFailure("could not verify secret file permissions"))
+      }
+      return .success(
+        SecretStatus(id: spec.id, configured: true, modeOK: isModeOK(updated.st_mode, for: spec)))
+    }
+  }
+
+  /// Remove a symbolic link standing at `spec.target`'s leaf without following it.
+  ///
+  /// Parent-directory symlinks are refused so a symlinked dotfiles folder is never removed.
+  public static func removeSymlink(
+    for spec: SecretSpec, home: URL
+  ) -> Result<SecretStatus, SecretError> {
+    guard let (parents, leaf) = splitTarget(spec.target) else {
+      return .failure(.invalidTarget("secret target must be a clean ~/ relative path"))
+    }
+    switch openExistingParent(parents: parents, home: home) {
+    case .failure(let error):
+      return .failure(error)
+    case .success(nil):
+      return .success(SecretStatus(id: spec.id, configured: false, modeOK: false))
+    case .success(let parentFD?):
+      defer { close(parentFD) }
+      var info = stat()
+      guard fstatat(parentFD, leaf, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
+        return .success(SecretStatus(id: spec.id, configured: false, modeOK: false))
+      }
+      guard (info.st_mode & S_IFMT) == S_IFLNK else {
+        return .failure(.invalidTarget("secret target is not a symbolic link"))
+      }
+      guard unlinkat(parentFD, leaf, 0) == 0 else {
+        return .failure(.ioFailure("could not remove symbolic link"))
+      }
+      return .success(SecretStatus(id: spec.id, configured: false, modeOK: false))
+    }
+  }
+
+  /// Atomically replace a leaf symbolic link at `spec.target` with a private secret file.
+  ///
+  /// Validates `value` and writes the temp file before `renameat`, so a bad value or write
+  /// error leaves disk state untouched and `renameat` never follows the symlink target.
+  public static func replaceSymlink(
+    value: String, for spec: SecretSpec, home: URL
+  ) -> Result<SecretStatus, SecretError> {
+    let data: Data
+    switch formatContent(value: value, envKey: spec.envKey) {
+    case .failure(let error): return .failure(error)
+    case .success(let formatted): data = formatted
+    }
+    guard let (parents, leaf) = splitTarget(spec.target) else {
+      return .failure(.invalidTarget("secret target must be a clean ~/ relative path"))
+    }
+    switch openExistingParent(parents: parents, home: home) {
+    case .failure(let error):
+      return .failure(error)
+    case .success(nil):
+      return .failure(.invalidTarget("secret target is not a symbolic link"))
+    case .success(let parentFD?):
+      defer { close(parentFD) }
+      var info = stat()
+      guard fstatat(parentFD, leaf, &info, AT_SYMLINK_NOFOLLOW) == 0,
+        (info.st_mode & S_IFMT) == S_IFLNK
+      else {
+        return .failure(.invalidTarget("secret target is not a symbolic link"))
+      }
+      return writeTempAndRename(parentFD: parentFD, leaf: leaf, data: data, spec: spec)
+    }
+  }
+
+  /// Whether `mode` is owner-only with no special bits (setuid, setgid, sticky) and
+  /// satisfies `spec` (accepting `0400` alongside `0600`).
+  static func isModeOK(_ mode: mode_t, for spec: SecretSpec) -> Bool {
+    let bits = mode & 0o7777
+    return bits == mode_t(spec.mode) || bits == 0o400
+  }
+
+  /// Create a mode-locked temp file under `parentFD`, flush it, and rename onto `leaf`.
+  private static func writeTempAndRename(
+    parentFD: Int32, leaf: String, data: Data, spec: SecretSpec
+  ) -> Result<SecretStatus, SecretError> {
     let tempName = ".secret-\(UUID().uuidString).tmp"
     let descriptor = openat(
       parentFD, tempName, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, mode_t(spec.mode))
@@ -242,7 +376,7 @@ public enum SecretStore {
     guard (info.st_mode & S_IFMT) == S_IFREG else {
       return .failure(.invalidTarget("secret target is not a regular file"))
     }
-    let modeOK = (info.st_mode & 0o777) == mode_t(spec.mode)
-    return .success(SecretStatus(id: spec.id, configured: true, modeOK: modeOK))
+    return .success(
+      SecretStatus(id: spec.id, configured: true, modeOK: isModeOK(info.st_mode, for: spec)))
   }
 }

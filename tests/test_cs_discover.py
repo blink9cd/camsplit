@@ -210,7 +210,14 @@ _NAME_CHARS = st.text(
     alphabet=st.sampled_from("abc123_-. "),
     min_size=1,
     max_size=8,
-).filter(lambda s: s not in {".", ".."} and "/" not in s and not s.isspace())
+).filter(
+    lambda s: (
+        s not in {".", ".."}
+        and "/" not in s
+        and not s.isspace()
+        and (sys.platform != "win32" or s[-1] not in " .")
+    )
+)
 
 _SUFFIX = st.sampled_from([".mp4", ".MOV", ".mkv", ".txt", ".part", ".part.mp4"])
 
@@ -293,6 +300,15 @@ class DiscoverFuzzTests(unittest.TestCase):
                     self.assertFalse(path.is_relative_to(marked))
                 # Never the outside file.
                 self.assertNotEqual(path.resolve(), ext_tape.resolve())
+
+    def test_in_tree_symlink_to_non_output_subdir_is_included(self) -> None:
+        with tempfile.TemporaryDirectory() as raw_tmp:
+            root = Path(raw_tmp)
+            real = _touch(root / "sub" / "tape.mp4")
+            link = root / "alias.mp4"
+            link.symlink_to(real)
+            found = cs_discover.discover_tapes(root, recursive=False)
+            self.assertEqual(found, [link])
 
 
 if __name__ == "__main__":

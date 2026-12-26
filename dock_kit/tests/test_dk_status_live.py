@@ -41,10 +41,8 @@ _SHELL = "/bin/sh"
 #: How long one run of the entry script may take.
 _RUN_SECONDS = 60
 
-if shutil.which(_SHELL) is None:  # pragma: no cover - every POSIX host has it
-    raise unittest.SkipTest(f"no {_SHELL} here")
 
-
+@unittest.skipIf(shutil.which(_SHELL) is None, f"no {_SHELL} here")
 class StatusLiveTest(unittest.TestCase):
     """The entry, through the shell, prints a document of the app's fixtures' shape."""
 

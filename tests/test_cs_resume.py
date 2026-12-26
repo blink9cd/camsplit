@@ -114,7 +114,12 @@ class CompletedRunTests(unittest.TestCase):
         run = self.work / self.slug / "run-01"
         _write_plan(run, self.tape, clips=ONE_CLIP)
         (run / cs_report.REPORT_NAME).write_text("ok", encoding="utf-8", newline="\n")
-        (run / "splits.csv").write_text("header\n", encoding="utf-8", newline="\n")
+        (run / "splits.csv").write_text(
+            "clip,file,start,end,duration,flags,first_stamp\n"
+            "1,clips/family_tape_clip01.mp4,0.000,10.000,10.000,,\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         clips_dir = run / "clips"
         clips_dir.mkdir()
         (clips_dir / "family_tape_clip01.mp4").write_bytes(b"clip")
@@ -127,7 +132,12 @@ class CompletedRunTests(unittest.TestCase):
         run = self.work / self.slug / "run-01"
         _write_plan(run, self.tape, clips=ONE_CLIP)
         (run / cs_report.REPORT_NAME).write_text("ok", encoding="utf-8", newline="\n")
-        (run / "splits.csv").write_text("header\n", encoding="utf-8", newline="\n")
+        (run / "splits.csv").write_text(
+            "clip,file,start,end,duration,flags,first_stamp\n"
+            "1,clips/family_tape_clip01.mp4,0.000,10.000,10.000,,\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         self.assertIsNone(
             cs_resume.completed_run(self.tape, self.work, self.slug, need_cut=True)
         )
@@ -136,7 +146,12 @@ class CompletedRunTests(unittest.TestCase):
         run = self.work / self.slug / "run-01"
         _write_plan(run, self.tape, clips=())
         (run / cs_report.REPORT_NAME).write_text("ok", encoding="utf-8", newline="\n")
-        (run / "splits.csv").write_text("header\n", encoding="utf-8", newline="\n")
+        (run / "splits.csv").write_text(
+            "clip,file,start,end,duration,flags,first_stamp\n"
+            "1,clips/family_tape_clip01.mp4,0.000,10.000,10.000,,\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         (run / "clips").mkdir()
         self.assertEqual(
             cs_resume.completed_run(self.tape, self.work, self.slug, need_cut=True),

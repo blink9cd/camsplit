@@ -16,7 +16,8 @@ from typing import Callable, Dict, List, Tuple, Union
 
 import os_schedule_gen as sa
 from sched_daily import DailySchedule, HourlySchedule, IntervalSchedule
-from sched_escape import task_xml_warnings, with_cli_option
+from sched_escape import with_cli_option
+from sched_task_xml import task_xml_warnings
 from sched_weekly import MultiDaySchedule, WeeklySchedule
 
 #: The artifacts the CLI can write, in the order they are rendered and printed.

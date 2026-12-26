@@ -66,7 +66,7 @@ _TRACKS_KEYS: Final = frozenset(
     }
 )
 _TRACKS_OPTIONAL: Final = frozenset(
-    {"overrides", "reasons", "notes", "changes", "run_notes"}
+    {"overrides", "reasons", "notes", "changes", "run_notes", "run_errors"}
 )
 _OVERRIDE_KEYS: Final = frozenset({"path", "equals", "outcome", "tone"})
 _REASON_KEYS: Final = frozenset({"path", "text"})
@@ -95,7 +95,6 @@ _SCHEMA_KEYS: Final = frozenset({"field", "equals"})
 _DOTTED: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*")
 #: Characters a display name may not hold beyond a path part's: `:` is Finder's separator.
 _DISPLAY_FORBIDDEN: Final = (":",)
-#: The Unicode category of a control character (line breaks, escapes, NUL, DEL, C1).
 #: Unicode categories refused in a display name: controls (Cc), and format characters
 #: (Cf) such as a right-to-left override, which can make a bundle name read as another.
 _CONTROL: Final = frozenset({"Cc", "Cf"})
@@ -195,10 +194,10 @@ class TracksSpec:
     overrides: tuple[OutcomeOverride, ...] = ()
     reasons: tuple[ReasonSource, ...] = ()
     notes: Mapping[str, str] = MappingProxyType({})
-    #: Where a track's list of change lines is, inside the track.
+    #: Optional dotted paths for track changes, run notes, and whole-step run errors.
     changes: str | None = None
-    #: Where the run's own list of note lines is, inside the record.
     run_notes: str | None = None
+    run_errors: str | None = None
 
 
 # fuzz-target
@@ -366,7 +365,10 @@ def parse_tracks(value: object, label: str = "tracks") -> TracksSpec:
     check_keys(fields, _TRACKS_KEYS, _TRACKS_OPTIONAL, label)
     schema = json_object(fields["schema"], f"{label}.schema")
     check_keys(schema, _SCHEMA_KEYS, frozenset(), f"{label}.schema")
-    changes, run_notes = fields.get("changes"), fields.get("run_notes")
+    changes, run_notes, run_errors = (
+        None if fields.get(k) is None else dotted_path(fields[k], f"{label}.{k}")
+        for k in ("changes", "run_notes", "run_errors")
+    )
     return TracksSpec(
         schema_field=dotted_path(schema["field"], f"{label}.schema.field"),
         schema_value=whole_number(schema["equals"], f"{label}.schema.equals"),
@@ -388,10 +390,9 @@ def parse_tracks(value: object, label: str = "tracks") -> TracksSpec:
             for entry, where in _capped(fields.get("reasons"), f"{label}.reasons")
         ),
         notes=_notes(fields.get("notes"), f"{label}.notes"),
-        changes=None if changes is None else dotted_path(changes, f"{label}.changes"),
-        run_notes=None
-        if run_notes is None
-        else dotted_path(run_notes, f"{label}.run_notes"),
+        changes=changes,
+        run_notes=run_notes,
+        run_errors=run_errors,
     )
 
 
@@ -433,7 +434,9 @@ def _reason(value: object, label: str) -> ReasonSource:
             raise ManifestError(
                 f"{label}.text placeholders must be {{name}} in lower case: {field!r}"
             )
-    return ReasonSource(path=dotted_path(fields["path"], f"{label}.path"), text=text)
+    raw_path = fields["path"]
+    path = "" if raw_path == "" else dotted_path(raw_path, f"{label}.path")
+    return ReasonSource(path=path, text=text)
 
 
 def _notes(value: object, label: str) -> Mapping[str, str]:

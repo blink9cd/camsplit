@@ -27,6 +27,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 import cs_cut  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_plan  # noqa: E402 - same bootstrap
 import cs_probe  # noqa: E402 - same bootstrap
+import cs_proc  # noqa: E402 - same bootstrap
 from cs_errors import (  # noqa: E402 - same bootstrap
     InputChangedError,
     InputError,
@@ -297,8 +298,28 @@ class CutTapeTests(CutCase):
         for argv, _ in self.encoder.calls:
             self.assertEqual(argv[argv.index("-crf") + 1], "20")
 
+    def test_on_clip_hears_each_clip_in_order(self) -> None:
+        heard: list[tuple[int, int]] = []
+        cs_cut.cut_tape(
+            self.tape,
+            self.plan_path,
+            cs_cut.EncodeSettings(),
+            runner=self.encoder,
+            prober=self.prober,
+            on_clip=lambda n, total: heard.append((n, total)),
+        )
+        self.assertEqual(heard, [(1, 2), (2, 2)])
+
 
 class CutRefusalTests(CutCase):
+    def test_a_symlink_plan_is_refused(self) -> None:
+        link = self.run_dir / "plan-link.json"
+        link.symlink_to(self.plan_path)
+        self.plan_path = link
+        with self.assertRaisesRegex(InputError, "cannot read plan"):
+            self.cut()
+        self.assertEqual(self.encoder.calls, [])
+
     def test_a_plan_for_another_tape_is_refused_before_any_write(self) -> None:
         other = self.tape.with_name("other.mp4")
         other.write_bytes(b"a different tape of a different length")
@@ -322,7 +343,10 @@ class CutRefusalTests(CutCase):
             self.cut()
 
     def test_a_missing_ffmpeg_is_named_before_any_write(self) -> None:
-        with mock.patch.dict(os.environ, {"PATH": str(self.run_dir / "nothing")}):
+        with (
+            mock.patch.dict(os.environ, {"PATH": str(self.run_dir / "nothing")}),
+            mock.patch.object(cs_proc, "STANDARD_TOOL_DIRS", ()),
+        ):
             with self.assertRaisesRegex(MissingToolError, "ffmpeg"):
                 cs_cut.cut_tape(
                     self.tape, self.plan_path, cs_cut.EncodeSettings(),

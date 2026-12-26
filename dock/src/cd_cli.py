@@ -35,11 +35,23 @@ import cd_job  # noqa: E402 - beside this file
 import cd_open  # noqa: E402 - beside this file
 import cd_route  # noqa: E402 - beside this file
 import cd_setup_models  # noqa: E402 - beside this file
+import cd_stages  # noqa: E402 - beside this file
 import cs_commands  # noqa: E402 - camsplit's src/, inserted above
 import stdio_utf8  # noqa: E402 - on sys.path once camsplit is imported
 
+#: Standalone stage subcommands taking one tape.
+STAGE_COMMANDS: Final = (
+    "analyze",
+    "cut",
+    "clean",
+    "categorize",
+    "replan",
+    "compare",
+    "compare-audio",
+    "keep",
+)
 #: The subcommands taking one tape, and the global subcommands taking no tape.
-ITEM_COMMANDS: Final = ("run", "show", "report", "review")
+ITEM_COMMANDS: Final = ("run", "show", "report", "review", *STAGE_COMMANDS)
 GLOBAL_COMMANDS: Final = ("doctor", "setup-models")
 COMMANDS: Final = (*ITEM_COMMANDS, *GLOBAL_COMMANDS)
 #: The one option of the dock's own, and how many parts lead the argv: the
@@ -69,6 +81,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_command(commands, "show")
     add_command(commands, "report")
     add_command(commands, "review")
+    add_command(commands, "analyze")
+    add_command(commands, "cut")
+    add_command(commands, "clean")
+    add_command(commands, "categorize")
+    add_command(commands, "replan")
+    add_command(commands, "compare")
+    add_command(commands, "compare-audio")
+    add_command(commands, "keep")
     add_global_command(commands, "doctor")
     add_global_command(commands, "setup-models")
     return parser
@@ -127,6 +147,37 @@ def _extract_option(parts: Sequence[str], option: str) -> str | None:
     return found
 
 
+def _optional_mode(
+    parts: Sequence[str], require_flag: str, off_flag: str
+) -> cd_doctor.OptionalMode:
+    """Resolve `auto`/`require`/`off` mode from routed categorize flags."""
+    if off_flag in parts:
+        return "off"
+    if require_flag in parts:
+        return "require"
+    return "auto"
+
+
+def _global_defaults(routed: cd_route.Routed) -> dict[str, str]:
+    """Extract server-pinned work/model defaults from *routed* for doctor, setup, and review."""
+    cat = routed.categorize
+    defaults: dict[str, str] = {}
+    if routed.work is not None:
+        defaults["work"] = str(routed.work)
+    if routed.keep_dest is not None:
+        defaults["keep_dest"] = str(routed.keep_dest)
+    for key, opt in (
+        ("whisper_model", "--whisper-model"),
+        ("vad_model", "--vad-model"),
+        ("ollama_models", "--ollama-models"),
+        ("caption_model", "--caption-model"),
+    ):
+        found = _extract_option(cat, opt)
+        if found is not None:
+            defaults[key] = found
+    return defaults
+
+
 def _run_global(command: str, routed: cd_route.Routed) -> int:
     """Dispatch `doctor` or `setup-models` using settings extracted from *routed*."""
     cat = routed.categorize
@@ -138,18 +189,24 @@ def _run_global(command: str, routed: cd_route.Routed) -> int:
         caption_raw if caption_raw is not None else cd_doctor.DEFAULT_CAPTION_MODEL
     )
     if command == "doctor":
-        code, _checks = cd_doctor.run_doctor(
+        code, checks = cd_doctor.run_doctor(
             work=routed.work,
             whisper_model=Path(whisper_raw) if whisper_raw is not None else None,
             vad_model=Path(vad_raw) if vad_raw is not None else None,
             ollama_models=Path(ollama_raw) if ollama_raw is not None else None,
             caption_model=caption,
+            transcript_mode=_optional_mode(cat, "--transcript", "--no-transcript"),
+            scene_mode=_optional_mode(cat, "--scene", "--no-scene"),
         )
+        print(cd_doctor.format_global_record(checks), file=sys.stdout, flush=True)
         return code
-    code, _results = cd_setup_models.run_setup_models(
+    code, results = cd_setup_models.run_setup_models(
+        whisper_model=Path(whisper_raw) if whisper_raw is not None else None,
+        vad_model=Path(vad_raw) if vad_raw is not None else None,
         ollama_models=Path(ollama_raw) if ollama_raw is not None else None,
         caption_model=caption,
     )
+    print(cd_setup_models.format_global_record(results), file=sys.stdout, flush=True)
     return code
 
 
@@ -179,13 +236,23 @@ def main(
         return _run_global(args.command, routed)
     if args.command == "run":
         return cd_job.run_job(args.item, routed, camsplit_py, python)
+    if args.command in STAGE_COMMANDS:
+        return cd_stages.run_stage(
+            args.command, args.item, routed, camsplit_py, python, opener
+        )
     if routed.work is None:
         print("work folder: not set", file=sys.stderr)
         return cd_job.USAGE
+    if args.command == "review":
+        return cd_open.review(
+            routed.work,
+            args.item,
+            opener,
+            global_defaults=_global_defaults(routed),
+        )
     actions = {
         "show": cd_open.show,
         "report": cd_open.report,
-        "review": cd_open.review,
     }
     return actions[args.command](routed.work, args.item, opener)
 

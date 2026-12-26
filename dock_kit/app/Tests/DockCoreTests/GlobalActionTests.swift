@@ -122,3 +122,102 @@ private func statusWithGlobal(
   let pending = PendingJob(item: "", listed: Rows.rows(before), followsQueued: true)
   #expect(pending.resolve(in: after) == .select("00000001765180000002-00000002"))
 }
+
+@Test func toolbarEntriesGroupSharedGlobalActionsAndPreserveOrder() throws {
+  #expect(StatusDocument.toolbarEntries(for: nil).isEmpty)
+
+  let raw = """
+    {
+      "format": 1, "name": "example-tool", "display_name": "Example Tool",
+      "help_line": "Drop.", "state_dir": "/state",
+      "history_file": "/state/history.jsonl",
+      "notifications_file": "/state/app-notifications.json",
+      "draining": false, "waiting": [], "running": null, "history": [],
+      "skipped_history_lines": 0, "history_total": 0, "cleared_items": [],
+      "actions": [
+        {"name":"run","label":"Process","confirm":null,"offer_when":null,
+         "symbol":null,"tracks":null,"offered_on":["run"],"pictures":null},
+        {"name":"edit","label":"Edit rules","confirm":null,"offer_when":null,
+         "symbol":"pencil","tracks":null,"offered_on":[],"pictures":null,"scope":"global"},
+        {"name":"sweep","label":"Sweep tags","confirm":null,"offer_when":null,
+         "symbol":"tag","tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Library"},
+        {"name":"doctor","label":"Doctor","confirm":null,"offer_when":null,
+         "symbol":"stethoscope","tracks":null,"offered_on":[],"pictures":null,"scope":"global"},
+        {"name":"art-sweep","label":"Sweep art","confirm":null,"offer_when":null,
+         "symbol":"photo","tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Library","group_symbol":"books.vertical"},
+        {"name":"clear-lib","label":"Clear backups","confirm":null,"offer_when":null,
+         "symbol":"trash","tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Library","group_symbol":"folder"},
+        {"name":"plain-group","label":"Plain","confirm":null,"offer_when":null,
+         "symbol":null,"tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Tools"}
+      ],
+      "tracks": null, "cover": null
+    }
+    """
+  let status = try StatusDecode.decode(Data(raw.utf8)).get()
+  let entries = StatusDocument.toolbarEntries(for: status)
+  let byName = Dictionary(uniqueKeysWithValues: status.actions.map { ($0.name, $0) })
+  #expect(
+    entries == [
+      .button(try #require(byName["edit"])),
+      .menu(
+        label: "Library", symbol: "books.vertical",
+        actions: [
+          try #require(byName["sweep"]),
+          try #require(byName["art-sweep"]),
+          try #require(byName["clear-lib"]),
+        ]),
+      .button(try #require(byName["doctor"])),
+      .menu(label: "Tools", symbol: nil, actions: [try #require(byName["plain-group"])]),
+    ])
+  #expect(entries.map(\.id) == ["button:edit", "menu:Library", "button:doctor", "menu:Tools"])
+}
+
+@Test func toolbarMenuSectionsGroupGlobalActionsBySubgroup() throws {
+  let raw = """
+    {
+      "format": 1, "name": "example-tool", "display_name": "Example Tool",
+      "help_line": "Drop.", "state_dir": "/state",
+      "history_file": "/state/history.jsonl",
+      "notifications_file": "/state/app-notifications.json",
+      "draining": false, "waiting": [], "running": null, "history": [],
+      "skipped_history_lines": 0, "history_total": 0, "cleared_items": [],
+      "actions": [
+        {"name":"run","label":"Process","confirm":null,"offer_when":null,
+         "symbol":null,"tracks":null,"offered_on":["run"],"pictures":null},
+        {"name":"s1","label":"Sweep tags","confirm":null,"offer_when":null,
+         "symbol":"tag","tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Library","subgroup":"Maintenance"},
+        {"name":"s2","label":"Doctor","confirm":null,"offer_when":null,
+         "symbol":"stethoscope","tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Library"},
+        {"name":"s3","label":"Clear backups","confirm":null,"offer_when":null,
+         "symbol":"trash","tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Library","subgroup":"Maintenance"},
+        {"name":"s4","label":"Export report","confirm":null,"offer_when":null,
+         "symbol":"doc","tracks":null,"offered_on":[],"pictures":null,"scope":"global",
+         "group":"Library","subgroup":"Reports"}
+      ],
+      "tracks": null, "cover": null
+    }
+    """
+  let status = try StatusDecode.decode(Data(raw.utf8)).get()
+  let entries = StatusDocument.toolbarEntries(for: status)
+  guard case .menu(_, _, let actions) = entries.first else {
+    Issue.record("Expected Library menu")
+    return
+  }
+  let sections = ToolbarEntry.sections(for: actions)
+  #expect(sections.map(\.title) == [nil, "Maintenance", "Reports"])
+  #expect(sections.map(\.id) == ["section:", "section:Maintenance", "section:Reports"])
+  #expect(sections[0].actions.map(\.name) == ["s2"])
+  #expect(sections[1].actions.map(\.name) == ["s1", "s3"])
+  #expect(sections[2].actions.map(\.name) == ["s4"])
+
+  // All-labeled list omits the unlabeled section.
+  let labeledOnly = ToolbarEntry.sections(for: sections[1].actions)
+  #expect(labeledOnly.map(\.title) == ["Maintenance"])
+}

@@ -9,10 +9,12 @@ signed_app's scripted host (``_pak_fixtures``); nothing is built or registered.
 from __future__ import annotations
 
 import json
+import plistlib
 import stat
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -25,6 +27,10 @@ from _pak_fixtures import (  # noqa: E402
     write_document,
 )
 import pak_install  # noqa: E402 - on sys.path once _pak_fixtures is imported
+import pak_record  # noqa: E402 - on sys.path once _pak_fixtures is imported
+
+
+_POSIX_INSTALL = "install_app requires POSIX private folders"
 
 
 class RenameCase(unittest.TestCase):
@@ -55,6 +61,7 @@ class RenameCase(unittest.TestCase):
         (self.state / "app.json").write_text(text, encoding="utf-8", newline="\n")
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
 class RecordTest(RenameCase):
     """Install records the bundle; a dry bundle records nothing."""
 
@@ -70,6 +77,7 @@ class RecordTest(RenameCase):
         self.assertFalse((self.state / "app.json").exists())
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
 class RenamedTest(RenameCase):
     """The bundle under an earlier name goes, unregistered, when it is the kit's own."""
 
@@ -129,18 +137,21 @@ class LeftAloneTest(RenameCase):
         self.write_record(json.dumps({"bundle": str(bundle)}))
         return bundle
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_recorded_bundle_outside_applications_is_left(self) -> None:
         bundle = self.kit.base.home / "Elsewhere" / "Old.app"
         self.recorded_elsewhere(bundle, "local.pageappkit.example-pages")
         self.install()
         self.assertTrue(bundle.is_dir())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_recorded_bundle_of_another_app_is_left(self) -> None:
         bundle = self.kit.applications / "Other.app"
         self.recorded_elsewhere(bundle, "local.pageappkit.other")
         self.install()
         self.assertTrue(bundle.is_dir())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_recorded_link_is_left(self) -> None:
         target = self.kit.base.home / "Elsewhere" / "Old.app"
         self.recorded_elsewhere(target, "local.pageappkit.example-pages")
@@ -150,6 +161,7 @@ class LeftAloneTest(RenameCase):
         self.install()
         self.assertTrue(link.is_symlink())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_an_unreadable_record_is_ignored(self) -> None:
         for text in ("{", "[]", '{"bundle": 3}', '{"bundle": "Old.app"}'):
             with self.subTest(text=text):
@@ -157,11 +169,51 @@ class LeftAloneTest(RenameCase):
                 self.write_record(text)
                 self.assertTrue(self.install().is_dir())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_missing_record_is_ignored(self) -> None:
         self.install()
         (self.state / "app.json").unlink()
         self.assertEqual(pak_install.recorded_bundle(self.state), None)
         self.assertTrue(self.install().is_dir())
+
+    def test_only_a_record_naming_an_absolute_bundle_is_read(self) -> None:
+        self.state.mkdir(parents=True)
+        for text in ("{", "[]", '{"bundle": 3}', '{"bundle": "Old.app"}'):
+            with self.subTest(text=text):
+                self.write_record(text)
+                self.assertIsNone(pak_install.recorded_bundle(self.state))
+        pak_record.write_record(self.state, self.kit.installed())
+        found = pak_install.recorded_bundle(self.state)
+        self.assertEqual(found, self.kit.installed())
+
+    def test_what_the_kit_cannot_vouch_for_is_not_removed(self) -> None:
+        final = self.kit.installed()
+        ours = "local.pageappkit.example-pages"
+        cases = {
+            "elsewhere": (self.kit.base.home / "Old.app", ours, False),
+            "another app": (
+                final.with_name("Other.app"),
+                "local.pageappkit.other",
+                False,
+            ),
+            "the same folder": (final.with_name("Old.app"), ours, True),
+        }
+        for name, (bundle, bundle_id, same) in cases.items():
+            (bundle / "Contents").mkdir(parents=True)
+            (bundle / "Contents" / "Info.plist").write_bytes(
+                plistlib.dumps({"CFBundleIdentifier": bundle_id})
+            )
+            with (
+                self.subTest(name),
+                mock.patch.object(pak_record, "same_folder", return_value=same),
+                mock.patch.object(pak_record, "remove_bundle") as remove,
+            ):
+                self.assertIsNone(
+                    pak_record.remove_renamed(
+                        self.kit.host, self.state, bundle, final, ours
+                    )
+                )
+                remove.assert_not_called()
 
     def test_paths_that_cannot_be_read_are_not_the_same_folder(self) -> None:
         missing = self.kit.base.home / "absent.app"

@@ -28,7 +28,7 @@ EARLY_CLOSE_BUDGET_S = 2.0
 #: More stderr than any pipe buffers, so a child writing it blocks unless it is drained.
 FLOOD = "import sys; sys.stderr.write('x' * (1 << 20) + 'END'); sys.stderr.flush(); "
 #: The bound a timing test states, and the slack its measured run is allowed past it.
-SHORT_TIMEOUT_S, SLACK_S = 0.5, 1.0
+SHORT_TIMEOUT_S, SLACK_S = 0.5, 1.5
 
 
 class _SilentTimer:

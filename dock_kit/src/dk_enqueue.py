@@ -41,7 +41,12 @@ _ITEM: Final = "item"
 
 
 def enqueue(
-    context: Context, items: Sequence[Path], action: str, *, ask: bool
+    context: Context,
+    items: Sequence[Path],
+    action: str,
+    *,
+    ask: bool,
+    file: Path | None = None,
 ) -> tuple[int, list[dk_spool.Job]]:
     """Queue what *items* stand for, reporting and notifying each item refused.
 
@@ -70,7 +75,7 @@ def enqueue(
         if ask and not _confirmed(context, items, accepted, chosen):
             refused, accepted = len(items), []
     jobs = dk_spool.enqueue(
-        context.state, accepted, context.seams.clock_ns, action=action
+        context.state, accepted, context.seams.clock_ns, action=action, file=file
     )
     line = f"queued {counted(len(accepted), _ITEM)}"
     print(f"{line}, refused {refused}" if refused else line, file=context.out)

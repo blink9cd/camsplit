@@ -68,6 +68,23 @@ NOT_A_REPO_ERR = (
 BUILT_BYTES = b"invented executable\n"
 #: Why a case-only rename test is skipped on a volume that tells the spellings apart.
 CASE_SENSITIVE_REASON = "the temporary folder's volume is case-sensitive"
+#: Why a symbolic link test is skipped: Windows makes one only for an administrator or in
+#: Developer Mode.
+NO_SYMLINKS_REASON = "this account may not make a symbolic link"
+
+
+def can_make_symlinks() -> bool:
+    """Whether this account may make a symbolic link, asked of the host once."""
+    with tempfile.TemporaryDirectory() as folder:
+        try:
+            Path(folder, "link").symlink_to("target")
+        except OSError:  # pragma: no cover - Windows without the privilege
+            return False
+    return True
+
+
+#: The answer, for a skip decorator.
+CAN_SYMLINK: Final = can_make_symlinks()
 
 
 def temporary_volume_ignores_case() -> bool:

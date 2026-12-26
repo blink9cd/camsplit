@@ -89,6 +89,9 @@ class FileTests(StateCase):
             b"  }\n}\n",
         )
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX mode bits are not meaningful on NTFS"
+    )
     def test_the_file_is_private(self) -> None:
         dk_settings_values.write_values(self.state, {"a": 1})
         self.assertEqual(stat.S_IMODE(self.path.stat().st_mode), 0o600)
@@ -186,8 +189,16 @@ class CheckValueTests(unittest.TestCase):
         for case in cases:
             with self.subTest(setting=case["setting"]["key"], value=case["value"]):
                 exists = bool(case["folder_exists"])
+                value = case["value"]
+                if (
+                    sys.platform == "win32"
+                    and case["setting"]["kind"] == "folder"
+                    and isinstance(value, str)
+                    and value.startswith("/")
+                ):
+                    value = str(Path(value).resolve())
                 reason = dk_settings_values.check_value(
-                    spec_for(case["setting"]), case["value"], lambda _path: exists
+                    spec_for(case["setting"]), value, lambda _path: exists
                 )
                 self.assertEqual(reason, case["reason"])
 
@@ -241,13 +252,16 @@ class CheckValueTests(unittest.TestCase):
             dk_settings_values.check_value(note, "a" * (limit + 1)),
             f"must be at most {limit} characters",
         )
+        root = str(Path("/").resolve())
         self.assertIsNone(
             dk_settings_values.check_value(
-                folder, "/" + "a" * (limit - 1), lambda _: True
+                folder, root + "a" * (limit - len(root)), lambda _: True
             )
         )
         self.assertEqual(
-            dk_settings_values.check_value(folder, "/" + "a" * limit, lambda _: True),
+            dk_settings_values.check_value(
+                folder, root + "a" * (limit - len(root) + 1), lambda _: True
+            ),
             f"must be at most {limit} characters",
         )
         self.assertEqual(

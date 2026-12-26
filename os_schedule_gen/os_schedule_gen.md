@@ -83,7 +83,9 @@ defaults to the sweep's value, and those defaults are test-pinned byte for byte.
 would have been derived from the script's folder is then left out, so each scheduler uses
 its own default, unless `working_directory` names one. `build_launchd_plist` takes
 `state_dir=None` too, and `log_paths=(stdout, stderr)` in place of the two paths derived
-from it; with neither, the plist has no log keys. Its `environment=` mapping adds
+from it; with neither, the plist has no log keys. Each log path must be absolute to launchd
+(`/...`), and a Windows host may also pass one of its own drive paths, which a Mac or Linux
+host refuses. Its `environment=` mapping adds
 variables to `EnvironmentVariables` beside `PATH` (a scheduled agent's `TMPDIR`, say); by
 default it is empty and read-only, which changes no byte of the plist. `PATH` itself
 comes from `path_value` alone, so an `environment` naming it raises `ValueError`, and an
@@ -276,15 +278,16 @@ A path is data, and a scheduler must read it back as exactly that path. So:
   backslashes doubled before a `"` (which is itself escaped) and at the end. The Task
   XML's script word is always quoted and escaped the same way, so a `"` or a trailing `\`
   in it cannot end the quote early.
-- **A `.bat` or `.cmd` program is not run by `CommandLineToArgvW`.** `cmd.exe` parses its
-  command line instead, and treats `=`, `,` and `;` as delimiters between arguments, so
-  `--level=3` arrives in a batch file as two words. Worse, `cmd.exe` does not treat `\"`
-  as an escaped quote, so `CommandLineToArgvW` quoting of an embedded `"` closes the quote
-  early and exposes following shell metacharacters (`&`, `|`, `>`, `<`, `^`, `%`) to
-  `cmd.exe` execution. The bare-word rule's guarantee that each argument arrives as exactly
-  the word given covers programs that split their command line with `CommandLineToArgvW`,
-  the Microsoft C runtime's rule, and not batch files. The CLI emits a warning to stderr
-  when `task-xml` targets a `.bat` or `.cmd` program or contains a `%NAME%` pattern.
+- **A `cmd.exe`, `.bat`, or `.cmd` program is not run by `CommandLineToArgvW`.** `cmd.exe`
+  parses its command line instead, and treats `=`, `,`, and `;` as delimiters between
+  arguments, so `--level=3` arrives in a batch file as two words. Worse, `cmd.exe` does
+  not treat `\"` as an escaped quote, so `CommandLineToArgvW` quoting of an embedded `"`
+  closes the quote early and exposes following shell metacharacters (`&`, `|`, `>`, `<`,
+  `^`, `%`) to `cmd.exe` execution. `build_task_xml` refuses (raises `ValueError`; CLI
+  exits `2`) any `cmd`, `cmd.exe`, `.bat`, or `.cmd` target (including trailing spaces or
+  dots) when `script` or `args` contains `"` or any of `& | > < ^ %`. For safe arguments
+  the CLI still emits a warning to stderr, and also warns when `task-xml` contains a
+  `%NAME%` pattern.
 - **systemd `Description=`** gets `%` doubled, and one ending in `\` or starting or
   ending in whitespace raises `ValueError`, as `WorkingDirectory=` does. A
   `unit_basename` outside `[A-Za-z0-9._-]`, or not starting with a letter or digit, raises

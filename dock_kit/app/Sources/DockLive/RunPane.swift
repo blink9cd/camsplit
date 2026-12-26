@@ -35,7 +35,8 @@ struct RunPane: View {
           Text(text).foregroundStyle(.secondary)
           Spacer()
         } else {
-          TrackTable(pane: shown.tracks, columns: detail.tracks?.detailFields ?? [])
+          TrackTable(
+            pane: shown.tracks, columns: detail.tracks?.detailFields ?? [], model: model)
         }
         buttons(detail)
       }
@@ -84,13 +85,59 @@ struct RunPane: View {
     }
   }
 
-  /// The pane's fixed row of buttons, in DockCore's order, wrapping to a new
-  /// line when the pane is narrow; each a ``PaneButtonView``, as each picture's button is.
+  /// The pane's fixed row of buttons and grouped menus, in DockCore's order, wrapping to a
+  /// new line when the pane is narrow.
   private func buttons(_ detail: RunDetail) -> some View {
     WrappingRow {
-      ForEach(Array(detail.buttons.enumerated()), id: \.offset) { _, button in
-        PaneButtonView(button: button) { press($0, on: detail) }
+      ForEach(detail.buttonEntries) { entry in
+        switch entry {
+        case .button(let button):
+          PaneButtonView(button: button) { press($0, on: detail) }
+        case .menu(let group):
+          paneMenu(group, on: detail)
+        }
       }
+    }
+  }
+
+  /// One grouped item-action menu in the pane's button row, disabled with its first child's
+  /// reason when every child is disabled.
+  private func paneMenu(_ group: PaneButtonGroup, on detail: RunDetail) -> some View {
+    Menu {
+      ForEach(group.sections) { section in
+        if let title = section.title {
+          Section(title) {
+            paneMenuButtons(section.buttons, on: detail)
+          }
+        } else {
+          paneMenuButtons(section.buttons, on: detail)
+        }
+      }
+    } label: {
+      if let symbol = group.symbol {
+        Label(group.label, systemImage: symbol)
+      } else {
+        Text(group.label)
+      }
+    }
+    .fixedSize()
+    .disabled(!group.isEnabled)
+    .overlay {
+      if !group.isEnabled, let reason = group.buttons.compactMap(\.disabledReason).first {
+        ToolTipArea(text: reason)
+      }
+    }
+  }
+
+  /// Menu buttons for one section of a ``PaneButtonGroup``.
+  private func paneMenuButtons(_ buttons: [PaneButton], on detail: RunDetail) -> some View {
+    ForEach(Array(buttons.enumerated()), id: \.offset) { _, child in
+      Button {
+        press(child.intent, on: detail)
+      } label: {
+        Label(child.title, systemImage: child.symbol)
+      }
+      .disabled(!child.isEnabled)
     }
   }
 
@@ -161,6 +208,7 @@ struct RunNotes: View {
 struct TrackTable: View {
   let pane: TrackPane
   let columns: [DetailField]
+  let model: StatusModel
 
   var body: some View {
     switch pane {
@@ -169,6 +217,8 @@ struct TrackTable: View {
     case .unavailable(let text):
       Text(text).foregroundStyle(.secondary)
       Spacer()
+    case .global(let record):
+      GlobalRecordView(record: record, model: model)
     case .rows(let rows):
       ScrollView {
         Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 4) {
@@ -217,6 +267,74 @@ struct TrackTable: View {
     case .look: return .orange
     case .neutral: return .primary
     case .unavailable: return .red
+    }
+  }
+}
+
+/// Structured schema-1 record view for global actions, with allowlisted inline fix buttons.
+struct GlobalRecordView: View {
+  let record: GlobalRecord
+  let model: StatusModel
+
+  var body: some View {
+    ScrollView {
+      VStack(alignment: .leading, spacing: 10) {
+        if let title = record.title {
+          Text(title).font(.headline)
+        }
+        if let summary = record.summary {
+          Text(summary).font(.callout).foregroundStyle(.secondary)
+        }
+        ForEach(record.items) { item in
+          row(item)
+          Divider()
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
+
+  /// One item row with status icon, optional badge, detail lines, and optional fix action.
+  private func row(_ item: GlobalRecordItem) -> some View {
+    let style = Self.statusStyle(item.status)
+    return VStack(alignment: .leading, spacing: 4) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Image(systemName: style.symbol)
+          .foregroundStyle(style.color)
+          .accessibilityLabel(item.status.rawValue)
+        Text(item.name).fontWeight(.medium)
+        if let badge = item.badge {
+          Text(badge)
+            .font(.caption2)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 2)
+            .background(.quaternary, in: Capsule())
+        }
+        Spacer(minLength: 8)
+        if let action = item.action {
+          let enabled = action.resolve(in: model.status, secrets: model.secretSpecs) != nil
+          Button(action.label) { model.performGlobalRecordAction(action) }
+            .controlSize(.small)
+            .disabled(!enabled)
+        }
+      }
+      if !item.detail.isEmpty {
+        Text(item.detail)
+          .font(.caption)
+          .foregroundStyle(.secondary)
+          .textSelection(.enabled)
+          .padding(.leading, 22)
+      }
+    }
+  }
+
+  /// SF Symbol and tint color for one global-record item status.
+  static func statusStyle(_ status: GlobalRecordStatus) -> (symbol: String, color: Color) {
+    switch status {
+    case .ok: return ("checkmark.circle.fill", .green)
+    case .warn: return ("exclamationmark.triangle.fill", .orange)
+    case .fail: return ("xmark.octagon.fill", .red)
+    case .info: return ("info.circle", .secondary)
     }
   }
 }

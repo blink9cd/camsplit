@@ -13,24 +13,27 @@ rule:
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import http.client
 import os
-import shutil
+import stat
 import subprocess
 import sys
 import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Final, Literal, Protocol, TextIO
 
 import cd_doctor
 import cs_categorize_record
+import cs_names
 import cs_ollama_server
+import cs_proc
 import cs_transcribe
 from cs_errors import CamsplitError
 
@@ -84,6 +87,7 @@ class SetupResult:
     name: str
     status: ModelStatus
     detail: str
+    fix_action: str | None = None
 
     def as_dict(self) -> dict[str, str]:
         """Serialize this outcome for JSON replies."""
@@ -136,15 +140,40 @@ class HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
 
 
+def _is_symlink_or_reparse_stat(info: os.stat_result) -> bool:
+    """True when `info` describes a symbolic link or Windows reparse point."""
+    reparse = bool(
+        getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+    return stat.S_ISLNK(info.st_mode) or reparse
+
+
+def _is_symlink_or_reparse(path: Path) -> bool:
+    """True when `path` exists as a symlink or Windows reparse point (via lstat)."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return False
+    return _is_symlink_or_reparse_stat(info)
+
+
 def write_verified_stream(stream: IO[bytes], spec: ModelSpec, dest: Path) -> None:
     """Stream *stream* to a temp file beside *dest*, verify size and SHA-256, and replace."""
+    if _is_symlink_or_reparse(dest):
+        raise DownloadError(f"{dest.name} is a symlink; refusing to overwrite")
     dest.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(dir=dest.parent, prefix=".model-", suffix=".tmp")
     tmp_path = Path(tmp_name)
     digest = hashlib.sha256()
     total = 0
     try:
-        with os.fdopen(fd, "wb") as handle:
+        try:
+            handle = os.fdopen(fd, "wb")
+        except BaseException:
+            os.close(fd)
+            raise
+        with handle:
             while True:
                 chunk = stream.read(_CHUNK_BYTES)
                 if not chunk:
@@ -165,6 +194,8 @@ def write_verified_stream(stream: IO[bytes], spec: ModelSpec, dest: Path) -> Non
         actual = digest.hexdigest()
         if actual != spec.sha256:
             raise DownloadError(f"{spec.name} SHA-256 mismatch")
+        if _is_symlink_or_reparse(dest):
+            raise DownloadError(f"{dest.name} is a symlink; refusing to overwrite")
         os.replace(tmp_path, dest)
     except BaseException:
         tmp_path.unlink(missing_ok=True)
@@ -235,22 +266,95 @@ def real_seams() -> SetupSeams:  # pragma: no cover - live host seam
     return SetupSeams(
         models_dir=cs_transcribe.models_folder,
         download=_default_download,
-        which=shutil.which,
+        which=cs_proc.find_tool,
         ollama_pull=pull_via_private_server,
     )
 
 
-def _setup_file_model(
-    spec: ModelSpec, models_dir: Path, seams: SetupSeams
-) -> SetupResult:
-    """Ensure one pinned file model is present with expected size in *models_dir*."""
-    dest = models_dir / spec.name
-    if dest.is_file() and not dest.is_symlink() and dest.stat().st_size == spec.size:
-        return SetupResult(spec.name, "present", "already installed")
+def _file_sha256(path: Path, expected_size: int) -> tuple[str | None, int]:
+    """Compute SHA-256 and `fstat` byte size of regular *path* bounded to *expected_size*."""
+    linfo = os.lstat(path)
+    if _is_symlink_or_reparse_stat(linfo):
+        raise OSError(errno.ELOOP, "symbolic link not followed", path.name)
+    if not stat.S_ISREG(linfo.st_mode):
+        raise OSError(errno.EINVAL, "not a regular file", path.name)
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | no_follow
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_NOCTTY", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(path, flags)
     try:
+        handle = os.fdopen(fd, "rb")
+    except BaseException:
+        os.close(fd)
+        raise
+    with handle:
+        info = os.fstat(handle.fileno())
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", path.name)
+        if not no_follow and (
+            linfo.st_ino == 0
+            or info.st_ino == 0
+            or (linfo.st_dev, linfo.st_ino) != (info.st_dev, info.st_ino)
+        ):
+            raise OSError(errno.ELOOP, "file changed during open", path.name)
+        if info.st_size != expected_size:
+            return None, info.st_size
+        digest = hashlib.sha256()
+        total = 0
+        while True:
+            remaining = expected_size - total
+            chunk = handle.read(min(_CHUNK_BYTES, remaining + 1))
+            if not chunk:
+                break
+            total += len(chunk)
+            if total > expected_size:
+                return None, total
+            digest.update(chunk)
+        return (digest.hexdigest() if total == expected_size else None), total
+
+
+def _setup_file_model(
+    spec: ModelSpec,
+    models_dir: Path,
+    seams: SetupSeams,
+    custom_paths: Mapping[str, Path] = {},
+) -> SetupResult:
+    """Ensure one pinned file model is present at its target path, downloading if needed."""
+    is_custom = spec.name in custom_paths
+    dest = custom_paths[spec.name] if is_custom else models_dir / spec.name
+    if "\x00" in str(dest):
+        return SetupResult(spec.name, "failed", "invalid model path")
+    try:
+        try:
+            linfo = os.lstat(dest)
+        except FileNotFoundError:
+            linfo = None
+        if linfo is not None:
+            if _is_symlink_or_reparse_stat(linfo):
+                return SetupResult(spec.name, "failed", f"{dest.name} is a symlink")
+            if stat.S_ISDIR(linfo.st_mode):
+                return SetupResult(spec.name, "failed", f"{dest.name} is a directory")
+            if not stat.S_ISREG(linfo.st_mode):
+                return SetupResult(
+                    spec.name, "failed", f"{dest.name} is not a regular file"
+                )
+            digest, fsize = _file_sha256(dest, spec.size)
+            if digest == spec.sha256:
+                return SetupResult(spec.name, "present", "already installed")
+            if is_custom and dest.name != spec.name and fsize > 0:
+                return SetupResult(spec.name, "present", "custom model already present")
         seams.download(spec, dest)
-    except DownloadError as error:
-        return SetupResult(spec.name, "failed", str(error))
+    except (DownloadError, OSError) as error:
+        detail = cs_names.hide_folders(
+            cs_names.error_text(error),
+            [dest.parent, models_dir, *cs_names.machine_folders()],
+        )
+        return SetupResult(spec.name, "failed", detail)
     return SetupResult(spec.name, "downloaded", "verified SHA-256")
 
 
@@ -261,17 +365,75 @@ def _setup_ollama_model(
     try:
         cd_doctor.validate_local_caption_model(caption_model)
     except CamsplitError as error:
-        return SetupResult(caption_model, "failed", str(error))
+        return SetupResult(
+            caption_model,
+            "failed",
+            str(error),
+            fix_action="open-settings:caption_model",
+        )
     if seams.which(cs_ollama_server.OLLAMA) is None:
-        return SetupResult(caption_model, "skipped", "ollama not installed on PATH")
+        return SetupResult(
+            caption_model,
+            "skipped",
+            "ollama not found (checked PATH and standard install folders)",
+        )
     code, detail = seams.ollama_pull(ollama_models, caption_model)
     if code == 0:
         return SetupResult(caption_model, "pulled", detail or "ready")
     return SetupResult(caption_model, "failed", detail or f"exited {code}")
 
 
+def _has_model_path_collision(
+    manifest: Sequence[ModelSpec],
+    models_dir: Path,
+    custom_paths: Mapping[str, Path],
+) -> bool:
+    """True when two manifest models resolve to the same destination path."""
+    seen: set[Path] = set()
+    for spec in manifest:
+        dest = custom_paths.get(spec.name, models_dir / spec.name)
+        if "\x00" in str(dest):
+            continue
+        resolved = Path(os.path.realpath(dest))
+        if resolved in seen:
+            return True
+        seen.add(resolved)
+    return False
+
+
+def format_global_record(results: Sequence[SetupResult]) -> str:
+    """Format *results* as a single-line schema-1 ``dock-record:`` JSON string."""
+    ready = sum(1 for r in results if r.status in ("present", "downloaded", "pulled"))
+    failed = sum(1 for r in results if r.status == "failed")
+    items: list[dict[str, object]] = []
+    for item in results:
+        status = (
+            "ok"
+            if item.status in ("present", "downloaded", "pulled")
+            else ("info" if item.status == "skipped" else "fail")
+        )
+        row: dict[str, object] = {
+            "name": cd_doctor.sanitize_line(item.name)[:200] or "model",
+            "status": status,
+            "badge": item.status,
+            "detail": cd_doctor.sanitize_line(item.detail)[:1000],
+        }
+        if item.status == "failed":
+            row["action"] = cd_doctor._record_action(item.fix_action) or {
+                "label": "Retry setup",
+                "kind": "run-global",
+                "target": "setup-models",
+            }
+        items.append(row)
+    return cd_doctor.encode_global_record(
+        "Setup Models", f"{ready} ready, {failed} failed", items
+    )
+
+
 def run_setup_models(
     *,
+    whisper_model: Path | None = None,
+    vad_model: Path | None = None,
     ollama_models: Path | None = None,
     caption_model: str = DEFAULT_CAPTION_MODEL,
     manifest: Sequence[ModelSpec] = DEFAULT_MANIFEST,
@@ -285,7 +447,27 @@ def run_setup_models(
     models_dir.mkdir(parents=True, exist_ok=True)
     o_dir = ollama_models if ollama_models is not None else models_dir / "ollama"
 
-    results = [_setup_file_model(spec, models_dir, active) for spec in manifest]
+    custom_paths: dict[str, Path] = {}
+    if whisper_model is not None:
+        custom_paths[cs_transcribe.MODEL_NAME] = whisper_model
+    if vad_model is not None:
+        custom_paths[cs_transcribe.VAD_MODEL_NAME] = vad_model
+
+    if _has_model_path_collision(manifest, models_dir, custom_paths):
+        results = [
+            SetupResult(
+                spec.name,
+                "failed",
+                "whisper and vad model paths must differ",
+                fix_action="open-settings:whisper_model",
+            )
+            for spec in manifest
+        ]
+    else:
+        results = [
+            _setup_file_model(spec, models_dir, active, custom_paths)
+            for spec in manifest
+        ]
     results.append(_setup_ollama_model(o_dir, caption_model, active))
 
     for item in results:

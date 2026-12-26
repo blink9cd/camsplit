@@ -45,6 +45,7 @@ from typing import Final, NamedTuple, Protocol
 import run_lock
 
 import dk_ask
+import dk_global_record
 import dk_handoff
 import dk_history
 import dk_notify
@@ -55,6 +56,7 @@ from dk_argv import action_argv
 from dk_drain_settings import job_settings
 
 # Re-exported (the `as` form marks it so): callers keep `dk_drain.refusal_reason`.
+from dk_drain_reasons import job_refusal
 from dk_drain_reasons import refusal_reason as refusal_reason
 from dk_drain_reasons import stderr_reason as stderr_reason
 from dk_drain_reasons import write_through as write_through
@@ -419,18 +421,10 @@ def _run_or_refuse(
 ) -> _Outcome:
     """`_outcome`'s work, which may raise; ``running.json`` is gone when it returns."""
     item, name = job.item, job.action
-    action = manifest.actions.get(name)
-    if action is None:
-        return _Outcome(REFUSED_EXIT, f"refused: no action {name}", None)
-    if action.is_global:
-        if item is not None:
-            return _Outcome(REFUSED_EXIT, "refused: global action takes no item", None)
-    else:
-        if item is None:
-            return _Outcome(REFUSED_EXIT, f"refused: {name} needs an item", None)
-        reason = refusal_reason(manifest, item)
-        if reason is not None:
-            return _Outcome(REFUSED_EXIT, f"refused: {reason}", None)
+    refused = job_refusal(manifest, job)
+    if refused is not None:
+        return _Outcome(REFUSED_EXIT, f"refused: {refused}", None)
+    action = manifest.actions[name]
     settings = job_settings(manifest, name, state)
     if isinstance(settings, str):
         # The command is not started: a stored value no longer passes its declaration.
@@ -441,7 +435,7 @@ def _run_or_refuse(
         base = str(item.parent.resolve())
     try:
         argv = action_argv(
-            action, manifest.tool_dir, item, pythons.paths, settings.argv
+            action, manifest.tool_dir, item, pythons.paths, settings.argv, file=job.file
         )
     except ManifestError:
         # Building a loaded manifest's argv raises only for a role with no interpreter.
@@ -465,7 +459,11 @@ def _run_or_refuse(
         )
     finally:
         dk_running.clear(state)
-    return _finished_outcome(manifest, name, item, run)._replace(record_base=base)
+    outcome = _finished_outcome(manifest, name, item, run)
+    rec, rec_base = dk_global_record.maybe_save_record(
+        state, job.job_id, run.stdout, item is None, outcome.record, base, write_through
+    )
+    return outcome._replace(record=rec, record_base=rec_base)
 
 
 def _finished_outcome(

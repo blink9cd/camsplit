@@ -52,6 +52,7 @@ class UninstallCase(unittest.TestCase):
         return bool(dk_app_install.uninstall_app(self.kit.manifest, self.kit.host))
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class UninstallTest(UninstallCase):
     """The kit's own bundle goes, with the two app files; the queue and roles stay."""
 
@@ -102,6 +103,7 @@ class UninstallTest(UninstallCase):
         self.assertIn("WARNING", self.kit.base.err.getvalue())
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class UninstallRefusalTest(UninstallCase):
     """Anything at the path that is not the kit's own bundle is left alone."""
 

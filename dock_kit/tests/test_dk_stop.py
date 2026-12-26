@@ -28,12 +28,11 @@ import dk_spool  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_stop  # noqa: E402 - on sys.path once _dk_seams is imported
 import run_lock  # noqa: E402 - on sys.path once _dk_seams is imported
 
-if sys.platform == "win32":
-    raise unittest.SkipTest("process groups and SIGKILL are POSIX only")
-
 _PGID = 4242
 _DRAINER = 4141
 _SIGINT_SPEC = dk_actions.StopSpec(dk_actions.StopSignal.SIGINT, 5.0)
+_SIGKILL = getattr(signal, "SIGKILL", 9)
+_POSIX_STOP = "process groups and SIGKILL are POSIX only"
 
 
 class FakeProcesses:
@@ -105,6 +104,7 @@ class StopCase(StateCase):
         return dk_stop.stop(self.state, chosen, spec, self.processes.seams())
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_STOP)
 class StopRefusalTests(StopCase):
     """Each of the five checks refuses alone, before any request or signal."""
 
@@ -139,6 +139,7 @@ class StopRefusalTests(StopCase):
         self.assert_refused(f"the drainer running {self.job_id} is gone")
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_STOP)
 class StopSignalTests(StopCase):
     """The request comes first, then the action's signal, then SIGKILL past the grace."""
 
@@ -158,7 +159,7 @@ class StopSignalTests(StopCase):
         self.assertEqual(self.stop(), "killed after 5 s")
         self.assertEqual(
             self.processes.kills,
-            [(_PGID, signal.SIGINT), (_PGID, signal.SIGKILL)],
+            [(_PGID, signal.SIGINT), (_PGID, _SIGKILL)],
         )
         # An escalating poll, doubling and then cut to the grace left.
         sleeps = self.processes.sleeps
@@ -185,6 +186,7 @@ class StopSignalTests(StopCase):
         self.assertEqual(len(self.processes.kills), 2)
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_STOP)
 class StopPermissionTests(StopCase):
     """EPERM from a real signal means the group is still there, never an escaped error.
 
@@ -211,7 +213,7 @@ class StopPermissionTests(StopCase):
         self.assertEqual(self.stop(), "killed after 5 s")
         self.assertEqual(
             self.processes.kills,
-            [(_PGID, signal.SIGINT), (_PGID, signal.SIGKILL)],
+            [(_PGID, signal.SIGINT), (_PGID, _SIGKILL)],
         )
 
     def test_eperm_on_the_kill_is_reported_as_the_kill(self) -> None:
@@ -235,6 +237,7 @@ class IsClaimedTests(StopCase):
             dk_spool.is_claimed(self.state, "../running/x")
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_STOP)
 class RealSeamsTests(StopCase):
     """The real probes: signal 0 only, and the real lock on a temporary state folder."""
 

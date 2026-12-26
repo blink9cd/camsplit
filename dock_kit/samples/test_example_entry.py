@@ -48,7 +48,7 @@ class EntryCase(unittest.TestCase):
 
     def run_entry(self, *argv: str) -> tuple[int, str]:
         """Run the entry script with *argv* under the temporary HOME; (exit, stdout)."""
-        env = {**os.environ, "HOME": str(self.home)}
+        env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)}
         done = run_bounded(
             [sys.executable, str(_ENTRY), *argv],
             timeout=_RUN_TIMEOUT_SECONDS,

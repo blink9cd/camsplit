@@ -22,7 +22,55 @@
     </header>
 
     <main>
-      <div id="status-banner" class="banner hidden" role="status" aria-live="polite"></div>
+      <div id="status-banner" class="banner hidden" role="status" aria-live="polite">
+        <span id="status-banner-text"></span>
+        <button id="btn-banner-dismiss" type="button" aria-label="Dismiss status">Dismiss</button>
+      </div>
+
+      <details id="paths-section" class="card">
+        <summary><strong>Paths &amp; Models</strong></summary>
+        <div class="paths-grid">
+          <label>
+            Work folder
+            <span class="path-pick">
+              <input id="opt-work" type="text" placeholder="Optional work folder…" />
+              <button id="btn-pick-work" type="button">Choose…</button>
+            </span>
+          </label>
+          <label>
+            Whisper model
+            <span class="path-pick">
+              <input id="opt-whisper" type="text" placeholder="ggml-large-v3-turbo.bin" />
+              <button id="btn-pick-whisper" type="button">Choose…</button>
+            </span>
+          </label>
+          <label>
+            Voice-activity model
+            <span class="path-pick">
+              <input id="opt-vad" type="text" placeholder="ggml-silero-v6.2.0.bin" />
+              <button id="btn-pick-vad" type="button">Choose…</button>
+            </span>
+          </label>
+          <label>
+            Ollama models folder
+            <span class="path-pick">
+              <input id="opt-ollama" type="text" placeholder="Optional Ollama folder…" />
+              <button id="btn-pick-ollama" type="button">Choose…</button>
+            </span>
+          </label>
+          <label>
+            Caption model
+            <input id="opt-caption" type="text" placeholder="qwen2.5vl:3b" />
+          </label>
+          <label>
+            Keep destination
+            <span class="path-pick">
+              <input id="opt-keep-dest" type="text" placeholder="Destination folder for Keep…" />
+              <button id="btn-pick-keep-dest" type="button">Choose…</button>
+            </span>
+          </label>
+        </div>
+      </details>
 
       <section id="doctor-panel" class="card hidden" aria-labelledby="doctor-heading">
         <div class="card-head">
@@ -38,7 +86,7 @@
 
       <section id="cut-bar" class="card hidden" aria-labelledby="cut-heading">
         <div class="card-head">
-          <h2 id="cut-heading">Cut Tape</h2>
+          <h2 id="cut-heading">Cut &amp; Workflows</h2>
           <div class="card-actions">
             <button id="btn-apply-edits" type="button" disabled>Save Plan Edits</button>
             <button id="btn-cut" type="button" class="primary">Cut</button>
@@ -76,6 +124,26 @@
             Audio bitrate
             <input id="bitrate-input" type="text" value="192k" />
           </label>
+          <label>
+            Clean clips
+            <select id="clean-mode-select">
+              <option value="off" selected>off</option>
+              <option value="video">video</option>
+              <option value="video+audio">video+audio</option>
+            </select>
+          </label>
+          <label class="checkbox-label">
+            <input id="cut-categorize-toggle" type="checkbox" />
+            Categorize after cut
+          </label>
+        </div>
+        <div class="stage-actions">
+          <button id="btn-clean-clips" type="button">Clean Clips</button>
+          <button id="btn-categorize-clips" type="button">Categorize Clips</button>
+          <button id="btn-replan-run" type="button">Replan</button>
+          <button id="btn-compare-video" type="button">Compare Video</button>
+          <button id="btn-compare-audio" type="button">Compare Audio</button>
+          <button id="btn-keep-outputs" type="button">Keep Outputs</button>
         </div>
       </section>
 
@@ -89,6 +157,8 @@
                 <th>Start</th>
                 <th>End</th>
                 <th>Duration</th>
+                <th>Trim Head (s)</th>
+                <th>Trim Tail (s)</th>
                 <th>Flags</th>
                 <th>First Stamp</th>
               </tr>
@@ -99,13 +169,25 @@
       </section>
 
       <section id="boundaries-section" class="card hidden" aria-labelledby="boundaries-heading">
-        <h2 id="boundaries-heading">Boundaries</h2>
+        <div class="card-head">
+          <h2 id="boundaries-heading">Boundaries</h2>
+          <div class="add-cut-row">
+            <input id="manual-cut-input" type="text" placeholder="Seconds or HH:MM:SS.mmm" />
+            <button id="btn-add-cut" type="button">Add Cut</button>
+          </div>
+        </div>
+        <div id="manual-cuts-list" class="manual-cuts"></div>
         <div id="boundaries-list" class="review-grid"></div>
       </section>
 
       <section id="rejected-section" class="card hidden" aria-labelledby="rejected-heading">
         <h2 id="rejected-heading">Rejected Candidates</h2>
         <div id="rejected-list" class="review-grid"></div>
+      </section>
+
+      <section id="dropped-section" class="card hidden" aria-labelledby="dropped-heading">
+        <h2 id="dropped-heading">Dropped Spans</h2>
+        <div id="dropped-list" class="review-grid"></div>
       </section>
     </main>
 

@@ -122,6 +122,21 @@ class RareCharacterTest(unittest.TestCase):
         self.assertIn("untrained characters: 2", log)
         self.assertIn("lines kept as tesseract read them: 4", log)
 
+    def test_purity_dropped_character_is_pinned_from_bootstrap_reads(self) -> None:
+        # Ten crops show "JUN 14 1997" and three visually identical crops are OCR'd as
+        # "JUN 16 1997". '6' has 3 labels (so untrained() is empty), yet k-means merges
+        # all 13 cells into one '4' cluster (10/13 = 77% >= CLUSTER_MIN_PURITY) and drops
+        # '6'. Pinning must still preserve those three bootstrap reads.
+        base = fx.render(["JUN 14 1997"])
+        crops = [base] * 13
+        times = [k / cs_clock.READ_FPS for k in range(len(crops))]
+        reads = ["JUN 14 1997"] * 10 + ["JUN 16 1997"] * 3
+        readings, log = cs_clock.read_crops(times, crops, fx.LEVEL, FakeOcr(reads))
+        self.assertEqual([r.day for r in readings[:10]], [date(1997, 6, 14)] * 10)
+        self.assertEqual([r.day for r in readings[10:]], [date(1997, 6, 16)] * 3)
+        self.assertIn("untrained characters: 1", log)
+        self.assertIn("lines kept as tesseract read them: 3", log)
+
 
 #: The characters a stamp is drawn in: one standing alone in a list would leak stamp text.
 _ALPHABET = cs_clock.OCR_WHITELIST.replace(" ", "")

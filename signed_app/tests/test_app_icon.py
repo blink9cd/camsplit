@@ -329,7 +329,7 @@ class PrebuiltIcnsTest(IconCase):
         with self.assertRaisesRegex(app_bundle.BuildFailed, "icns"):
             app_icon.build_icns(self.svg, self.out, run=_no_other_tool)
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_symlink_prebuilt_icns_raises_build_failed(self) -> None:
         target = self.svg.with_name("elsewhere.icns")
         target.write_bytes(b"icns-elsewhere")

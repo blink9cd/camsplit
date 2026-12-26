@@ -40,7 +40,8 @@ class WriteReadTest(StateCase):
         self.state.mkdir()
         dk_roles.write_roles(self.state, {"zeta": "/z/python", "alpha": "/a/python"})
         path = self.state / dk_roles.ROLES_FILE
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
         self.assertEqual(
             list(json.loads(path.read_text(encoding="utf-8"))), ["alpha", "zeta"]
         )

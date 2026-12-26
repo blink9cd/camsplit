@@ -90,6 +90,16 @@ rules above, and optionally:
 | `media` | The top-level `media`'s shape, below, for an action whose record names its before and after images at other paths (an undo's, say): this action's runs take theirs from this rule. |
 | `callouts` | 1 to 16 lines naming what a run left to review, each shown when one of its counts is high enough; see "Callouts" below. |
 | `scope` | `item` (the default) or `global`. A `global` action takes no dropped `{item}` (such as a library sweep, model setup, or doctor check): its `command` must not hold `{item}`, its `confirm` may hold no `{item_name}` field, it may not declare `offered_on`, `offer_when`, `pictures`, `media` or `callouts`, no other action's `offered_on` may name it, and `run` may not be `global`. It appears as a clickable button in the Dock app's toolbar and runs through the queue with `--mode enqueue-and-drain --action <name>` (no `--items`). |
+| `requires_setting` | On a `global` action only (`null` reads as `true`): when `false`, the action stays runnable even when a required tool setting is unset, moved, or `tool-settings.json` is unreadable (valid individual settings still pass through in `{settings}`). Omitted from the status document when `true`. |
+
+**Global-action structured records.** A `global` action may emit one single-line JSON
+marker on stdout, `dock-record: {"schema": 1, "title": "...", "summary": "...", "items": [...]}`,
+up to 512 KiB and 500 items. `dk_drain` validates the schema, status tokens (`ok`, `warn`,
+`fail`, `info`), character bounds, and allowlisted inline fix actions (`open-settings`,
+`reset-settings`, `run-global`, `open-secret`, `reveal`), writes it canonically to
+`<state>/records/<job_id>.json` (mode `0600`, folder `0700`, refusing symlinked `records/`),
+and records `record` and `record_base` on the history entry even on non-zero exit.
+`dk_history.forget` removes the matching saved record file when clearing the row.
 
 `offered_on`, `offer_when.field` with its causes, and each picture's and callout's action name other
 actions, so they are checked once every action is read: an action can name one written
@@ -325,7 +335,10 @@ number's a JSON number. A key no setting declares is ignored, so removing a sett
 fails a job. Each value is checked against its declaration: a choice it lists, a number
 in bounds (and whole when `integer`), a folder that is a full path to a folder that
 exists, a text value of one line that matches `pattern`, and a value present when
-`required`.
+`required`. When `tool-settings.json` is unreadable or corrupt, the Dock app surfaces an
+in-app **Reset Settings** recovery button (in Settings and on the status bar) that moves the
+entry aside with `rename` and writes empty defaults at mode `0600`; Python callers have
+`dk_settings_values.reset_values`.
 
 ## Secrets
 

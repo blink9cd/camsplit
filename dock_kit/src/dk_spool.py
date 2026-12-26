@@ -53,7 +53,8 @@ _REJECTED: Final = "rejected"
 _ID_TOKEN_BYTES: Final = 4
 _ITEM_KEY: Final = "item"
 _ACTION_KEY: Final = "action"
-_JOB_KEYS: Final = frozenset({_ITEM_KEY, _ACTION_KEY})
+_FILE_KEY: Final = "file"
+_JOB_KEYS: Final = frozenset({_ITEM_KEY, _ACTION_KEY, _FILE_KEY})
 
 
 class JobError(ValueError):
@@ -69,6 +70,8 @@ class Job:
     path: Path
     #: The manifest action to run; a job file without one is a run.
     action: str = RUN
+    #: Optional local file chosen for a `pick_file` action; None for normal jobs.
+    file: Path | None = None
 
     @property
     def item_text(self) -> str:
@@ -101,6 +104,7 @@ def enqueue(
     clock_ns: Callable[[], int],
     *,
     action: str = RUN,
+    file: Path | None = None,
 ) -> list[Job]:
     """Queue one job per item, in the order given, each for *action*; return the jobs.
 
@@ -116,6 +120,7 @@ def enqueue(
     if ACTION_NAME_PATTERN.match(action) is None:
         raise ValueError(f"not an action name: {action!r}")
     _make_layout(state)
+    resolved_file = None if file is None else _resolve_path(file, "file")
     jobs: list[Job] = []
     previous = -1
     for item in items:
@@ -124,8 +129,25 @@ def enqueue(
         if reading < 0 or stamp >= _CLOCK_LIMIT:
             raise ValueError(f"clock reading out of range for a job id: {reading}")
         previous = stamp
-        jobs.append(_write_job(state, stamp, item.resolve(), action))
+        jobs.append(
+            _write_job(
+                state,
+                stamp,
+                _resolve_path(item, "item"),
+                action,
+                file=resolved_file,
+            )
+        )
     return jobs
+
+
+def _resolve_path(path: Path, label: str) -> Path:
+    """Resolve *path* to an absolute path; convert symlink loops/OS errors to JobError."""
+    try:
+        return path.resolve()
+    except (OSError, RuntimeError) as error:
+        # Python 3.12 raises RuntimeError on symlink loops in Path.resolve().
+        raise JobError(f"{label} path could not be resolved: {error}") from error
 
 
 def enqueue_global(
@@ -144,16 +166,25 @@ def enqueue_global(
     return _write_job(state, reading, None, action)
 
 
-def _write_job(state: Path, stamp: int, item: Path | None, action: str) -> Job:
+def _write_job(
+    state: Path,
+    stamp: int,
+    item: Path | None,
+    action: str,
+    *,
+    file: Path | None = None,
+) -> Job:
     """Create the job file for *item* and *action*, whole, with the id *stamp* begins."""
     job_id = f"{stamp:020d}-{secrets.token_hex(_ID_TOKEN_BYTES)}"
     path = state / _PENDING / f"{job_id}{_JOB_SUFFIX}"
     document = {_ITEM_KEY: "" if item is None else str(item), _ACTION_KEY: action}
+    if file is not None:
+        document[_FILE_KEY] = str(file)
     data = json.dumps(document).encode("utf-8")
     if len(data) > MAX_JOB_BYTES:
         raise ValueError(f"the job would be larger than {MAX_JOB_BYTES} bytes")
     atomic_write.create_bytes(path, data, mode=PRIVATE_FILE_MODE)
-    return Job(job_id, item, path, action)
+    return Job(job_id, item, path, action, file=file)
 
 
 def remove_waiting(state: Path, job_id: str) -> bool:
@@ -293,19 +324,28 @@ def parse_job(path: Path, raw: bytes) -> Job:
         raise JobError("the job must be a JSON object")
     if _ITEM_KEY not in document or not document.keys() <= _JOB_KEYS:
         raise JobError(
-            "the job must hold item, and optionally action, and nothing else"
+            "the job must hold item, and optionally action and file, and nothing else"
         )
     action = document.get(_ACTION_KEY, RUN)
     # The name lands in history and a notification, so it is held to the manifest's
     # own rule here rather than trusted at any length or with any characters.
     if not isinstance(action, str) or ACTION_NAME_PATTERN.match(action) is None:
         raise JobError(f"action must be an action name ({ACTION_NAME_PATTERN.pattern})")
+    file_path = _file_path(document[_FILE_KEY]) if _FILE_KEY in document else None
     return Job(
         job_id,
         _item_path(document[_ITEM_KEY], allow_empty=_ACTION_KEY in document),
         path,
         action,
+        file=file_path,
     )
+
+
+def _file_path(value: object) -> Path:
+    """*value* as an absolute file path holding no NUL."""
+    if not isinstance(value, str) or "\x00" in value or not os.path.isabs(value):
+        raise JobError("file must be an absolute path")
+    return Path(value)
 
 
 def _item_path(value: object, *, allow_empty: bool = False) -> Path | None:

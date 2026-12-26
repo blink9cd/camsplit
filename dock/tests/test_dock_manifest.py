@@ -1,7 +1,7 @@
 """The manifest as the kit reads it: what a drop accepts, the icons, and the lines it reads.
 
-The manifest loads with the kit's own loader; its extensions are camsplit's own list; its
-icons are the approved drawings byte for byte; its summary, progress, and record rules
+The manifest loads with the kit's own loader; its extensions are camsplit's own list;
+its summary, progress, and record rules
 read the lines the job runner really prints (run on the fake camsplit); and a dropped
 folder of tapes runs through the kit's real queue as one job per tape, each refused when
 a stored setting fails its check.
@@ -49,14 +49,29 @@ def load() -> dk_manifest.Manifest:
 
 
 class ManifestTest(unittest.TestCase):
-    """The manifest loads, takes camsplit's tapes, and carries the approved icons."""
+    """The manifest loads and takes camsplit's tapes."""
 
     def test_it_loads_with_the_kit(self) -> None:
         manifest = load()
         self.assertEqual(manifest.name, "camsplit")
         self.assertEqual(
             list(manifest.actions),
-            ["run", "show", "report", "review", "doctor", "setup-models"],
+            [
+                "run",
+                "show",
+                "report",
+                "review",
+                "analyze",
+                "cut",
+                "clean",
+                "categorize",
+                "replan",
+                "compare",
+                "compare-audio",
+                "keep",
+                "doctor",
+                "setup-models",
+            ],
         )
         assert manifest.app is not None  # narrows: the manifest declares its app
         self.assertEqual(manifest.app.display_name, "Camsplit")
@@ -126,6 +141,9 @@ class LinesTest(dock_case.JobCase):
             texts,
             ["tape: 1 of 2", "tape: 2 of 2", "clips: 1 of 2", "clips: 2 of 2"],
         )
+        cut_reading = dk_stream.read_progress(spec, "cut: clip 1 of 2")
+        assert cut_reading is not None
+        self.assertEqual(cut_reading.text, "cut: 1 of 2")
 
     def test_the_record_rule_reads_the_record_line(self) -> None:
         out = self.job().out

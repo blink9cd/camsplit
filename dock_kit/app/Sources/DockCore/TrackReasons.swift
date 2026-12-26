@@ -11,7 +11,8 @@ public enum TrackReasons {
   /// past ``maxLines``, the last line reads `and <n> more`.
   public static func lines(track: JSONValue, outcome: String, spec: TracksSpec) -> [String] {
     var lines = spec.reasons.flatMap { source in
-      objects(at: track.value(at: source.path)).map { fill(source.text, from: $0) }
+      let target: JSONValue? = source.path.isEmpty ? track : track.value(at: source.path)
+      return objects(at: target).map { fill(source.text, from: $0) }
     }
     if let note = spec.notes[outcome] { lines.append(note) }
     return capped(lines)

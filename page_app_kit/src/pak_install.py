@@ -280,7 +280,9 @@ def _settings_text(
     return json.dumps(baked, indent=2, sort_keys=True) + "\n"
 
 
-def _confirm(host: Host, final: Path, manifest: Manifest) -> None:
+def _confirm(  # pragma: only-on posix
+    host: Host, final: Path, manifest: Manifest
+) -> None:
     """BuildFailed unless the installed bundle verifies and reads back its bundle id."""
     try:
         done = host.run(
@@ -301,7 +303,7 @@ def _confirm(host: Host, final: Path, manifest: Manifest) -> None:
         raise BuildFailed(f"the installed app at {final} does not read back its id")
 
 
-def _install(
+def _install(  # pragma: only-on posix
     manifest: Manifest,
     python: Path,
     identity: str,

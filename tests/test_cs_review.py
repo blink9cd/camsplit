@@ -185,6 +185,93 @@ class RebuildClipsTests(unittest.TestCase):
         self.assertEqual(parsed.clips, edited.clips)
         self.assertEqual(parsed.boundaries, edited.boundaries)
 
+    def test_editing_unrelated_boundary_does_not_resurrect_dropped_short_span(
+        self,
+    ) -> None:
+        base = _sample_plan()
+        plan = Plan(
+            tape=base.tape,
+            slug=base.slug,
+            stamp_box=base.stamp_box,
+            settings={"short_clip": 2.0},
+            boundaries=(
+                Boundary(10.0, 10.0, "cut", "high", "cut 1"),
+                Boundary(10.5, 10.5, "cut", "high", "cut 2"),
+                Boundary(30.0, 30.0, "cut", "high", "cut 3"),
+            ),
+            rejected=(),
+            clips=(
+                PlanClip(1, 0.0, 10.0, (), "2001-06-15T12:00:00", 0.0, 0.0),
+                PlanClip(2, 10.5, 30.0, (), "2001-06-15T12:05:00", 0.0, 0.0),
+                PlanClip(3, 30.0, 60.0, (), "2001-06-15T12:10:00", 0.0, 0.0),
+            ),
+            tool_version=base.tool_version,
+            dropped=(Dropped(10.0, 10.5, "0.5 s long, under --min-clip 1 s"),),
+        )
+        edited = cs_review.apply_boundary_edits(plan, delete_indices=[2])
+        self.assertEqual(
+            [(c.start, c.end) for c in edited.clips], [(0.0, 10.0), (10.5, 60.0)]
+        )
+        self.assertEqual(edited.dropped, plan.dropped)
+
+        # Edge-trimmed dropped span between two gaps must not be resurrected either.
+        trimmed_plan = Plan(
+            tape=base.tape,
+            slug=base.slug,
+            stamp_box=None,
+            settings={"short_clip": 2.0},
+            boundaries=(
+                Boundary(10.0, 12.0, "gap", "high", "gap 1"),
+                Boundary(13.0, 15.0, "gap", "high", "gap 2"),
+                Boundary(30.0, 30.0, "cut", "high", "cut 3"),
+            ),
+            rejected=(),
+            clips=(
+                PlanClip(1, 0.0, 10.0, (), None, 0.0, 0.0),
+                PlanClip(2, 15.0, 30.0, (), None, 0.0, 0.0),
+                PlanClip(3, 30.0, 60.0, (), None, 0.0, 0.0),
+            ),
+            tool_version=base.tool_version,
+            dropped=(Dropped(12.3, 12.8, "0.5 s long, under --min-clip 1 s"),),
+        )
+        edited_trimmed = cs_review.apply_boundary_edits(
+            trimmed_plan, delete_indices=[2]
+        )
+        self.assertEqual(
+            [(c.start, c.end) for c in edited_trimmed.clips],
+            [(0.0, 10.0), (15.0, 60.0)],
+        )
+
+    def test_out_of_range_promotions_expand_content_span(self) -> None:
+        base = _sample_plan()
+        plan = Plan(
+            tape=base.tape,
+            slug=base.slug,
+            stamp_box=None,
+            settings={"short_clip": 2.0},
+            boundaries=(),
+            rejected=(
+                Rejected(2.0, "at the tape's edge"),
+                Rejected(55.0, "at the tape's edge"),
+            ),
+            clips=(PlanClip(1, 5.0, 50.0, (), "2001-06-15T12:00:00", 0.0, 0.0),),
+            tool_version=base.tool_version,
+            dropped=(),
+        )
+        early = cs_review.apply_boundary_edits(plan, promote_indices=[0])
+        self.assertEqual(
+            [(c.start, c.end) for c in early.clips], [(0.0, 2.0), (2.0, 50.0)]
+        )
+        late = cs_review.apply_boundary_edits(plan, promote_indices=[1])
+        self.assertEqual(
+            [(c.start, c.end) for c in late.clips], [(5.0, 55.0), (55.0, 60.0)]
+        )
+        both = cs_review.apply_boundary_edits(plan, promote_indices=[0, 1])
+        self.assertEqual(
+            [(c.start, c.end) for c in both.clips],
+            [(0.0, 2.0), (2.0, 55.0), (55.0, 60.0)],
+        )
+
 
 class AtomicStateAndReportTests(unittest.TestCase):
     """Atomic plan.json writes, review state loading, and report refresh."""

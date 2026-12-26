@@ -249,3 +249,27 @@ private func notes(_ text: String, schema: Int = 1) throws -> [String] {
   #expect(TrackRecord.runNotes(record, spec: try changesFixture()) == ["a"])
   #expect(try notes(#"["a"]"#, schema: 2).isEmpty)
 }
+
+@Test func theRunsErrorsAreReadFromTheRecordsTopAndCapped() throws {
+  let text = try fixtureText("status-history.json").replacingOccurrences(
+    of: #""tracks": {"#,
+    with: #""tracks": {"run_errors": "step_errors", "#)
+  let spec = try #require(try StatusDecode.decode(json(text)).get().tracks)
+  #expect(spec.runErrorsField == "step_errors")
+
+  let record = try TrackRecord.document(
+    json(#"{"schema": 1, "step_errors": ["tags: disk full", "art: timeout"], "tracks": []}"#)
+  ).get()
+  #expect(TrackRecord.runErrors(record, spec: spec) == ["tags: disk full", "art: timeout"])
+  #expect(TrackRecord.runErrors(record, spec: try tracksFixture()).isEmpty)
+
+  let wrongSchema = try TrackRecord.document(
+    json(#"{"schema": 2, "step_errors": ["tags: disk full"], "tracks": []}"#)
+  ).get()
+  #expect(TrackRecord.runErrors(wrongSchema, spec: spec).isEmpty)
+
+  let many = try TrackRecord.document(
+    json(#"{"schema": 1, "step_errors": ["e1", "e2", "e3", "e4", "e5", "e6"], "tracks": []}"#)
+  ).get()
+  #expect(TrackRecord.runErrors(many, spec: spec) == ["e1", "e2", "e3", "e4", "and 2 more"])
+}

@@ -25,6 +25,15 @@ from cs_categorize_types import (
 
 #: Every label is padded to this many columns, so the values line up.
 LABEL_WIDTH = 13
+#: The six labels in record order; lines 1-3 are header, lines 4-6 are descriptions.
+_ALL_LABELS = (
+    "Clip:",
+    "Camera date:",
+    "Flags:",
+    "Title text:",
+    "Scene:",
+    "Transcript:",
+)
 #: The prefixes that mark machine-made text as such.
 TITLE_PREFIX = "[machine-read]"
 SPEECH_PREFIX = "[machine-generated, local Whisper]"
@@ -71,6 +80,48 @@ def one_line(text: str) -> str:
     return escape_controls(" ".join(text.split()))
 
 
+def _header_rows(
+    source: ClipSource, vote: DateVote, placement: Placement
+) -> tuple[tuple[str, str], ...]:
+    """Lines 1-3 of a clip's text record: Clip, Camera date, and Flags."""
+    return (
+        ("Clip:", _clip_value(source)),
+        ("Camera date:", _date_value(vote, placement.flags)),
+        ("Flags:", ", ".join(flag.value for flag in placement.flags) or "none"),
+    )
+
+
+def extract_description_lines(prior_txt: str) -> tuple[str, str, str] | None:
+    """Return lines 4-6 (`Title text:`, `Scene:`, `Transcript:`) of a valid 6-line record.
+
+    Returns None when *prior_txt* is not a well-formed six-line clip text record.
+    """
+    lines = prior_txt.splitlines()
+    if len(lines) != len(_ALL_LABELS):
+        return None
+    for line, label in zip(lines, _ALL_LABELS, strict=True):
+        if not line.startswith(f"{label:<{LABEL_WIDTH}}"):
+            return None
+    return (lines[3], lines[4], lines[5])
+
+
+def rewrite_header(
+    prior_txt: str, source: ClipSource, vote: DateVote, placement: Placement
+) -> str | None:
+    """Re-render lines 1-3 from *source*, *vote*, and *placement*, keeping lines 4-6.
+
+    Returns None when *prior_txt* does not parse as a valid six-line clip text record.
+    """
+    desc = extract_description_lines(prior_txt)
+    if desc is None:
+        return None
+    header = "".join(
+        f"{label:<{LABEL_WIDTH}}{value}\n"
+        for label, value in _header_rows(source, vote, placement)
+    )
+    return header + "".join(f"{line}\n" for line in desc)
+
+
 # fuzz-target
 def render(
     source: ClipSource,
@@ -82,9 +133,7 @@ def render(
 ) -> str:
     """The clip's whole text record, six labeled lines each ending in a newline."""
     rows = (
-        ("Clip:", _clip_value(source)),
-        ("Camera date:", _date_value(vote, placement.flags)),
-        ("Flags:", ", ".join(flag.value for flag in placement.flags) or "none"),
+        *_header_rows(source, vote, placement),
         ("Title text:", _title_value(title)),
         ("Scene:", _scene_value(scene)),
         ("Transcript:", _speech_value(transcript)),
@@ -112,6 +161,8 @@ def _date_value(vote: DateVote, flags: tuple[Flag, ...]) -> str:
         if vote.hhmm is None
         else f"{vote.day} {one_line(vote.hhmm)}"
     )
+    if vote.override:
+        return f"{when} (verified override)"
     return (
         f"{when} (camera clock, {vote.winners} of {vote.voters} readings agree,"
         f" {vote.share:.2f}; may be wrong)"

@@ -276,7 +276,6 @@ class BundleOptionsTest(BundleCase):
         self.assertIn("signed and verified", self.kit.out.getvalue())
 
 
-@unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
 class PortableBundleOptionsTest(BundleCase):
     """Entitlements, secure_timestamp, and homebrew-runtime.json handling."""
 
@@ -285,6 +284,7 @@ class PortableBundleOptionsTest(BundleCase):
         (sign,) = [call for call in self.kit.tools.calls if "--sign" in call]
         return sign
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
     def test_entitlements_and_secure_timestamp_forward_to_codesign(self) -> None:
         self.kit.write_identity()
         entitlements = self.kit.home / "entitlements.plist"
@@ -322,6 +322,7 @@ class PortableBundleOptionsTest(BundleCase):
             with self.subTest(bad=bad), self.assertRaises(mk_bundle.Refused):
                 mk_bundle.validate_notarize_profile(bad)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
     def test_homebrew_runtime_writes_sorted_ascii_json_resource(self) -> None:
         self.kit.write_identity()
         options = mk_bundle.BundleOptions(
@@ -354,6 +355,18 @@ class PortableBundleOptionsTest(BundleCase):
                 "tap": "example-owner/tap",
             },
         )
+
+    def test_homebrew_runtime_accepts_what_a_formula_ships(self) -> None:
+        runtime: dict[str, object] = {
+            "formula": "example-tool",
+            "python_rel": "libexec/venv/bin/python",
+            "script_rel": "libexec/menubar/menubar.py",
+            "scripts": {"helper": "libexec/helper/helper.py"},
+            "tap": "example-owner/tap",
+        }
+        self.assertEqual(mk_bundle.validate_homebrew_runtime(runtime), runtime)
+        del runtime["tap"], runtime["scripts"]
+        self.assertEqual(mk_bundle.validate_homebrew_runtime(runtime), runtime)
 
     def test_homebrew_runtime_rejects_invalid_metadata_before_building(self) -> None:
         bad_cases: list[Mapping[str, object]] = [
@@ -450,6 +463,7 @@ class PortableBundleOptionsTest(BundleCase):
                     self.build(options=options)
         self.assertEqual(self.kit.log, [])
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
     def test_homebrew_runtime_refuses_colliding_resource_name(self) -> None:
         def colliding(_host: object, scratch: Path) -> Mapping[str, Path]:
             other = scratch / mk_bundle.HOMEBREW_RUNTIME_RESOURCE

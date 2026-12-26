@@ -64,10 +64,11 @@ class JobActionTests(PlantCase):
 
     def test_an_item_only_file_lists_as_run(self) -> None:
         dk_spool.enqueue(self.state, [], counting_clock())
-        path = self.plant(f"{_JOB_ID}.json", b'{"item": "/a/b"}')
+        item = Path("/a/b").resolve()
+        path = self.plant(f"{_JOB_ID}.json", json.dumps({"item": str(item)}).encode())
         self.assertEqual(
             dk_spool.pending(self.state),
-            [dk_spool.Job(_JOB_ID, Path("/a/b"), path, dk_actions.RUN)],
+            [dk_spool.Job(_JOB_ID, item, path, dk_actions.RUN)],
         )
 
     def test_an_action_that_is_not_a_string_is_rejected(self) -> None:

@@ -63,13 +63,27 @@ public enum Prune {
   {
     let count = jobIDs.count
     let title = "Clear \(count) checked \(count == 1 ? "run" : "runs")?"
-    let losses = lostActions(status, clearing: Set(jobIDs))
-    guard !losses.items.isEmpty else { return ClearPrompt(title: title, message: nil) }
+    return ClearPrompt(title: title, message: lossMessage(status, clearing: Set(jobIDs)))
+  }
+
+  /// The confirmation before clearing one Done row, or nil when the id is invalid or unlisted.
+  public static func forgetPrompt(_ status: StatusDocument, jobID: String) -> ClearPrompt? {
+    guard JobID.isValid(jobID), let record = status.history.first(where: { $0.jobID == jobID })
+    else { return nil }
+    let label = Rows.title(ofItem: record.item, action: record.action, in: status.actions)
+    let title = "Clear \(label) from Done?"
+    return ClearPrompt(title: title, message: lossMessage(status, clearing: [jobID]))
+  }
+
+  /// Sentence naming items and actions lost when *jobIDs* are cleared, or nil when none.
+  private static func lossMessage(_ status: StatusDocument, clearing jobIDs: Set<String>)
+    -> String?
+  {
+    let losses = lostActions(status, clearing: jobIDs)
+    guard !losses.items.isEmpty else { return nil }
     let several = losses.items.count > 1
-    let message =
-      "\(DropRun.list(losses.items)) \(several ? "lose" : "loses") "
+    return "\(DropRun.list(losses.items)) \(several ? "lose" : "loses") "
       + "\(DropRun.list(losses.labels)) until \(several ? "they are" : "it is") dropped again."
-    return ClearPrompt(title: title, message: message)
   }
 
   /// The items whose newest run is among *jobIDs* and offers actions, newest first, and the

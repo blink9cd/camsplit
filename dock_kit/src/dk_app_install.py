@@ -106,7 +106,9 @@ __all__ = [
 ]
 
 
-def parse_pythons(values: Sequence[str], default: str) -> dict[str, str]:
+def parse_pythons(  # pragma: only-on posix
+    values: Sequence[str], default: str
+) -> dict[str, str]:
     """Each ``--python <role>=<path>`` value as a role and an absolute path.
 
     The default role (``""``, `{python}`) is *default* unless a value names it as
@@ -145,7 +147,9 @@ def check_pythons(manifest: Manifest, pythons: Mapping[str, str]) -> None:
         roles = ", ".join(repr(role) for role in unnamed)
         raise Refused(f"the manifest names no role {roles}; leave its --python out")
     for role, path in sorted(pythons.items()):
-        if not (os.path.isfile(path) and os.access(path, os.X_OK)):
+        if not (
+            os.path.isfile(path) and os.access(path, os.X_OK)
+        ):  # pragma: only-on posix
             raise Refused(
                 f"the interpreter for the role {role!r} is not an executable file: "
                 f"{path}"
@@ -157,7 +161,9 @@ def app_path(manifest: Manifest, home: Path) -> Path:
     return home / APPLICATIONS_DIRNAME / layout_for(manifest).app_name
 
 
-def _refuse_unless_ours(final: Path, layout: AppLayout) -> bool:
+def _refuse_unless_ours(  # pragma: only-on posix
+    final: Path, layout: AppLayout
+) -> bool:
     """Whether the kit's own bundle is at *final*; Refused for anything else there.
 
     A link is refused whatever it leads to, and so is a path whose link check cannot be
@@ -185,11 +191,11 @@ def _validate(
     refuse_linked_worktree(host)
     check_pythons(manifest, pythons)
     identity = app_bundle.read_identity(host, signing_config)
-    _refuse_unless_ours(app_path(manifest, host.home), layout)
-    return layout, identity
+    _refuse_unless_ours(app_path(manifest, host.home), layout)  # pragma: only-on posix
+    return layout, identity  # pragma: only-on posix
 
 
-def _stage(
+def _stage(  # pragma: only-on posix
     host: Host,
     manifest: Manifest,
     staging: Path,
@@ -201,7 +207,7 @@ def _stage(
     return stage_bundle(host, manifest, staging, scratch, settings_data, identity)
 
 
-def _place(host: Host, staged: Path, final: Path) -> None:
+def _place(host: Host, staged: Path, final: Path) -> None:  # pragma: only-on posix
     """Swap *staged* in as *final* in one step, register it, and clear the staging folder.
 
     After an upgrade the staging folder holds the old bundle; a failure to remove it is
@@ -224,7 +230,9 @@ def _place(host: Host, staged: Path, final: Path) -> None:
         )
 
 
-def _confirm(host: Host, final: Path, layout: AppLayout) -> None:
+def _confirm(
+    host: Host, final: Path, layout: AppLayout
+) -> None:  # pragma: only-on posix
     """BuildFailed unless the installed bundle verifies and reads back its bundle id."""
     try:
         done = host.run(
@@ -245,7 +253,7 @@ def _confirm(host: Host, final: Path, layout: AppLayout) -> None:
         raise BuildFailed(f"the installed app at {final} does not read back its id")
 
 
-def _record(
+def _record(  # pragma: only-on posix
     state: Path, final: Path, manifest: Manifest, pythons: Mapping[str, str]
 ) -> None:
     """Write ``app.json`` and ``roles.json``, each atomically and private."""
@@ -279,10 +287,10 @@ def install_app(
     removed (`_remove_renamed`), since it holds the same bundle id and scheme.
     """
     layout, identity = _validate(manifest, pythons, signing_config, host)
-    state = dk_spool.state_dir(manifest.name, host.home)
-    final = app_path(manifest, host.home)
-    recorded = dk_handoff.recorded_bundle(state)
-    try:
+    state = dk_spool.state_dir(manifest.name, host.home)  # pragma: only-on posix
+    final = app_path(manifest, host.home)  # pragma: only-on posix
+    recorded = dk_handoff.recorded_bundle(state)  # pragma: only-on posix
+    try:  # pragma: only-on posix
         make_private(state)
         sweep_stale_work(state, host.pid, host.err)
         dk_app_scratch.remove_old_cache(state, host.err)
@@ -308,12 +316,14 @@ def install_app(
         # bundle and the next install tries again.
         _remove_renamed(host, state, recorded, final, layout)
         _record(state, final, manifest, pythons)
-    except OSError as error:
+    except OSError as error:  # pragma: only-on posix
         raise BuildFailed(f"install failed: {type(error).__name__}: {error}") from None
-    return final
+    return final  # pragma: only-on posix
 
 
-def uninstall_app(manifest: Manifest, host: Host) -> list[Path]:
+def uninstall_app(  # pragma: only-on posix
+    manifest: Manifest, host: Host
+) -> list[Path]:
     """Remove *manifest*'s app when it is the kit's own; the bundles removed.
 
     The bundle ``app.json`` records goes too when it is the app under an earlier
@@ -340,7 +350,7 @@ def uninstall_app(manifest: Manifest, host: Host) -> list[Path]:
     return removed
 
 
-def _remove_renamed(
+def _remove_renamed(  # pragma: only-on posix
     host: Host, state: Path, recorded: Path | None, final: Path, layout: AppLayout
 ) -> Path | None:
     """Remove *recorded*, the app under an earlier name, when it is safe; it, or None.
@@ -363,7 +373,7 @@ def _remove_renamed(
     return recorded
 
 
-def _same_folder(first: Path, second: Path) -> bool:
+def _same_folder(first: Path, second: Path) -> bool:  # pragma: only-on posix
     """Whether *first* and *second* are one folder on disk (a change of case alone)."""
     try:
         return os.path.samestat(os.lstat(first), os.lstat(second))
@@ -371,7 +381,9 @@ def _same_folder(first: Path, second: Path) -> bool:
         return False
 
 
-def _remove_bundle(host: Host, state: Path, final: Path) -> None:
+def _remove_bundle(
+    host: Host, state: Path, final: Path
+) -> None:  # pragma: only-on posix
     """Unregister *final*, move it aside into the state folder in one step, delete it.
 
     Moved first, so a failed delete never leaves half a bundle in Applications; what is
@@ -379,7 +391,7 @@ def _remove_bundle(host: Host, state: Path, final: Path) -> None:
     """
     app_location.unregister(host, final)
     aside = state / f".old-{host.pid}-{final.name}"
-    try:
+    try:  # pragma: only-on posix
         make_private(state)
         os.rename(final, aside)
     except OSError as error:
@@ -396,7 +408,7 @@ def _remove_bundle(host: Host, state: Path, final: Path) -> None:
         )
 
 
-def run_install(
+def run_install(  # pragma: only-on posix
     manifest: Manifest,
     entry: Path,
     python_values: Sequence[str],
@@ -425,7 +437,7 @@ def run_install(
     return EXIT_DONE
 
 
-def run_uninstall(manifest: Manifest, host: Host) -> int:
+def run_uninstall(manifest: Manifest, host: Host) -> int:  # pragma: only-on posix
     """``--mode uninstall-app``: remove the app when it is the kit's own."""
     try:
         removed = uninstall_app(manifest, host)

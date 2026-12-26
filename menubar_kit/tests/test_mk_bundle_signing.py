@@ -20,7 +20,6 @@ import mk_bundle  # noqa: E402 - on sys.path once _mk_fixtures is imported
 _POSIX_BUILD = "building a macOS .app bundle requires POSIX private folders"
 
 
-@unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
 class NamedSigningConfigTest(unittest.TestCase):
     """`signing_config` names the file the identity is read from, for this build only."""
 
@@ -54,10 +53,12 @@ class NamedSigningConfigTest(unittest.TestCase):
         (sign,) = [call for call in self.kit.tools.calls if "--sign" in call]
         self.assertEqual(sign[sign.index("--sign") + 1], self.RELEASE)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
     def test_an_absolute_path_replaces_the_default_setting(self) -> None:
         self.assertEqual(self.named_build(str(self.write_release())), 0)
         self.assert_signed_with_release()
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_BUILD)
     def test_a_leading_tilde_is_the_hosts_home(self) -> None:
         relative = self.write_release().relative_to(self.kit.home)
         self.assertEqual(self.named_build(f"~/{relative.as_posix()}"), 0)
@@ -65,8 +66,12 @@ class NamedSigningConfigTest(unittest.TestCase):
 
     def test_a_named_file_that_is_absent_is_refused_not_signed_ad_hoc(self) -> None:
         self.kit.write_identity()
-        with self.assertRaisesRegex(mk_bundle.Refused, "no signing identity is set"):
-            self.named_build(str(self.kit.home / "absent.toml"))
+        for named in (str(self.kit.home / "absent.toml"), "~/absent.toml"):
+            with (
+                self.subTest(named=named),
+                self.assertRaisesRegex(mk_bundle.Refused, "no signing identity is set"),
+            ):
+                self.named_build(named)
         self.assertFalse(self.out_dir.exists())
 
     def test_a_named_file_needs_a_signed_build(self) -> None:

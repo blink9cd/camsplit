@@ -48,6 +48,10 @@ BYTES_PER_SAMPLE = 4
 CHUNK_BYTES = HOP * BYTES_PER_SAMPLE
 #: Timeout for each short segment decode, in seconds.
 SEGMENT_TIMEOUT_S = 30.0
+#: Maximum unique candidate timestamps decoded per tape to bound ffmpeg invocations.
+#: Trade-off: if a tape yields more than MAX_CANDIDATES unique timestamps, only the
+#: earliest MAX_CANDIDATES are measured and later candidates keep NaN audio steps.
+MAX_CANDIDATES = 256
 
 
 def _stft_log_bands(samples: npt.NDArray[np.float32]) -> npt.NDArray[np.float64]:
@@ -149,7 +153,7 @@ def measure_audio_steps(
     if not has_audio or frames is None or not cuts:
         return None
     series = [math.nan] * len(frames.scores)
-    for t in sorted({c.t for c in cuts}):
+    for t in sorted({c.t for c in cuts})[:MAX_CANDIDATES]:
         step = audio_step_at(path, t, duration)
         lo = bisect_left(frames.seconds, t)
         hi = bisect_right(frames.seconds, t)

@@ -2,8 +2,9 @@
 """Backend CLI for Camsplit Review's PageAppLive actions.
 
 Reads one JSON request file (capped at 64 KiB, refusing symlinks), dispatches the named
-action (``load-run``, ``update-plan``, ``cut-plan``, ``doctor``, or ``setup-models``),
-and prints one schema-1 JSON reply envelope (``{schema, exit, report, warnings, result}``)
+action (``load-run``, ``update-plan``, ``cut-plan``, ``clean-clips``,
+``categorize-clips``, ``replan-run``, ``compare-clip``, ``keep-outputs``, ``doctor``,
+or ``setup-models``), and prints one schema-1 JSON reply envelope (``{schema, exit, report, warnings, result}``)
 to stdout.
 """
 
@@ -64,6 +65,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _read_request(path: Path) -> dict[str, object]:
     """Read and parse a regular non-symlinked JSON object file up to MAX_REQUEST_BYTES."""
+    if path.is_symlink():
+        raise csa_actions.BadRequest("cannot open request file: symbolic link refused")
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)

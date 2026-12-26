@@ -15,9 +15,11 @@ from __future__ import annotations
 import csv
 import io
 import math
+import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Final
 
 import cs_cut
 import cs_names
@@ -41,6 +43,8 @@ MAX_SPAN_S = 7 * 24 * 3600
 _QUOTE_CHARS = 20
 #: The separator between a file cell's folder and its name, as cut writes it.
 _CELL_SEPARATOR = "/"
+#: Matches `run-01`, `run-02`, ... folders under a tape's work directory.
+_RUN_RE: Final = re.compile(r"^run-(\d+)$")
 
 
 @dataclass(frozen=True)
@@ -62,7 +66,7 @@ def safe_name(cell: str) -> str:
     return cell
 
 
-def _uninert(cell: str) -> str:
+def uninert(cell: str) -> str:
     """`cell` as it was before cs_cut.inert_cell quoted a formula's lead."""
     prefix = cs_cut.INERT_PREFIX
     if cell.startswith(prefix) and cell[len(prefix) :].startswith(cs_cut.FORMULA_LEADS):
@@ -92,7 +96,7 @@ def _row(cells: Sequence[str]) -> SplitsRow:
     if len(cells) != len(cs_cut.SPLITS_COLUMNS):
         expected = len(cs_cut.SPLITS_COLUMNS)
         raise InputError(f"expected {expected} cells, found {len(cells)}")
-    named = dict(zip(cs_cut.SPLITS_COLUMNS, map(_uninert, cells), strict=True))
+    named = dict(zip(cs_cut.SPLITS_COLUMNS, map(uninert, cells), strict=True))
     index = _number(named, "index", int)
     start, end = _number(named, "start", float), _number(named, "end", float)
     if not 1 <= index <= MAX_INDEX:
@@ -133,11 +137,17 @@ def parse_splits(text: str) -> tuple[SplitsRow, ...]:
     return tuple(rows)
 
 
+#: Maximum splits CSV byte size read from disk (4 MiB).
+MAX_SPLITS_BYTES: Final = 4 * 1024 * 1024
+
+
 def read_splits(path: Path) -> tuple[SplitsRow, ...]:
     """The rows of the splits file at `path`; InputError naming it when unreadable or bad."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        text = cs_plan.read_regular_bytes(path, max_bytes=MAX_SPLITS_BYTES).decode(
+            "utf-8"
+        )
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         text = cs_names.error_text(exc)
         raise InputError(f"cannot read splits file {path}: {text}") from exc
     try:
@@ -258,19 +268,49 @@ def _sources(
     return tuple(sorted(clips, key=lambda clip: clip.start)), unmatched
 
 
+def _latest_signals(run_dir: Path) -> Path:
+    """Highest-numbered sibling `run-NN/signals.json`, or `run_dir / signals.json`."""
+    default = run_dir / SIGNALS_NAME
+    own = _RUN_RE.match(run_dir.name)
+    if own is None or not run_dir.parent.is_dir():
+        return default
+    best_num = int(own.group(1))
+    best_path = default
+    for entry in run_dir.parent.iterdir():
+        match = _RUN_RE.match(entry.name)
+        if match is None or entry.is_symlink() or not entry.is_dir():
+            continue
+        num = int(match.group(1))
+        candidate = entry / SIGNALS_NAME
+        if num > best_num and not candidate.is_symlink() and candidate.is_file():
+            best_num = num
+            best_path = candidate
+    return best_path
+
+
 def load_tape_inputs(
-    clips_dir: Path, *, plan: Path | None, splits: Path | None
+    clips_dir: Path,
+    *,
+    plan: Path | None,
+    splits: Path | None,
+    use_latest_signals: bool = False,
 ) -> TapeInputs:
     """Everything categorize reads for `clips_dir`; InputError or UsageError naming why not.
 
-    `plan` and `splits` are the command line's choices, or None to find them.
+    `plan` and `splits` are the command line's choices, or None to find them. When
+    `use_latest_signals` is True, the highest-numbered sibling `run-NN/signals.json`
+    beside the plan's run folder is used when one exists.
     """
     # Resolved first, so "." has a real parent and a real name to match splits cells by.
     clips_dir = clips_dir.resolve()
     plan_path = plan.resolve() if plan is not None else clips_dir.parent / PLAN_NAME
     splits = splits.resolve() if splits is not None else None
-    signals_path = plan_path.parent / SIGNALS_NAME
     _require(plan_path, "plan (pass --plan to name one)")
+    signals_path = (
+        _latest_signals(plan_path.parent)
+        if use_latest_signals
+        else plan_path.parent / SIGNALS_NAME
+    )
     _require(signals_path, "signals file beside the plan")
     loaded = cs_plan.load_plan(plan_path)
     saved = cs_signals.load_signals(signals_path)

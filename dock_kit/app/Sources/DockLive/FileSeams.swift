@@ -175,6 +175,39 @@ enum ToolSettingsStore {
     try StateFile.write(encoded, to: path, mode: fileMode)
   }
 
+  /// Move any existing entry at *path* (file, symlink, or directory) aside to a sibling
+  /// backup name and write empty defaults atomically at mode `0600`.
+  ///
+  /// Uses `rename(2)` so symbolic links are moved aside rather than followed. Returns the
+  /// backup path when an entry was moved aside, or nil when nothing stood at *path*.
+  static func moveAsideAndReset(
+    path: String, declared specs: [SettingSpec], stamp: String? = nil
+  ) throws -> String? {
+    var info = stat()
+    var backupPath: String?
+    if lstat(path, &info) == 0 {
+      let folder = (path as NSString).deletingLastPathComponent
+      let name = (path as NSString).lastPathComponent
+      let stampText = stamp ?? backupStamp()
+      let suffix = String(UUID().uuidString.prefix(8)).lowercased()
+      let candidate = (folder as NSString).appendingPathComponent(
+        ToolSettingsFile.backupFileName(fileName: name, stamp: stampText, suffix: suffix))
+      guard rename(path, candidate) == 0 else {
+        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+      }
+      backupPath = candidate
+    }
+    try write([:], declared: specs, to: path)
+    return backupPath
+  }
+
+  /// Compact UTC timestamp for corrupt settings backup names.
+  private static func backupStamp() -> String {
+    let formatter = ISO8601DateFormatter()
+    formatter.formatOptions = [.withYear, .withMonth, .withDay, .withTime, .withTimeZone]
+    return formatter.string(from: .now)
+  }
+
   /// The file's mode: the manifest's doc promises the values file is private.
   static let fileMode = 0o600
 }

@@ -97,21 +97,37 @@ extension RunDetail {
   /// left out. The enabled ones are exactly ``intents``, less the pictured actions, and the
   /// run-again button.
   public var buttons: [PaneButton] {
-    let reveal = PaneButton(
+    [revealButton] + [againButton].compactMap(\.self)
+      + fixedItemActions.map(button(for:)) + [stopButton, removeButton]
+  }
+
+  /// Show in Finder, disabled on global rows which have no dropped item.
+  var revealButton: PaneButton {
+    PaneButton(
       intent: .reveal, title: PaneButton.revealTitle, symbol: PaneButton.revealSymbol,
       disabledReason: item.isEmpty ? PaneReason.noItemToReveal : nil)
+  }
+
+  /// Non-pictured item actions other than `run`, in manifest order.
+  var fixedItemActions: [ActionInfo] {
     let pictured = Pictures.pictured(actions)
-    let fixed = actions.filter {
+    return actions.filter {
       $0.name != ActionInfo.run && !$0.isGlobal && !pictured.contains($0.name)
     }
-    let actionButtons = fixed.map(button(for:))
-    let stop = PaneButton(
+  }
+
+  /// Stop the running job, or disabled when the row is not running.
+  var stopButton: PaneButton {
+    PaneButton(
       intent: .perform(.stop(jobID: row.id, graceSeconds: graceSeconds)), title: "Stop",
       symbol: PaneButton.stopSymbol, disabledReason: row.canStop ? nil : PaneReason.nothingToStop)
-    let remove = PaneButton(
+  }
+
+  /// Remove a waiting job, or disabled when the row is not waiting.
+  var removeButton: PaneButton {
+    PaneButton(
       intent: .perform(.remove(jobID: row.id)), title: "Remove", symbol: PaneButton.removeSymbol,
       disabledReason: row.canRemove ? nil : PaneReason.onlyWaiting)
-    return [reveal] + [againButton].compactMap(\.self) + actionButtons + [stop, remove]
   }
 
   /// The button that runs this item again, just as dropping it does, or nil when the
@@ -163,7 +179,7 @@ extension RunDetail {
       return PaneReason.onlyOn(labels(of: action.offeredOn))
     }
     if !Offer.offers(action, after: record) { return Offer.grayedReason(action, after: record) }
-    if record.record == nil { return PaneReason.changedNothing }
+    if record.record == nil && !action.offerWithoutRecord { return PaneReason.changedNothing }
     return itemCleared ? PaneReason.cleared(row.title, again: run?.againLabel) : nil
   }
 

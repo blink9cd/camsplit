@@ -18,6 +18,18 @@ struct RunList: View {
       List(selection: doneSelection) {
         section("Done", rows: model.doneRows)
       }
+      if let restoreLabel = model.restoreHistoryLabel {
+        HStack {
+          Button(restoreLabel) { model.togglePriorHistory() }
+            .buttonStyle(.borderless)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .accessibilityIdentifier("history.restore-toggle")
+          Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+      }
       if let notice = model.settingNotice {
         SettingNoticeView(model: model, notice: notice)
       }
@@ -59,10 +71,27 @@ struct RunList: View {
               RowThumbnail(model: model, item: item)
             }
             rowText(row)
+            Spacer(minLength: 4)
+            let canClear = JobID.isValid(row.id)
+            Button {
+              model.askForgetRow(row.id)
+            } label: {
+              Image(systemName: "xmark.circle")
+            }
+            .buttonStyle(.borderless)
+            .foregroundStyle(.secondary)
+            .disabled(!canClear)
+            .help("Clear from Done list")
+            .accessibilityLabel("Clear \(row.title)")
+            .accessibilityIdentifier("done.clear.\(row.id)")
           }
           // Inside the row, so the selection highlight and the click area cover it.
           .padding(.vertical, Self.rowPadding)
           .pinsOnClick(row.id, model: model)
+          .contextMenu {
+            Button("Clear") { model.askForgetRow(row.id) }
+              .disabled(!JobID.isValid(row.id))
+          }
           .tag(row.id)
           // A thin full-width line between rows, the Mail and Finder list look.
           .listRowSeparator(.visible)

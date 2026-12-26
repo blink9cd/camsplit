@@ -296,4 +296,64 @@ final class HomebrewRuntimeResolveTests: XCTestCase {
     )
     XCTAssertEqual(fromBundled, .success("bundled"))
   }
+
+  func testChildPathAppendsMissingHomebrewBinsWithoutShadowingSystemBins() {
+    // Finder/Spotlight launches provide only system directories; Homebrew bins are appended so
+    // non-system tools resolve without letting user-writable bins shadow /usr/bin or /bin.
+    XCTAssertEqual(
+      HomebrewRuntime.childPath(inherited: "/usr/bin:/bin:/usr/sbin:/sbin"),
+      "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
+
+    // Missing or colon-only PATH falls back to defaultSystemPath ahead of Homebrew bins.
+    XCTAssertEqual(
+      HomebrewRuntime.childPath(inherited: nil),
+      "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
+    XCTAssertEqual(
+      HomebrewRuntime.childPath(inherited: ":::"),
+      "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
+
+    // LaunchAgent or shell PATH that already includes Homebrew preserves original order and
+    // drops empty segments and duplicates.
+    XCTAssertEqual(
+      HomebrewRuntime.childPath(
+        inherited: "/opt/homebrew/bin::/usr/local/bin:/usr/bin:/opt/homebrew/bin:/bin"),
+      "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+
+    // Partial Homebrew PATH appends only the missing prefix without reordering existing ones,
+    // splits on raw ':' scalars, and drops relative, whitespace, and control-character segments.
+    let messyPath =
+      ".:./bin: :/opt/homebrew/bin:/bad\0dir:/bad\ndir:/bad\u{7F}dir:/usr/bin:\u{0301}/bin"
+    XCTAssertEqual(
+      HomebrewRuntime.childPath(inherited: messyPath),
+      "/opt/homebrew/bin:/usr/bin:/usr/local/bin")
+    XCTAssertEqual(
+      HomebrewRuntime.childPath(inherited: ".: ./rel"),
+      "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin")
+  }
+
+  func testChildEnvironmentAugmentsPathAndDropsMalformedEntries() {
+    let env = HomebrewRuntime.childEnvironment(from: [
+      "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+      "CUSTOM": "value",
+      "": "empty-key",
+      "BAD=KEY": "equals-in-key",
+      "COMB=\u{0338}KEY": "combining-equals-in-key",
+      "NUL\0KEY": "nul-in-key",
+      "NUL_VAL": "before\0after",
+    ])
+    XCTAssertEqual(
+      env,
+      [
+        "CUSTOM=value",
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+      ])
+
+    let withoutPath = HomebrewRuntime.childEnvironment(from: ["HOME": "/var/empty"])
+    XCTAssertEqual(
+      withoutPath,
+      [
+        "HOME=/var/empty",
+        "PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin",
+      ])
+  }
 }

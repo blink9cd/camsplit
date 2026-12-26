@@ -8,6 +8,7 @@ cs_ollama_api.generate, so no test reaches a server.
 from __future__ import annotations
 
 import math
+import os
 import sys
 import unicodedata
 import unittest
@@ -44,7 +45,7 @@ sys.exit(1)
 BOX = (480, 400, 200, 60)
 MODEL = "qwen2.5vl:3b"
 #: A models folder outside both the home and the temporary folder, as on a memory card.
-CARD_MODELS = Path("/Volumes/camsplit-test-card/models/ollama")
+CARD_MODELS = Path(os.path.abspath("/Volumes/camsplit-test-card/models/ollama"))
 #: The start of Ollama's error answer, which a caption's reason keeps.
 REFUSED = 'Ollama answered /api/generate with HTTP 500: {"error": "open '
 #: Any text, lone surrogates included, which st.text() leaves out by default.
@@ -220,7 +221,10 @@ class DescribeTests(FakeToolsCase):
         self._fake("ffmpeg", FFMPEG_FAILS)
         scene = self.describe()
         self.assertEqual(scene.status, "failed")
-        self.assertTrue(scene.detail.startswith("ffmpeg exited 1"), scene.detail)
+        ffmpeg_name = fake_tool_path(self.bin, "ffmpeg").name
+        self.assertTrue(
+            scene.detail.startswith(f"{ffmpeg_name} exited 1"), scene.detail
+        )
         self.assertIn("family_clip01.mp4", scene.detail)
         self.assertNotIn(str(self.tmp), scene.detail)
         self.generate.assert_not_called()
@@ -266,14 +270,16 @@ class DescribeErrorTextTests(FakeToolsCase):
     def test_a_models_folder_off_home_and_tmp_is_cut_from_the_reason(self) -> None:
         detail = self.detail(CARD_MODELS, (CARD_MODELS, CARD_MODELS.resolve()))
         self.assertNotIn(str(CARD_MODELS), detail)
-        self.assertEqual(detail, f'{REFUSED}blobs/sha256-ab: no such file"}}')
+        blob = str(Path("blobs") / "sha256-ab").replace("\\", "\\\\")
+        self.assertEqual(detail, f'{REFUSED}{blob}: no such file"}}')
 
     def test_a_linked_models_folder_is_cut_as_resolved_too(self) -> None:
         link = self.tmp / "models"
         link.symlink_to(CARD_MODELS, target_is_directory=True)
         detail = self.detail(CARD_MODELS, (link, link.resolve()))
         self.assertNotIn(str(CARD_MODELS), detail)
-        self.assertEqual(detail, f'{REFUSED}blobs/sha256-ab: no such file"}}')
+        blob = str(Path("blobs") / "sha256-ab").replace("\\", "\\\\")
+        self.assertEqual(detail, f'{REFUSED}{blob}: no such file"}}')
 
 
 if __name__ == "__main__":

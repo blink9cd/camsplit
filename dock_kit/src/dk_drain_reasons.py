@@ -15,6 +15,7 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import dk_spool
 from dk_manifest import Manifest, accepts_item
 
 
@@ -45,6 +46,45 @@ def refusal_reason(manifest: Manifest, item: Path) -> str | None:
     if manifest.accepts.folders:
         return f"this tool takes folders or {kinds} files"
     return f"this tool takes {kinds} files"
+
+
+def _is_strictly_inside(path: Path, folder: Path) -> bool:
+    """Whether *path* resolves to an entry strictly inside *folder*."""
+    try:
+        resolved_folder = folder.resolve()
+        resolved_path = path.resolve()
+    except (OSError, RuntimeError):
+        # Python 3.12 raises RuntimeError on symlink loops in Path.resolve().
+        return False
+    return resolved_path != resolved_folder and resolved_path.is_relative_to(
+        resolved_folder
+    )
+
+
+def job_refusal(manifest: Manifest, job: dk_spool.Job) -> str | None:
+    """Why *job* is refused before running its action, or None when it may run."""
+    item, name = job.item, job.action
+    action = manifest.actions.get(name)
+    if action is None:
+        return f"no action {name}"
+    if action.is_global:
+        if item is not None:
+            return "global action takes no item"
+        if job.file is not None:
+            return f"{name} takes no file"
+        return None
+    if item is None:
+        return f"{name} needs an item"
+    reason = refusal_reason(manifest, item)
+    if reason is not None:
+        return reason
+    if action.pick_file is None:
+        return f"{name} takes no file" if job.file is not None else None
+    if job.file is None:
+        return f"{name} needs a file"
+    if action.pick_file.in_item and not _is_strictly_inside(job.file, item):
+        return f"{name} file must be inside {item.name}"
+    return None
 
 
 def write_through(text: str | bytes | None) -> None:

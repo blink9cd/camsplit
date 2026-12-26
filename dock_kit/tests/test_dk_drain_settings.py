@@ -88,13 +88,12 @@ class JobSettingsTest(StateCase):
 
     def test_the_folder_check_is_the_one_given(self) -> None:
         manifest = self.manifest(settings_phase2(FOLDER))
-        dk_settings_values.write_values(self.state, {"work": "/no/such/folder"})
+        missing = str(Path("/no/such/folder").resolve())
+        dk_settings_values.write_values(self.state, {"work": missing})
         job = dk_drain_settings.job_settings(
             manifest, "run", self.state, is_folder=lambda path: True
         )
-        self.assertEqual(
-            job, dk_drain_settings.JobSettings(("--work", "/no/such/folder"), None)
-        )
+        self.assertEqual(job, dk_drain_settings.JobSettings(("--work", missing), None))
 
     def test_a_failing_value_is_the_reason(self) -> None:
         manifest = self.manifest(settings_phase2(FOLDER))

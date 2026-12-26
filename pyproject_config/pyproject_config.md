@@ -100,8 +100,9 @@ name, so that boundary is the contract, not an apology for it.
 | Name | Purpose |
 | --- | --- |
 | `read_path_lists(start, *, table, keys, is_file, read_text, stop=None, allow_outside_base=False)` | Every requested key from `[tool.<table>]` in the nearest pyproject above `start`, resolved. Absent keys come back as `[]`, so a caller can index the result directly. Absolute entries are rejected, and entries escaping the pyproject directory are rejected unless `allow_outside_base=True` |
-| `read_tool_table(start, *, table, is_file, read_text)` | The same walk, raw: `(pyproject, table)` for the nearest pyproject above `start`, or `None` when there is none. For a consumer whose keys are not path lists |
-| `nearest(start, *, is_file)` | Which `pyproject.toml` answers for `start`, without reading it: the walk with the parse taken off, so a consumer can tell one source from another by identity |
+| `read_path_lists_if_present(start, *, table, keys, is_file, read_text, stop=None, allow_outside_base=False)` | Like `read_path_lists`, returning `None` when no `pyproject.toml` is found or `[tool.<table>]` is absent, so a caller walking a `chain()` can skip files without its table |
+| `read_tool_table(start, *, table, is_file, read_text, stop=None)` | The same walk, raw: `(pyproject, table)` for the nearest pyproject above `start`, or `None` when there is none. For a consumer whose keys are not path lists |
+| `nearest(start, *, is_file, stop=None)` | Which `pyproject.toml` answers for `start`, without reading it: the walk with the parse taken off, so a consumer can tell one source from another by identity. When `stop` is given, bounds the walk at `stop`; otherwise, with `default_is_file`, stops before POSIX world-writable ancestors and after the enclosing git checkout root |
 | `chain(start, *, stop, is_file)` | Every `pyproject.toml` from `start` up to and including `stop`, nearest first, for config that **accumulates** down a tree rather than being answered by one file. A `start` outside `stop` yields `()`: the bound keeps anything above the checkout from changing a verdict, and what to do about a subject reached from outside it is the caller's policy |
 | `is_under(path, roots)` | Is `path` one of `roots`, or beneath one? The subtree rule behind every exclude list |
 | `dead_paths(configured, prospective, *, exists)` | Split entries that no longer resolve into `(gating, absent)` |
@@ -129,6 +130,7 @@ only the first arrives as the parser's own decode error:
 | bytes that are not UTF-8 | `UnicodeDecodeError` | `ConfigError` |
 | a directory, or a file that cannot be read, at the path | `OSError` | `ConfigError`, quoting the error's own text and never its absolute path |
 | a document nested too deeply to parse (arrays, inline tables, a dotted key) | `RecursionError` | `ConfigError`: "it nests deeper than the parser can follow" |
+| a `[tool]` or `[tool.<table>]` entry that is not a table | none: the validator refuses it | `ConfigError` naming the malformed table and the file |
 | a path-list key that is not a list of strings | none: the validator refuses it | `ConfigError` naming the table, the key, and the file |
 | a path-list entry that cannot be a path (TOML's `\u0000` escape yields a NUL) | `ValueError` from `Path.resolve` | `ConfigError` naming the table, the key, the file, and the entry's position counted from 1, never the entry's value |
 | a target path that cannot be resolved (a NUL in `start`, or in `chain`'s `stop`) | `ValueError` from `Path.resolve` | `ConfigError` from `nearest`, `chain`, and both readers: nothing can say which file would have answered |
@@ -136,11 +138,8 @@ only the first arrives as the parser's own decode error:
 | an entry or a target inside a symlink loop, on Python before 3.13 | `RuntimeError` from `Path.resolve` | the same: `ConfigError` naming only the error's type |
 | an absolute path-list entry, or a relative entry that escapes the pyproject directory (unless `allow_outside_base=True`) | none: the validator refuses it | `ConfigError` naming the table, the key, the file, and the entry's position counted from 1, never the entry's value |
 
-Two things stay **outside** it, both on purpose:
+One thing stays **outside** it, on purpose:
 
-- **A wrong-shaped table on the way down is absence, not an error.** A `tool` key that
-  is not a table, or a `[tool]` entry under the consumer's name that is not one, reads
-  as "this pyproject does not configure the tool" and yields an empty table.
 - **`is_under` returns `False` when `path` cannot be resolved.** It is a predicate over
   paths a walk already produced, so `(OSError, RuntimeError, ValueError)` from
   `Path.resolve` (including a symlink loop on Python before 3.13) yields `False` rather

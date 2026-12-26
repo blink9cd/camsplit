@@ -166,6 +166,62 @@ class DoctorChecksTest(unittest.TestCase):
             self.assertTrue(cd_doctor.ollama_manifest_present(root, "qwen2.5vl:3b"))
             self.assertFalse(cd_doctor.ollama_manifest_present(root, "qwen2.5vl"))
 
+    def test_ollama_manifest_present_supports_namespaced_and_custom_registry(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ns_manifest = (
+                root / "manifests" / "registry.ollama.ai" / "alice" / "vision" / "v2"
+            )
+            ns_manifest.parent.mkdir(parents=True)
+            ns_manifest.write_text("{}", encoding="utf-8", newline="\n")
+            self.assertTrue(cd_doctor.ollama_manifest_present(root, "alice/vision:v2"))
+            self.assertFalse(cd_doctor.ollama_manifest_present(root, "alice/vision"))
+
+            ns_latest = ns_manifest.parent / "latest"
+            ns_latest.write_text("{}", encoding="utf-8", newline="\n")
+            self.assertTrue(cd_doctor.ollama_manifest_present(root, "alice/vision"))
+
+            hf_manifest = root / "manifests" / "hf.co" / "org" / "my-model" / "Q4_K_M"
+            hf_manifest.parent.mkdir(parents=True)
+            hf_manifest.write_text("{}", encoding="utf-8", newline="\n")
+            self.assertTrue(
+                cd_doctor.ollama_manifest_present(root, "hf.co/org/my-model:Q4_K_M")
+            )
+            self.assertFalse(
+                cd_doctor.ollama_manifest_present(root, "hf.co/org/my-model")
+            )
+
+            # Reject overly deep paths, invalid registry ports, and malformed tags/colons.
+            for bad in (
+                "a/b/c/d:latest",
+                "alice:bad/vision:v2",
+                "alice/vision:v2:extra",
+                "alice/vision:",
+                "localhost:abc/alice/vision:v2",
+                "../alice/vision:v2",
+            ):
+                with self.subTest(bad=bad):
+                    self.assertFalse(cd_doctor.ollama_manifest_present(root, bad))
+
+            # Valid registry:port syntax passes validation (even when manifest is absent).
+            self.assertEqual(
+                cd_doctor.validate_local_caption_model(
+                    "localhost:5000/alice/vision:v2"
+                ),
+                "localhost:5000/alice/vision:v2",
+            )
+
+            # Symlinked namespace directory escaping manifests/ must be rejected.
+            outside = root / "outside"
+            outside.mkdir()
+            (outside / "v2").write_text("{}", encoding="utf-8", newline="\n")
+            escaped = root / "manifests" / "registry.ollama.ai" / "evil" / "vision"
+            escaped.parent.mkdir(parents=True)
+            escaped.symlink_to(outside)
+            self.assertFalse(cd_doctor.ollama_manifest_present(root, "evil/vision:v2"))
+
     def test_caption_model_validation_rejects_traversal_flags_and_nul(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

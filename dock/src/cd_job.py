@@ -16,7 +16,6 @@ whole process group, so camsplit gets it directly; this runner waits for it to w
 
 from __future__ import annotations
 
-import csv
 import json
 import os
 import re
@@ -28,8 +27,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Final
 
+import cd_clean_step
 import cd_record
 import cd_route
+import cs_cut
+import cs_plan
+import cs_resume
+from cs_errors import CamsplitError
 
 #: How long a stopped child may take to wind down before it is killed.
 STOP_WAIT_SECONDS: Final = 60.0
@@ -134,6 +138,8 @@ def run_child(argv: Sequence[str], step: str) -> Finished:
 
 def work_problem(work: Path) -> str | None:
     """Why *work* cannot take camsplit's runs, or None when it can."""
+    if "\x00" in str(work):
+        return "invalid work folder path"
     if not work.exists():
         return f"{work} does not exist"
     if not work.is_dir():
@@ -154,30 +160,64 @@ def _split_reason(tape: Path, finished: Finished) -> str:
     return f"exited {finished.code}"
 
 
+def _expected_clips(run_dir: Path) -> set[str] | None:
+    """Planned clip names from `run_dir/plan.json`, or None when absent."""
+    plan_path = run_dir / PLAN_NAME
+    if not os.path.lexists(plan_path):
+        return None
+    plan = cs_plan.load_plan(plan_path)
+    return {cs_cut.clip_name(plan.slug, c.index) for c in plan.clips}
+
+
 def _latest_clips_dir(run_dir: Path) -> tuple[Path, int] | None:
     """Latest `clips*` folder inside a resumed *run_dir* and its `.mp4` count, or None."""
     try:
         entries = list(run_dir.iterdir())
+        splits_entries = list(run_dir.glob(SPLITS_GLOB))
     except OSError:
         return None
     candidates: list[tuple[int, Path]] = []
     for entry in entries:
-        if entry.is_symlink() or not entry.is_dir():
+        if cs_resume.is_symlink_or_reparse(entry) or not entry.is_dir():
             continue
         if entry.name == "clips":
             candidates.append((1, entry))
         elif entry.name.startswith("clips-"):
             suffix = entry.name.removeprefix("clips-")
-            if suffix.isdigit():
+            if suffix.isascii() and suffix.isdigit():
                 candidates.append((int(suffix), entry))
     if not candidates:
         return None
     candidates.sort(key=lambda pair: pair[0], reverse=True)
-    clips = candidates[0][1]
+    splits_files = [
+        p
+        for p in splits_entries
+        if not cs_resume.is_symlink_or_reparse(p)
+        and p.is_file()
+        and not p.name.startswith(".")
+    ]
+    try:
+        expected = _expected_clips(run_dir)
+    except (CamsplitError, OSError):
+        return None
+    chosen: Path | None = None
+    for _, folder in candidates:
+        if any(
+            cs_resume.splits_matches_pair(s, {folder.name: folder}, expected)
+            for s in splits_files
+        ):
+            chosen = folder
+            break
+    if chosen is None:
+        return None
+    clips = chosen
     count = sum(
         1
         for f in clips.glob("*.mp4")
-        if not f.is_symlink() and f.is_file() and not f.name.startswith(".")
+        if not cs_resume.is_symlink_or_reparse(f)
+        and f.is_file()
+        and not f.name.startswith(".")
+        and not f.name.endswith(cs_cut.PART_SUFFIX)
     )
     return clips, count
 
@@ -190,11 +230,11 @@ def _clips_folder(tape: Path, finished: Finished) -> tuple[Path, int] | None:
         if line.startswith(ok_prefix):
             named = line.removeprefix(ok_prefix)
         elif line.startswith("OK ") and _ARROW in line:
-            named = line.split(_ARROW, 1)[1]
+            named = line.rsplit(_ARROW, 1)[1]
         elif line.startswith(skip_prefix):
             return _latest_clips_dir(Path(line.removeprefix(skip_prefix)))
         elif line.startswith("SKIP ") and _ARROW in line:
-            return _latest_clips_dir(Path(line.split(_ARROW, 1)[1]))
+            return _latest_clips_dir(Path(line.rsplit(_ARROW, 1)[1]))
         else:
             continue
         count = _CLIP_COUNT.search(named)
@@ -203,24 +243,26 @@ def _clips_folder(tape: Path, finished: Finished) -> tuple[Path, int] | None:
     return None
 
 
-def _names_folder(splits: Path, folder: str) -> bool:
-    """Whether *splits*' first row's clip file sits in a folder named *folder*."""
-    try:
-        with splits.open(encoding="utf-8", newline="") as stream:
-            row = next(csv.DictReader(stream), None)
-    except (OSError, UnicodeDecodeError, csv.Error):
-        return False
-    return row is not None and Path(row.get("file") or "").parent.name == folder
-
-
 def splits_for(clips: Path) -> Path:
     """The splits file beside *clips* that lists it; JobFailed when none does.
 
     A re-cut run folder holds `splits.csv` and `splits-2.csv`, one per clips folder, so
     the one whose rows name this clips folder is the pair categorize must get.
     """
-    for splits in sorted(clips.parent.glob(SPLITS_GLOB)):
-        if _names_folder(splits, clips.name):
+    try:
+        expected = _expected_clips(clips.parent)
+        candidates = sorted(clips.parent.glob(SPLITS_GLOB))
+    except (CamsplitError, OSError) as error:
+        raise JobFailed(
+            f"split: cannot inspect splits in {clips.parent}: {error}"
+        ) from error
+    for splits in candidates:
+        if (
+            not cs_resume.is_symlink_or_reparse(splits)
+            and splits.is_file()
+            and not splits.name.startswith(".")
+            and cs_resume.splits_matches_pair(splits, {clips.name: clips}, expected)
+        ):
             return splits
     raise JobFailed(f"split: no splits file in {clips.parent} names {clips.name}")
 
@@ -244,19 +286,29 @@ def run_split(
     return clips
 
 
-def run_clean(base: Sequence[str], clips: Path, mode: str) -> Path:
-    """Run `clean` (video or video+audio) on *clips*; return the cleaned clips folder."""
-    argv = [*base, "clean", "--clips-dir", str(clips)]
-    if mode == "video+audio":
-        argv.append("--audio")
-    finished = run_child(argv, "clean")
-    if finished.code != 0:
-        reason = finished.errors[-1] if finished.errors else f"exited {finished.code}"
-        raise JobFailed(f"clean: {reason}")
-    for line in reversed(finished.lines):
-        if line.startswith("-> "):
-            return Path(line.removeprefix("-> "))
-    raise JobFailed("clean: it named no clean folder")
+_clean_candidates = cd_clean_step.clean_candidates
+_reusable_clean_dir = cd_clean_step.reusable_clean_dir
+
+
+def run_clean(
+    base: Sequence[str],
+    clips: Path,
+    mode: str,
+    clean_args: Sequence[str] = (),
+) -> Path:
+    """Run `clean` (video or video+audio) on *clips* with *clean_args*; return clean folder."""
+    return cd_clean_step.run_clean(base, clips, mode, clean_args, run_child, JobFailed)
+
+
+def _apply_resume_scope(
+    split_args: Sequence[str], cat_args: Sequence[str], scope: str
+) -> tuple[list[str], list[str]]:
+    """Keep `--resume` only on the commands selected by *scope*."""
+    split_out = [
+        a for a in split_args if not (a == "--resume" and scope == "categorize")
+    ]
+    cat_out = [a for a in cat_args if not (a == "--resume" and scope == "split")]
+    return split_out, cat_out
 
 
 def run_categorize(
@@ -342,12 +394,28 @@ def run_job(tape: Path, routed: cd_route.Routed, camsplit_py: Path, python: str)
         _say(f"work folder: {problem}")
         return USAGE
     base = [python, str(camsplit_py)]
+    split_args, cat_args = _apply_resume_scope(
+        routed.split, routed.categorize, routed.resume_scope
+    )
     try:
-        clips = run_split(base, tape, routed.work, routed.split)
+        clips = run_split(base, tape, routed.work, split_args)
         splits_path = splits_for(clips)
-        sort_dir = run_clean(base, clips, routed.clean) if routed.clean else clips
+        resume = "--resume" in split_args or "--resume" in cat_args
+        if routed.clean:
+            reused = (
+                _reusable_clean_dir(clips, routed.clean, routed.clean_args)
+                if resume
+                else None
+            )
+            sort_dir = (
+                reused
+                if reused is not None
+                else run_clean(base, clips, routed.clean, routed.clean_args)
+            )
+        else:
+            sort_dir = clips
         run_dir = run_categorize(
-            base, sort_dir, routed.work, routed.categorize, splits=splits_path
+            base, sort_dir, routed.work, cat_args, splits=splits_path
         )
         record_job(tape, routed.work, clips, run_dir)
     except JobFailed as failed:

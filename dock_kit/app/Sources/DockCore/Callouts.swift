@@ -68,6 +68,11 @@ public enum Callouts {
     }
   }
 
+  /// Whole-step error lines from a run record as `.review` callouts with no action button.
+  public static func forRunErrors(_ errors: [String]) -> [ShownCallout] {
+    errors.map { ShownCallout(tone: .review, text: $0, action: nil) }
+  }
+
   /// *template* filled as the kit fills a summary's, or nil when a placeholder cannot be:
   /// `{name}` from *values*, else from *record*; `{name:singular|plural}` the word for
   /// that value; and a doubled brace a literal one. One pass over the template's own text,

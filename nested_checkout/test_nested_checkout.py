@@ -273,6 +273,14 @@ class OutsideRootTest(_Sandbox):
             nested_checkout.is_under_nested_checkout(stray, self.inner_root)
         )
 
+    def test_non_regular_git_marker_returns_false(self) -> None:
+        import stat
+        from unittest import mock
+
+        fake_fifo = mock.Mock(st_mode=stat.S_IFIFO | 0o600)
+        with mock.patch.object(nested_checkout.os, "lstat", return_value=fake_fifo):
+            self.assertFalse(nested_checkout.is_nested_checkout(self.inner_root))
+
 
 if __name__ == "__main__":
     unittest.main()

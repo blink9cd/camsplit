@@ -25,7 +25,7 @@ def parse_recipe(text: str) -> tuple[Segment, ...]:
     """Parse a JSON list of segment objects into Segments; raise UsageError if invalid."""
     try:
         doc = json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise UsageError(f"--recipe is not JSON: {exc}") from exc
     if not isinstance(doc, list) or not doc:
         raise UsageError("--recipe must be a non-empty JSON list of segments")

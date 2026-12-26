@@ -9,13 +9,14 @@ picture's hard cuts, from the snow, blue, gray, or black fields between recordin
 the camcorder's burned-in date stamp. It trims the junk, keeps the audio, and reports
 every cut it made and every one it turned down.
 
-It carries ten commands:
+It carries eleven commands:
 
 | Command | What it does |
 | --- | --- |
 | `synth` | Writes a synthetic test tape, with its ground truth beside it |
 | `analyze` | Finds every recording boundary on a tape and writes the plan to cut it by, with a review page |
 | `replan` | Decides again from a run's saved signals, in seconds, without reading the tape |
+| `reclock` | Re-runs stamp location and clock reading on a tape's saved signals without re-extracting picture or audio |
 | `cut` | Encodes one clip per recording a plan names |
 | `split` | Runs `analyze` and then `cut` on each tape |
 | `evaluate` | Scores a plan against a hand-made split of the same tape, a reviewed boundary list for it, or both |
@@ -41,9 +42,14 @@ splits it into one clip per recording, optionally cleans the clips (`off`, `vide
 them, one tape at a time. A dropped folder queues each tape inside it, at any depth. The
 window shows the queue, the running tape's progress, and the history, with each finished
 tape's clips under its row, and offers **Show clips**, **Open report**, and **Review boundaries** on a finished
-run. Every option of `split` and `categorize` is set in the app's Settings window, and
-the **Work folder** setting, where every run goes, must name a folder before any tape
-runs.
+run. Every option of `split` and `categorize` (alongside **Clean** options, **Resume
+scope**, and **Keep** settings) is set in the app's Settings window, and the **Work
+folder** setting, where every run goes, must name a folder before any tape runs. The app
+also offers standalone stage actions (`analyze`, `cut`, `clean`, `categorize`, `replan`,
+`compare`, `compare-audio`, and `keep`), plus **Doctor** and **Setup models**.
+
+<!-- prose: ignore[docs-path] shipped README screenshot -->
+![Camsplit macOS Dock app showing a finished tape run](docs/camsplit-dock.webp)
 
 Install it with the interpreter that holds camsplit's dependencies (the virtual
 environment *Install* below makes), from the clone's root folder:
@@ -63,11 +69,18 @@ through; [dock_kit/dock_kit_app.md](dock_kit/dock_kit_app.md) covers the app its
 ## Review boundaries
 
 From any finished tape in **Camsplit**, click **Review boundaries** (or run
-`python dock/dock.py review --item <tape>` with the work folder setting) to pop open the interactive
+`python dock/dock.py review --item <tape> --work <work-folder>`) to pop open the interactive
 boundary review page in your browser on a local loopback server, pre-loaded with that
 tape's run and video path. You can inspect the before and after frames of each kept and
 rejected boundary, toggle or delete false cuts, promote rejected ones, save `plan.json`,
-and re-cut clips without installing a second macOS app or Dock icon.
+re-cut clips, and run `clean`, `categorize`, `replan`, `compare`, and `keep` without
+installing a second macOS app or Dock icon.
+
+<!-- prose: ignore[docs-path] shipped README screenshot -->
+![Camsplit Review loopback boundary editor showing planned clips and cut controls](docs/camsplit-review.webp)
+
+<!-- prose: ignore[docs-path] shipped README screenshot -->
+![Camsplit HTML report showing the clips table and boundary thumbnail](docs/camsplit-report.webp)
 
 ## Requirements
 

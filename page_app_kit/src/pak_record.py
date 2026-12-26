@@ -125,12 +125,16 @@ def remove_renamed(
         return None
     if same_folder(recorded, final):
         return None
-    remove_bundle(host, state, recorded)
-    print(f"removed {recorded}, the app under its earlier name", file=host.out)
-    return recorded
+    remove_bundle(host, state, recorded)  # pragma: only-on posix
+    print(  # pragma: only-on posix
+        f"removed {recorded}, the app under its earlier name", file=host.out
+    )
+    return recorded  # pragma: only-on posix
 
 
-def remove_bundle(host: Host, state: Path, final: Path) -> None:
+def remove_bundle(  # pragma: only-on posix
+    host: Host, state: Path, final: Path
+) -> None:
     """Unregister *final*, move it aside into the state folder in one step, delete it.
 
     Moved first, so a failed delete never leaves half a bundle in Applications; what is
@@ -155,7 +159,9 @@ def remove_bundle(host: Host, state: Path, final: Path) -> None:
         )
 
 
-def place_bundle(host: Host, staged: Path, final: Path) -> None:
+def place_bundle(  # pragma: only-on posix
+    host: Host, staged: Path, final: Path
+) -> None:
     """Swap *staged* in as *final* in one step, register it, and clear the staging folder."""
     try:
         app_install.swap_in(staged, final)

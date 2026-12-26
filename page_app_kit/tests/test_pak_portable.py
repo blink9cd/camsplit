@@ -34,6 +34,9 @@ from app_bundle import Refused  # noqa: E402
 from pak_manifest import ManifestError  # noqa: E402
 
 
+_POSIX_INSTALL = "install_app requires POSIX private folders"
+
+
 class PortableBakedSettingsTest(unittest.TestCase):
     """`baked_settings(..., homebrew=...)` emits zero build-machine paths."""
 
@@ -308,6 +311,7 @@ class PortableInstallTest(unittest.TestCase):
         self.assertIn("a" * 64, self.kit.output())
         self.assertFalse(self.kit.installed().exists())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_local_install_still_uses_timestamp_none(self) -> None:
         calls: list[dict[str, Any]] = []
         original = app_bundle.sign_bundle

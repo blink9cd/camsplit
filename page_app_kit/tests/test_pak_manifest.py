@@ -370,7 +370,7 @@ class BakedSettingsTest(ClientCase):
         )
         self.assertEqual(baked["name"], "example-pages")
         self.assertEqual(baked["display_name"], "Example Pages")
-        self.assertEqual(baked["python"], "/invented/bin/python3")
+        self.assertEqual(baked["python"], str(Path("/invented/bin/python3").absolute()))
         self.assertIs(baked["settings_menu"], False)
         self.assertEqual(baked["open_file_extensions"], [])
         self.assertEqual(baked["secrets"], [])

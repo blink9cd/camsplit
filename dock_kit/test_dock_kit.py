@@ -34,6 +34,7 @@ import dk_manifest  # noqa: E402 - on sys.path once dock_kit is imported
 _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_dk_accepts.py": 14,
     "test_dk_action_again.py": 5,
+    "test_dk_action_button.py": 16,
     "test_dk_action_offered_on.py": 17,
     "test_dk_action_order.py": 8,
     "test_dk_action_pictures.py": 11,
@@ -61,6 +62,7 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_dk_enqueue.py": 20,
     "test_dk_expand.py": 28,
     "test_dk_global_actions.py": 16,
+    "test_dk_global_record.py": 10,
     "test_dk_handoff.py": 37,
     "test_dk_history.py": 22,
     "test_dk_history_cleared.py": 16,
@@ -72,6 +74,7 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_dk_manifest_run.py": 19,
     "test_dk_media_callouts.py": 31,
     "test_dk_notify.py": 15,
+    "test_dk_pick_file_flow.py": 10,
     "test_dk_quick_action.py": 37,
     "test_dk_quick_action_icon.py": 17,
     "test_dk_quick_action_menu.py": 5,
@@ -92,6 +95,7 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_dk_stop_live.py": 1,
     "test_dk_stream.py": 12,
     "test_dk_summary_defaults.py": 9,
+    "test_dk_toml_switches.py": 13,
     "test_dk_view_spec.py": 18,
 }
 

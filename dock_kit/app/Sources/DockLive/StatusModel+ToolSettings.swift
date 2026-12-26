@@ -28,7 +28,35 @@ extension StatusModel {
       guard !toolSettingsUnreadable else { return }
       toolSettingsUnreadable = true
       Log.handoff.error("The tool settings file could not be read")
-      statusLine = "The tool settings file could not be read; fix or remove tool-settings.json."
+      statusLine = ToolSettingsFile.unreadableMessage
+    }
+  }
+
+  /// Ask once on the main window before moving unreadable `tool-settings.json` aside.
+  func askResetToolSettings() {
+    sheet = PendingSheet(
+      text: "Reset tool settings? The unreadable \(ToolSettingsFile.fileName) will be moved "
+        + "aside as a backup and replaced with empty defaults.",
+      title: "Reset Settings",
+      answer: .resetToolSettings)
+  }
+
+  /// Move unreadable `tool-settings.json` aside and reload empty defaults so Settings unlocks.
+  func resetToolSettings() {
+    guard let status else { return }
+    do {
+      let backup = try ToolSettingsStore.moveAsideAndReset(
+        path: Self.toolSettingsPath(status.stateDir), declared: toolSpecs)
+      toolSettingsUnreadable = false
+      toolValues = [:]
+      statusLine =
+        backup.map {
+          "Tool settings reset. Backup saved as \(($0 as NSString).lastPathComponent)."
+        } ?? "Tool settings reset."
+    } catch {
+      Log.handoff.error(
+        "The tool settings could not be reset: \(error.localizedDescription, privacy: .private)")
+      statusLine = "The tool settings could not be reset: \(error.localizedDescription)"
     }
   }
 

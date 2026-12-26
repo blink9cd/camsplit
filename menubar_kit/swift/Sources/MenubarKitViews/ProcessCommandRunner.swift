@@ -31,15 +31,25 @@ public final class ProcessCommandRunner: CommandRunner {
   /// bounded so a chatty command cannot grow it.
   nonisolated public static let maxErrorBytes = 8 * 1024
 
+  private let environment: @Sendable () -> [String: String]
+
   /// A runner over real processes.
-  public init() {}
+  public init() {
+    self.environment = { ProcessInfo.processInfo.environment }
+  }
+
+  /// A runner using an injected base environment (augmented with Homebrew bin paths at spawn).
+  init(environment: @escaping @Sendable () -> [String: String]) {
+    self.environment = environment
+  }
 
   /// Run `command` off the main thread, then report on the main actor.
   public func run(
     _ command: Command, done: @escaping @MainActor @Sendable (CommandOutcome) -> Void
   ) {
+    let baseEnv = environment()
     DispatchQueue.global(qos: .utility).async {
-      let outcome = Self.runBlocking(command)
+      let outcome = Self.runBlocking(command, environment: baseEnv)
       Task { @MainActor in done(outcome) }
     }
   }
@@ -56,8 +66,9 @@ public final class ProcessCommandRunner: CommandRunner {
   ) -> CommandHandle {
     let handle = CommandHandle()
     let flag = handle.flag
+    let baseEnv = environment()
     DispatchQueue.global(qos: .utility).async {
-      let outcome = Self.runBlocking(command, cancel: flag)
+      let outcome = Self.runBlocking(command, cancel: flag, environment: baseEnv)
       Task { @MainActor in done(outcome) }
     }
     return handle
@@ -71,11 +82,13 @@ public final class ProcessCommandRunner: CommandRunner {
   /// calling thread for at most the timeout, plus `graceSeconds` (one shared wait for both
   /// pipes), plus one second for each of the two readers to stop.
   nonisolated static func runBlocking(
-    _ command: Command, cancel: CancelFlag? = nil
+    _ command: Command,
+    cancel: CancelFlag? = nil,
+    environment: [String: String] = ProcessInfo.processInfo.environment
   ) -> CommandOutcome {
     let spawned: SpawnedGroup
     do {
-      spawned = try SpawnedGroup(command)
+      spawned = try SpawnedGroup(command, environment: environment)
     } catch {
       // The run ended before it began: close the flag, so a later cancel stays a no-op.
       _ = cancel?.finish()
@@ -154,7 +167,7 @@ private struct SpawnedGroup: Sendable {
   let error: Int32
 
   /// Spawn `command`, or throw why it could not start.
-  init(_ command: Command) throws(SpawnError) {
+  init(_ command: Command, environment: [String: String]) throws(SpawnError) {
     let (outRead, outWrite) = try Self.makePipe()
     let (errRead, errWrite): (Int32, Int32)
     do throws(SpawnError) {
@@ -164,7 +177,8 @@ private struct SpawnedGroup: Sendable {
       close(outWrite)
       throw error
     }
-    let result = Self.spawn(command, stdout: outWrite, stderr: errWrite)
+    let result = Self.spawn(
+      command, stdout: outWrite, stderr: errWrite, environment: environment)
     close(outWrite)
     close(errWrite)
     let pid: pid_t
@@ -207,7 +221,7 @@ private struct SpawnedGroup: Sendable {
   /// `posix_spawn` of `command` in a new group, standard output on `stdout`, standard error
   /// on `stderr`, standard input on /dev/null, and no other descriptor inherited.
   private static func spawn(
-    _ command: Command, stdout: Int32, stderr: Int32
+    _ command: Command, stdout: Int32, stderr: Int32, environment: [String: String]
   ) -> Result<pid_t, SpawnError> {
     var actions: posix_spawn_file_actions_t?
     var attributes: posix_spawnattr_t?
@@ -239,7 +253,8 @@ private struct SpawnedGroup: Sendable {
     } catch {
       return .failure(error)
     }
-    return launch(command, actions: &actions, attributes: &attributes)
+    return launch(
+      command, actions: &actions, attributes: &attributes, environment: environment)
   }
 
   /// Throw a spawn error naming `call` when its return `code` is not 0.
@@ -247,16 +262,24 @@ private struct SpawnedGroup: Sendable {
     guard code == 0 else { throw failure(call, code) }
   }
 
-  /// `posix_spawn` of `command` with the prepared `actions` and `attributes`.
+  /// `posix_spawn` of `command` with the prepared `actions`, `attributes`, and augmented `envp`.
   private static func launch(
-    _ command: Command, actions: inout posix_spawn_file_actions_t?,
-    attributes: inout posix_spawnattr_t?
+    _ command: Command,
+    actions: inout posix_spawn_file_actions_t?,
+    attributes: inout posix_spawnattr_t?,
+    environment: [String: String]
   ) -> Result<pid_t, SpawnError> {
     let argv = [command.executable] + command.arguments
     var cArgs = argv.map { strdup($0) } + [nil]
     defer { for arg in cArgs { free(arg) } }
+    let envEntries = HomebrewRuntime.childEnvironment(from: environment)
+    var cEnv = envEntries.map { strdup($0) } + [nil]
+    defer { for entry in cEnv { free(entry) } }
+    guard !cArgs.dropLast().contains(nil), !cEnv.dropLast().contains(nil) else {
+      return .failure(failure("strdup", ENOMEM))
+    }
     var pid: pid_t = 0
-    let code = posix_spawn(&pid, command.executable, &actions, &attributes, &cArgs, environ)
+    let code = posix_spawn(&pid, command.executable, &actions, &attributes, &cArgs, &cEnv)
     return code == 0 ? .success(pid) : .failure(failure("posix_spawn", code))
   }
 

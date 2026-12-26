@@ -1,38 +1,24 @@
-"""Bound a ``bounded_run`` child's memory: a watchdog thread that kills its tree on a breach.
+"""Bound a ``bounded_run`` child's memory: POSIX polling watchdog and shared bound types.
 
 Private to ``bounded_run``: it sits in that tool's own ``src/`` folder, so nothing outside the
 tool folder imports it. Its name carries the tool's prefix, so it cannot shadow another tool's
 module on ``sys.path``.
 
-Why a watchdog and not a resource limit
----------------------------------------
-macOS refuses any lowered ``RLIMIT_DATA`` or ``RLIMIT_AS`` with ``EINVAL`` (measured on macOS
-27.2), so the kernel holds no memory bound there at all. Linux would honor ``RLIMIT_AS``, but a
-breach then makes ``malloc`` return NULL, and a tool that handles that by exiting cleanly
-non-zero looks exactly like one that rejected its input. So both platforms use the same
-parent-side watchdog: a thread polls the child's whole process tree every
-:data:`POLL_SECONDS` and, once the sum passes the limit, kills the tree with the run's own tree
-kill. The run then raises :class:`MemoryLimitExceeded`, never an ordinary result. A watchdog
-whose read fails kills the tree too, at once, and the run raises :class:`MemoryWatchFailed`:
-the bound fails closed, never open. So does a reader that cannot see the child at all while it
-is unreaped (``boundedrun_rootwatch``).
+Why a watchdog on POSIX, and a job limit on Windows
+---------------------------------------------------
+macOS refuses any lowered ``RLIMIT_DATA`` or ``RLIMIT_AS`` with ``EINVAL``, and Linux
+``RLIMIT_AS`` lets a child handle ``NULL`` from ``malloc`` by exiting non-zero like an input
+rejection. So macOS and Linux run a parent-side watchdog polling the tree every
+:data:`POLL_SECONDS`, killing the tree on a breach (:class:`MemoryLimitExceeded`) or on any
+read failure (:class:`MemoryWatchFailed`, fail closed). Windows enforces
+``JOB_OBJECT_LIMIT_JOB_MEMORY`` in the kernel via ``boundedrun_winjob``.
 
-What a poll cannot promise
---------------------------
-The bound is checked between polls, so a child can overshoot it by what it allocates in one
-interval: allocation rate times :data:`POLL_SECONDS`, plus the kill's own latency. Measured on
-macOS with a 10 ms poll, a child capped at 512 MiB was killed at 535 MiB. Each poll walks the
-same tree the kill reaches, parent links and process groups both, so a descendant whose parent
-already exited is still counted while it stays in its group. The same walk counts the tree's
-processes, which a :class:`TreeObserver` carries out of the run: a descendant that lived and
-ended between two polls is never seen.
-
-The walk and each platform's footprint reader live in ``boundedrun_memread``.
+The walk and POSIX footprint readers live in ``boundedrun_memread``.
 
 Entry point assumptions
 -----------------------
-Imported by ``bounded_run`` alone, with this ``src/`` already on ``sys.path``. Standard library
-only.
+Imported by ``bounded_run``, ``boundedrun_contained``, ``boundedrun_stream``, and
+``boundedrun_winjob``, with this ``src/`` already on ``sys.path``. Standard library only.
 """
 
 from __future__ import annotations
@@ -43,8 +29,9 @@ import subprocess
 import threading
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
-from typing import NamedTuple, Optional, TypeVar, Union
+from typing import NamedTuple, Optional, Protocol, TypeVar, Union
 
+from boundedrun_capture import OutputLimitExceeded
 from boundedrun_memread import (
     LibprocReader,
     ProcfsReader,
@@ -223,11 +210,30 @@ class TreeObserver:
         self.pid: int | None = None
 
 
+class Watchdog(Protocol):
+    """Shared surface of the POSIX poller and the Windows job-object IOCP watcher."""
+
+    breached: bool
+    peak: int
+    error: Exception | None
+    kill_error: Exception | None
+    _thread: threading.Thread
+
+    def start(self) -> None:
+        """Start watching."""
+
+    def stop(self) -> None:
+        """Stop watching and wait, bounded, for the watcher thread."""
+
+    def kills_held(self) -> contextlib.AbstractContextManager[None]:
+        """Hold off breach kills while the body runs."""
+
+
 class MemoryBound(NamedTuple):
-    """A validated limit, the reader that measures it here, and any observer to fill in."""
+    """A validated limit, the reader that measures it (None on win32), and any observer."""
 
     limit: int
-    reader: TreeReader
+    reader: TreeReader | None
     observer: TreeObserver | None = None
 
 
@@ -241,7 +247,7 @@ def _procfs_reader() -> TreeReader:
     return ProcfsReader(_PROC_ROOT, mmap.PAGESIZE)
 
 
-#: The reader each ``sys.platform`` value is watched with. Windows has none: see memory_bound.
+#: The reader each POSIX ``sys.platform`` value is watched with; Windows uses job objects.
 _READERS: dict[str, Callable[[], TreeReader]] = {
     "darwin": _libproc_reader,
     "linux": _procfs_reader,
@@ -255,9 +261,8 @@ def memory_bound(
 
     Called before spawning, so every refusal leaves nothing running. A *limit* that is not a
     positive ``int`` of bytes raises ValueError (``bool`` included: ``True`` is not a size).
-    So does Windows, where no reader exists yet (it needs a job-object memory cap, not built),
-    any platform not in the reader table, and an *observer* without a limit: only the memory
-    watchdog walks the tree, so it would report nothing seen.
+    On Windows, enforcement uses ``JOB_OBJECT_LIMIT_JOB_MEMORY`` (``reader`` is ``None``).
+    Unknown platforms and an *observer* without a limit raise ValueError.
     """
     if limit is None:
         if observer is not None:
@@ -268,10 +273,7 @@ def memory_bound(
     if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         raise ValueError(f"memory_limit must be a positive int of bytes, not {limit!r}")
     if platform == "win32":
-        raise ValueError(
-            "memory_limit= is not supported on Windows yet: it needs a job-object "
-            "memory cap, which is not built"
-        )
+        return MemoryBound(limit, None, observer)
     factory = _READERS.get(platform)
     if factory is None:
         raise ValueError(f"memory_limit= has no memory reader on {platform!r}")
@@ -437,9 +439,9 @@ def drain_watched(
     """Run *drain* while a :class:`MemoryWatchdog` watches *pid*'s tree; raise on a breach.
 
     A breach raises :class:`MemoryLimitExceeded` with the drained streams, whether the drain
-    returned (the kill ended the child) or timed out (the kill failed, chained as the cause,
-    and the timeout's partial output is carried instead). A read that failed raises
-    :class:`MemoryWatchFailed` the same two ways, chained to the read error, since the
+    returned (the kill ended the child), timed out (the kill failed, chained as the cause, and
+    the partial output is carried instead), or reached its output limit too. A read that failed
+    raises :class:`MemoryWatchFailed` the same ways, chained to the read error, since the
     watchdog killed the tree it could no longer bound. Otherwise the drain's outcome stands.
     A watchdog that cannot start calls *abandon* (kill the tree and reap the child) first.
     *unreaped* and *observer* go to the watchdog (:class:`MemoryWatchdog`).
@@ -466,7 +468,7 @@ def drain_watched(
     )
     try:
         stdout, stderr = drain()
-    except subprocess.TimeoutExpired as expired:
+    except (subprocess.TimeoutExpired, OutputLimitExceeded) as expired:
         watchdog.stop()
         outcome = verdict(watchdog, argv, limit, expired.output, expired.stderr)
         if outcome is None:
@@ -481,7 +483,7 @@ def drain_watched(
 
 
 def verdict(
-    watchdog: MemoryWatchdog,
+    watchdog: Watchdog,
     argv: Sequence[str],
     limit: int,
     stdout: _Output,

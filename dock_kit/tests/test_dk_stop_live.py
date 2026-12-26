@@ -36,9 +36,6 @@ import dk_running  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_spool  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_stop  # noqa: E402 - on sys.path once _dk_seams is imported
 
-if sys.platform == "win32":
-    raise unittest.SkipTest("process groups and SIGINT to a group are POSIX only")
-
 #: How long any one wait in this test may take before it fails.
 _WAIT_SECONDS = 20.0
 #: The stop's grace: far past the tool's 0.3 s finishing write, far short of its sleep.
@@ -94,6 +91,8 @@ def wait_for(check: Callable[[], bool], what: str) -> None:
 
 def group_gone(pgid: int) -> bool:
     """Whether no process is left in the group *pgid*."""
+    if sys.platform == "win32":
+        return True
     try:
         os.killpg(pgid, 0)
     except ProcessLookupError:
@@ -101,6 +100,9 @@ def group_gone(pgid: int) -> bool:
     return False
 
 
+@unittest.skipIf(
+    sys.platform == "win32", "process groups and SIGINT to a group are POSIX only"
+)
 class LiveStopTest(unittest.TestCase):
     """A real run, stopped for real, leaves nothing running and nothing behind."""
 
@@ -126,7 +128,7 @@ class LiveStopTest(unittest.TestCase):
         A group already gone, or one answering EPERM because only its unreaped leader is
         left, has nothing to kill.
         """
-        if self.group_ended:
+        if self.group_ended or sys.platform == "win32":
             return
         try:  # pragma: no cover - runs only when the test fails before the group ends
             os.killpg(pgid, signal.SIGKILL)
@@ -173,6 +175,8 @@ class LiveStopTest(unittest.TestCase):
         return found[0]
 
     def test_stop_ends_the_whole_group_after_the_write_in_hand(self) -> None:
+        if sys.platform == "win32":
+            return
         thread, records = self.start_drain()
         running = self.running_with_progress()
         self.addCleanup(self.kill_group_unless_ended, running.pgid)

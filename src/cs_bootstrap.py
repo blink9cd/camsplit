@@ -12,7 +12,7 @@ measured on four of the owner's tapes.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import time
 
@@ -29,6 +29,9 @@ BOOTSTRAP_MAX = 1500
 #: minimum as cs_glyphs' clusters), so a line holding it cannot be decoded; and a line
 #: kind with fewer trainable labeled lines than this sends the reader to the OCR reads.
 MIN_LABELS = cs_glyphs.CLUSTER_MIN_MEMBERS
+#: A secondary line needs at least this share of the strongest line's parse count
+#: (and at least MIN_LABELS) to be given a kind, ignoring rare stray parses on noise lines.
+LINE_KIND_MIN_SHARE = 0.02
 #: OCR line pictures: scaled up this much (cubic), blurred by this sigma, then banded.
 OCR_SCALE = 3
 OCR_BLUR_SIGMA = 1.5
@@ -109,7 +112,10 @@ def line_kinds(
 ) -> tuple[LineKind | None, ...]:
     """Each of the stamp's `lines` lines' kind: the majority over the reads that parse.
 
-    Only reads with exactly `lines` lines vote. A line no read parses has no kind.
+    Only reads with exactly `lines` lines vote. When any line has at least MIN_LABELS
+    parses, stray lines with fewer than max(MIN_LABELS, int(best * LINE_KIND_MIN_SHARE))
+    parses are ignored. At most one line keeps each kind (the one with the most votes,
+    ties to the earlier line).
     """
     votes = [Counter[LineKind]() for _ in range(lines)]
     for read in reads:
@@ -119,7 +125,25 @@ def line_kinds(
             kind = _kind_of(text, order)
             if kind is not None:
                 vote[kind] += 1
-    return tuple(vote.most_common(1)[0][0] if vote else None for vote in votes)
+    top: list[tuple[LineKind, int] | None] = [
+        vote.most_common(1)[0] if vote else None for vote in votes
+    ]
+    best_count = max((item[1] for item in top if item is not None), default=0)
+    floor = (
+        max(MIN_LABELS, int(best_count * LINE_KIND_MIN_SHARE))
+        if best_count >= MIN_LABELS
+        else 1
+    )
+    best_for: dict[LineKind, tuple[int, int]] = {}
+    for idx, item in enumerate(top):
+        if item is None or item[1] < floor:
+            continue
+        kind, count = item
+        prev = best_for.get(kind)
+        if prev is None or count > prev[1]:
+            best_for[kind] = (idx, count)
+    winners = {idx: kind for kind, (idx, _) in best_for.items()}
+    return tuple(winners.get(idx) for idx in range(lines))
 
 
 def cell_labels(cells: np.ndarray, text: str) -> list[str] | None:
@@ -195,13 +219,16 @@ def untrained(labels: Sequence[str]) -> tuple[str, ...]:
     return tuple(sorted(ch for ch, n in counts.items() if n < MIN_LABELS))
 
 
-def pinned_lines(boot: TrainingSet) -> dict[tuple[int, int], str]:
+def pinned_lines(
+    boot: TrainingSet, extra_untrained: Collection[str] = ()
+) -> dict[tuple[int, int], str]:
     """The labeled lines holding an untrained character, by (crop, line): their labels.
 
     No template can read such a character, so its line keeps the OCR read's labels,
-    one character per cell, rather than decoding as a lookalike.
+    one character per cell, rather than decoding as a lookalike. `extra_untrained`
+    names any additional characters that failed template training (e.g. purity-dropped).
     """
-    short = set(untrained(boot.labels))
+    short = set(untrained(boot.labels)) | set(extra_untrained)
     return {
         (crop, line): chars for crop, line, chars in boot.lines if short & set(chars)
     }
@@ -275,6 +302,16 @@ def _neighbor_agrees(
         agrees(texts[i], kind, (times[i], times[j]), texts[j], order)
         for j in (i - 1, i + 1)
         if 0 <= j < len(texts)
+    )
+
+
+def combine_training(first: TrainingSet, second: TrainingSet) -> TrainingSet:
+    """Combine two TrainingSets, preserving all cells, labels, positions, and lines."""
+    return TrainingSet(
+        first.cells + second.cells,
+        first.labels + second.labels,
+        first.positions + second.positions,
+        first.lines + second.lines,
     )
 
 

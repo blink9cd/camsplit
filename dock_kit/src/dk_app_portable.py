@@ -63,7 +63,7 @@ def default_entry_rel(entry: Path) -> str:
     return f"libexec/dock/{entry.name}"
 
 
-def stage_bundle(
+def stage_bundle(  # pragma: only-on posix
     host: Host,
     manifest: Manifest,
     staging: Path,
@@ -106,7 +106,9 @@ def stage_bundle(
     return bundle
 
 
-def _validate_notarize_inputs(keychain_profile: str, out_zip: Path) -> None:
+def _validate_notarize_inputs(  # pragma: only-on posix
+    keychain_profile: str, out_zip: Path
+) -> None:
     """Validate notarization profile and archive target before building anything."""
     if not _PROFILE_RE.fullmatch(keychain_profile) or keychain_profile.startswith("-"):
         raise Refused(
@@ -173,7 +175,7 @@ def build_portable_app(
     staging = resolved_out / f".staging-{host.pid}"
     if os.path.islink(staging):
         raise Refused(f"staging path {staging} must not be a symbolic link")
-    try:
+    try:  # pragma: only-on posix
         if staging.exists():
             shutil.rmtree(staging)
         make_private(staging)
@@ -198,15 +200,17 @@ def build_portable_app(
             f"portable build failed: {type(error).__name__}: {error}"
         ) from None
 
-    notarized: NotarizeResult | None = None
-    if notarize_profile is not None:
+    notarized: NotarizeResult | None = None  # pragma: only-on posix
+    if notarize_profile is not None:  # pragma: only-on posix
         notarized = sa_notarize.notarize_bundle(
             host,
             final_bundle,
             keychain_profile=notarize_profile,
             out_zip=out_zip,
         )
-    return PortableBuildResult(bundle=final_bundle, notarized=notarized)
+    return PortableBuildResult(  # pragma: only-on posix
+        bundle=final_bundle, notarized=notarized
+    )
 
 
 def run_build_portable(
@@ -239,11 +243,11 @@ def run_build_portable(
     except Refused as error:
         print(f"could not build portable app: {error}", file=host.err)
         return EXIT_REFUSED
-    except BuildFailed as error:
+    except BuildFailed as error:  # pragma: only-on posix
         print(f"could not build portable app: {error}", file=host.err)
         return EXIT_FAILED
-    print(f"built {result.bundle}", file=host.out)
-    if result.notarized is not None:
+    print(f"built {result.bundle}", file=host.out)  # pragma: only-on posix
+    if result.notarized is not None:  # pragma: only-on posix
         print(f"notarized {result.notarized.zip_path}", file=host.out)
         print(f"sha256: {result.notarized.sha256}", file=host.out)
-    return EXIT_DONE
+    return EXIT_DONE  # pragma: only-on posix

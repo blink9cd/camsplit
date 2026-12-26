@@ -41,7 +41,7 @@ def _running(**changes: Any) -> dk_running.Running:
     fields: dict[str, Any] = {
         "job_id": _JOB_ID,
         "action": "run",
-        "item": "/items/Album",
+        "item": str(Path("/items/Album")),
         "started": "2026-01-01T00:00:00Z",
         "pgid": 4242,
         "drainer_pid": 4141,
@@ -77,7 +77,8 @@ class RunningFileTests(RunningCase):
         running = _running(progress="track 4 of 11")
         dk_running.write(self.state, running)
         self.assertEqual(dk_running.read(self.state), running)
-        self.assertEqual(self.mode(dk_running.RUNNING_NAME), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(self.mode(dk_running.RUNNING_NAME), 0o600)
 
     def test_a_rewrite_replaces_the_file_and_leaves_no_staging_file(self) -> None:
         dk_running.write(self.state, _running())
@@ -223,7 +224,8 @@ class StopRequestTests(RunningCase):
         dk_running.request_stop(self.state, _JOB_ID)
         self.assertTrue(dk_running.stop_requested(self.state, _JOB_ID))
         self.assertFalse(dk_running.stop_requested(self.state, _OTHER_ID))
-        self.assertEqual(self.mode(dk_running.STOP_NAME), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(self.mode(dk_running.STOP_NAME), 0o600)
         text = (self.state / dk_running.STOP_NAME).read_text(encoding="ascii")
         self.assertEqual(text, _JOB_ID)
 

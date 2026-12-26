@@ -109,6 +109,109 @@ class VoteTests(unittest.TestCase):
         v = cs_vote.vote(rs, 0.0, 5.0)
         self.assertEqual((v.hhmm, v.text), (None, "first"))
 
+    def test_this_year_filters_implausible_years_when_plausible_exist(self) -> None:
+        bad = date(2032, 12, 3)
+        good = date(1992, 12, 3)
+        rs = [
+            reading(1.0, bad),
+            reading(2.0, bad),
+            reading(3.0, bad),
+            reading(4.0, bad),
+            reading(5.0, good, datetime(1992, 12, 3, 10, 15), "DEC 3 1992"),
+            reading(6.0, good),
+            reading(7.0, good),
+        ]
+        # Without this_year, backward-compatible tally lets 2032 win.
+        self.assertEqual(cs_vote.vote(rs, 0.0, 10.0).day, bad)
+        # With this_year, implausible readings are excluded before voting.
+        v = cs_vote.vote(rs, 0.0, 10.0, this_year=THIS_YEAR)
+        self.assertEqual((v.day, v.hhmm, v.voters, v.winners), (good, "10:15", 3, 3))
+        self.assertAlmostEqual(v.share, 1.0)
+
+    def test_this_year_falls_back_when_all_readings_are_implausible(self) -> None:
+        future = date(2032, 12, 3)
+        ancient = date(1979, 5, 1)
+        rs = [reading(1.0, future), reading(2.0, future), reading(3.0, ancient)]
+        v = cs_vote.vote(rs, 0.0, 10.0, this_year=THIS_YEAR)
+        self.assertEqual((v.day, v.voters, v.winners), (future, 3, 2))
+        self.assertIn(Flag.IMPLAUSIBLE, flags([v], 0))
+
+    def test_this_year_plausible_year_boundaries(self) -> None:
+        too_early = date(cs_vote.EARLIEST_YEAR - 1, 6, 1)
+        earliest = date(cs_vote.EARLIEST_YEAR, 6, 1)
+        current = date(THIS_YEAR, 6, 1)
+        too_late = date(THIS_YEAR + 1, 6, 1)
+        v_low = cs_vote.vote(
+            [reading(1.0, too_early), reading(2.0, too_early), reading(3.0, earliest)],
+            0.0,
+            5.0,
+            this_year=THIS_YEAR,
+        )
+        self.assertEqual((v_low.day, v_low.voters), (earliest, 1))
+        v_high = cs_vote.vote(
+            [reading(1.0, too_late), reading(2.0, too_late), reading(3.0, current)],
+            0.0,
+            5.0,
+            this_year=THIS_YEAR,
+        )
+        self.assertEqual((v_high.day, v_high.voters), (current, 1))
+
+    def test_earliest_time_skips_isolated_outlier_on_winning_day(self) -> None:
+        rs = [
+            reading(1.0, D, datetime(1997, 6, 14, 20, 48, 0), "stray"),
+            *[
+                reading(
+                    2.0 + i,
+                    D,
+                    datetime(1997, 6, 14, 23, 18, 0) + timedelta(seconds=i),
+                    f"real-{i}",
+                )
+                for i in range(22)
+            ],
+        ]
+        v = cs_vote.vote(rs, 0.0, 30.0)
+        self.assertEqual((v.day, v.hhmm, v.text), (D, "23:18", "real-0"))
+
+    def test_earliest_time_kept_when_middle_reading_is_outlier(self) -> None:
+        rs = [
+            reading(1.0, D, datetime(1997, 6, 14, 23, 18, 0), "first"),
+            reading(2.0, D, datetime(1997, 6, 14, 20, 48, 0), "stray"),
+            reading(3.0, D, datetime(1997, 6, 14, 23, 18, 2), "third"),
+        ]
+        v = cs_vote.vote(rs, 0.0, 10.0)
+        self.assertEqual((v.hhmm, v.text), ("23:18", "first"))
+
+    def test_earliest_time_falls_back_when_no_two_readings_agree(self) -> None:
+        rs = [
+            reading(1.0, D, datetime(1997, 6, 14, 10, 0, 0), "a"),
+            reading(2.0, D, datetime(1997, 6, 14, 14, 0, 0), "b"),
+            reading(3.0, D, datetime(1997, 6, 14, 18, 0, 0), "c"),
+        ]
+        v = cs_vote.vote(rs, 0.0, 10.0)
+        self.assertEqual((v.hhmm, v.text), ("10:00", "a"))
+
+    def test_earliest_time_outlier_threshold_is_ten_minutes(self) -> None:
+        within = [
+            reading(1.0, D, datetime(1997, 6, 14, 10, 0, 0), "at-edge"),
+            reading(2.0, D, datetime(1997, 6, 14, 10, 10, 1), "second"),
+            reading(3.0, D, datetime(1997, 6, 14, 10, 10, 2), "third"),
+        ]
+        self.assertEqual(cs_vote.vote(within, 0.0, 10.0).hhmm, "10:00")
+        over = [
+            reading(1.0, D, datetime(1997, 6, 14, 10, 0, 0), "over-edge"),
+            reading(2.0, D, datetime(1997, 6, 14, 10, 10, 2), "second"),
+            reading(3.0, D, datetime(1997, 6, 14, 10, 10, 3), "third"),
+        ]
+        self.assertEqual(cs_vote.vote(over, 0.0, 10.0).hhmm, "10:10")
+
+    def test_two_timed_readings_keep_earliest_without_outlier_filter(self) -> None:
+        rs = [
+            reading(1.0, D, datetime(1997, 6, 14, 10, 0, 0), "first"),
+            reading(2.0, D, datetime(1997, 6, 14, 23, 0, 0), "second"),
+        ]
+        v = cs_vote.vote(rs, 0.0, 10.0)
+        self.assertEqual((v.hhmm, v.text), ("10:00", "first"))
+
 
 class FlagTests(unittest.TestCase):
     """Each flag's rule, in the order the flags are reported."""
@@ -174,6 +277,20 @@ class FlagTests(unittest.TestCase):
         self.assertEqual(flags([dated(early), dated(early), dated(D)], 1), ())
         self.assertEqual(flags([dated(D), dated(early), dated(early)], 1), ())
 
+    def test_override_flags_and_out_of_order_neighbor_isolation(self) -> None:
+        later = D + timedelta(days=30)
+        ov_dated = DateVote(later, "12:00", 1.0, 1, 1, "override", override=True)
+        ov_undated = DateVote(None, None, 0.0, 0, 0, "override", override=True)
+        # Dated override clears all flags even on Jan 1 / out-of-order.
+        ov_jan1 = DateVote(date(1999, 1, 1), None, 1.0, 1, 1, "override", override=True)
+        self.assertEqual(flags([dated(later), ov_jan1, dated(later)], 1), ())
+        # Undated override carries NO_STAMP.
+        self.assertEqual(flags([ov_undated], 0), (Flag.NO_STAMP,))
+        # An out-of-order verified override on one side must not falsely flag a
+        # neighboring non-overridden clip as OUT_OF_ORDER.
+        self.assertEqual(flags([ov_dated, dated(D), dated(later)], 1), ())
+        self.assertEqual(flags([dated(later), dated(D), ov_dated], 1), ())
+
 
 class PlaceTests(unittest.TestCase):
     """A clean clip goes under its year and day; a flagged one goes to undated."""
@@ -223,10 +340,23 @@ _FLAGS = st.lists(st.sampled_from(list(Flag)), unique=True).map(tuple)
 class VotePropertyTests(unittest.TestCase):
     """Invariants of the vote for any readings and span."""
 
-    @given(st.lists(_READING, max_size=30), _SPAN, _SPAN)
-    def test_fuzz_vote(self, rs: list[ClockReading], start: float, end: float) -> None:
-        v = cs_vote.vote(rs, start, end)
+    @given(
+        st.lists(_READING, max_size=30),
+        _SPAN,
+        _SPAN,
+        st.none() | st.integers(min_value=cs_vote.EARLIEST_YEAR, max_value=2030),
+    )
+    def test_fuzz_vote(
+        self, rs: list[ClockReading], start: float, end: float, this_year: int | None
+    ) -> None:
+        v = cs_vote.vote(rs, start, end, this_year=this_year)
         days = [r.day for r in rs if r.day is not None and start <= r.t < end]
+        if this_year is not None:
+            plausible = [
+                d for d in days if cs_vote.EARLIEST_YEAR <= d.year <= this_year
+            ]
+            if plausible:
+                days = plausible
         self.assertEqual(v.voters, len(days))
         if days:
             self.assertGreater(v.share, 0.0)

@@ -22,7 +22,9 @@ from cs_categorize_tools import SceneJob  # noqa: E402 - same bootstrap
 from cs_categorize_types import Scene  # noqa: E402 - same bootstrap
 from cs_errors import MissingToolError, ServiceError  # noqa: E402 - same bootstrap
 
-NOT_INSTALLED = "Ollama is not installed: ollama was not found on PATH"
+NOT_INSTALLED = (
+    "Ollama is not installed: ollama was not found on PATH or standard install folders"
+)
 EMPTY = "the model gave an empty answer"
 
 

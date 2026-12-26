@@ -188,11 +188,21 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
         self.cut_failing: set[Path] = set()
         self.enterContext(mock.patch.object(cs_cut, "cut_tape", self._fake_cut))
 
-    def _fake_cut(self, tape: Path, plan: Path, enc: cs_cut.EncodeSettings) -> Path:
+    def _fake_cut(
+        self,
+        tape: Path,
+        plan: Path,
+        enc: cs_cut.EncodeSettings,
+        *,
+        on_clip: cs_progress.OnClip | None = None,
+    ) -> Path:
         """Record the call; fail a chosen tape, else return the clips folder."""
         self.cuts.append((tape, plan, enc))
         if tape in self.cut_failing:
             raise ProcessError("ffmpeg exited 1")
+        if on_clip is not None:
+            on_clip(1, 2)
+            on_clip(2, 2)
         return plan.parent / "clips"
 
     def split(self, *extra: str) -> tuple[int, str, str]:
@@ -225,11 +235,12 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
         code, out, _ = self.split("--progress-lines")
         self.assertEqual(code, 0)
         steps = [f"tape: step {n} of 8" for n in range(1, 9)]
+        cuts = ["cut: clip 1 of 2", "cut: clip 2 of 2"]
         run_a, run_b = (self.work / s / "run-01" for s in ("a", "b"))
         self.assertEqual(
             out.splitlines(),
-            [*steps, f"OK {self.a} -> {run_a / 'clips'} (2 clips)",
-             *steps, f"OK {self.b} -> {run_b / 'clips'} (2 clips)"],
+            [*steps, *cuts, f"OK {self.a} -> {run_a / 'clips'} (2 clips)",
+             *steps, *cuts, f"OK {self.b} -> {run_b / 'clips'} (2 clips)"],
         )  # fmt: skip
 
     def test_analyze_announces_nothing(self) -> None:
@@ -284,16 +295,23 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
         self.assertEqual(self.calls, [])
 
     def test_control_and_format_characters_in_tape_or_error_are_escaped(self) -> None:
-        odd = self.a.parent / "bad\x1b[31m\u202e\ntape.mp4"
+        # Windows NTFS forbids ASCII control chars (\x1b, \n) in filenames; U+202E is valid.
+        name = (
+            "bad\u202etape.mp4"
+            if sys.platform == "win32"
+            else "bad\x1b[31m\u202e\ntape.mp4"
+        )
+        odd = self.a.parent / name
         odd.write_bytes(b"tape")
         self.failing.add(odd)
         code, out, _ = run_main(["split", "--input", str(odd)])
         self.assertEqual(code, 1)
         self.assertEqual(len(out.splitlines()), 1)
-        self.assertNotIn("\x1b", out)
         self.assertNotIn("\u202e", out)
-        self.assertIn("\\x1b", out)
         self.assertIn("\\u202e", out)
+        if sys.platform != "win32":
+            self.assertNotIn("\x1b", out)
+            self.assertIn("\\x1b", out)
 
     def test_dispatch_escapes_control_and_format_characters_on_stderr(self) -> None:
         args = argparse.Namespace(

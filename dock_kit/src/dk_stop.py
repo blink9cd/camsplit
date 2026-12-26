@@ -68,7 +68,9 @@ class StopSeams:
     monotonic: Callable[[], float]
 
 
-def stop(state: Path, job_id: str, spec: StopSpec, seams: StopSeams) -> str:
+def stop(  # pragma: only-on posix
+    state: Path, job_id: str, spec: StopSpec, seams: StopSeams
+) -> str:
     """Stop the running job *job_id* by *spec*; ``stopped`` or ``killed after <N> s``.
 
     Raises StopRefused, before writing or signaling anything, when it is not the
@@ -85,7 +87,9 @@ def stop(state: Path, job_id: str, spec: StopSpec, seams: StopSeams) -> str:
     return f"killed after {spec.grace_seconds:g} s"
 
 
-def _signal_if_present(pgid: int, signum: int, seams: StopSeams) -> bool:
+def _signal_if_present(  # pragma: only-on posix
+    pgid: int, signum: int, seams: StopSeams
+) -> bool:
     """Send *signum* to the group *pgid*; False when the group is already gone.
 
     PermissionError (EPERM) counts as present, as `_alive` counts it: macOS answers so
@@ -101,7 +105,9 @@ def _signal_if_present(pgid: int, signum: int, seams: StopSeams) -> bool:
     return True
 
 
-def _checked_running(state: Path, job_id: str, seams: StopSeams) -> dk_running.Running:
+def _checked_running(  # pragma: only-on posix
+    state: Path, job_id: str, seams: StopSeams
+) -> dk_running.Running:
     """``running.json``'s Running when all five checks pass, else StopRefused."""
     if not dk_spool.JOB_ID_PATTERN.match(job_id):
         raise StopRefused(f"not a job id: {job_id!r}")
@@ -117,7 +123,9 @@ def _checked_running(state: Path, job_id: str, seams: StopSeams) -> dk_running.R
     return running
 
 
-def _group_ended_within(pgid: int, grace: float, seams: StopSeams) -> bool:
+def _group_ended_within(  # pragma: only-on posix
+    pgid: int, grace: float, seams: StopSeams
+) -> bool:
     """Whether the group *pgid* ends within *grace* seconds, polled on an escalating schedule.
 
     The poll interval doubles from `FIRST_POLL_SECONDS` to `LAST_POLL_SECONDS`, and the
@@ -134,7 +142,9 @@ def _group_ended_within(pgid: int, grace: float, seams: StopSeams) -> bool:
     return True
 
 
-def _alive(probe: Callable[[int, int], None], target: int) -> bool:
+def _alive(  # pragma: only-on posix
+    probe: Callable[[int, int], None], target: int
+) -> bool:
     """Whether *probe* (``os.kill`` or `signal_group`) finds *target* with signal 0.
 
     PermissionError means it exists but may not be signaled: alive. That includes a
@@ -150,7 +160,7 @@ def _alive(probe: Callable[[int, int], None], target: int) -> bool:
     return True
 
 
-def _lock_held(state: Path) -> bool:
+def _lock_held(state: Path) -> bool:  # pragma: only-on posix
     """Whether someone holds *state*'s drain lock; a lock that cannot be probed is not.
 
     Not held, rather than an error: `stop` then refuses, which is the safe answer when
@@ -162,7 +172,7 @@ def _lock_held(state: Path) -> bool:
         return False
 
 
-def _kill_signal() -> int:
+def _kill_signal() -> int:  # pragma: only-on posix
     """SIGKILL, which only POSIX has.
 
     Behind a ``sys.platform`` check, the one test mypy narrows on, so the type checker's
@@ -173,7 +183,7 @@ def _kill_signal() -> int:
     return signal.SIGKILL
 
 
-def signal_group(pgid: int, signum: int) -> None:
+def signal_group(pgid: int, signum: int) -> None:  # pragma: only-on posix
     """Send *signum* to the process group *pgid* (``os.killpg``, POSIX only)."""
     if sys.platform == "win32":  # pragma: no cover - dock_kit runs on macOS alone
         raise OSError("no process groups on Windows")

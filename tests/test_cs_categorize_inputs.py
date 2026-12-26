@@ -93,10 +93,20 @@ class RunCase(unittest.TestCase):
         )
         return path
 
-    def load(self, clips: Path | None = None, **kw: Path | None) -> ci.TapeInputs:
+    def load(
+        self,
+        clips: Path | None = None,
+        *,
+        plan: Path | None = None,
+        splits: Path | None = None,
+        use_latest_signals: bool = False,
+    ) -> ci.TapeInputs:
         """Load the inputs of `clips` (the cut's folder by default)."""
         return ci.load_tape_inputs(
-            clips or self.clips, plan=kw.get("plan"), splits=kw.get("splits")
+            clips or self.clips,
+            plan=plan,
+            splits=splits,
+            use_latest_signals=use_latest_signals,
         )
 
 

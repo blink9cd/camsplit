@@ -85,7 +85,9 @@ def stream_audio(
     if not has_audio:
         return ()
     argv = audio_argv(cs_proc.require_tool("ffmpeg"), path)
-    timeout = max(MIN_TIMEOUT_S, duration * TIMEOUT_PER_TAPE_SECOND)
+    timeout = cs_proc.cap_timeout(
+        max(MIN_TIMEOUT_S, duration * TIMEOUT_PER_TAPE_SECOND)
+    )
     return tuple(
         samples_of(np.frombuffer(frame, dtype="<i2"), index * WINDOW_S)
         for index, frame in enumerate(cs_proc.stream_raw(argv, FRAME_BYTES, timeout))

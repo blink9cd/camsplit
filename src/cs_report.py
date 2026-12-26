@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import html
 import os
-from collections.abc import Mapping
+import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import cs_probe
@@ -32,6 +33,9 @@ THUMB_WIDTH = 240
 THUMB_OFFSET_S = 0.5
 #: One ffmpeg seek and one decoded frame; a minute leaves room for a slow disk.
 THUMB_TIMEOUT_S = 60.0
+#: Memory bound for one single-frame JPEG thumbnail grab (measured ~84 MiB peak RSS on
+#: macOS; 2 GiB gives >20x headroom).
+THUMB_MEMORY_LIMIT = 2 << 30
 REPORT_NAME = "report.html"
 THUMBS_DIR = "thumbs"
 _MS_PER_S = 1000
@@ -186,8 +190,8 @@ def _dropped_sections(plan: Plan, ctx: _Context) -> str:
     """The dropped-spans part of the page, with how to keep them when there are any."""
     parts = [_dropped_section(n, d, ctx) for n, d in enumerate(plan.dropped, start=1)]
     keep = (
-        "<p>These spans were too short to be clips. Run again with "
-        "<code>--min-clip 0</code> to keep them.</p>"
+        "<p>These spans were too short to be clips. Set Min clip to 0 in Settings "
+        "(Cut detection) and run again to keep them.</p>"
         if parts
         else ""
     )
@@ -259,8 +263,18 @@ def _make_thumbs_dir(run_dir: Path) -> Path:
     return folder
 
 
+def run_thumb(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run one report thumbnail ffmpeg call under THUMB_MEMORY_LIMIT."""
+    # native-input: ffmpeg report_thumb
+    return cs_proc.run_bounded(argv, timeout, memory_limit=THUMB_MEMORY_LIMIT)
+
+
+#: Runners that invoke the real ffmpeg binary on PATH.
+_REAL_RUNNERS: tuple[cs_proc.Runner, ...] = (cs_proc.run, run_thumb)
+
+
 def write_report(
-    run_dir: Path, plan: Plan, tape: Path, *, runner: cs_proc.Runner = cs_proc.run
+    run_dir: Path, plan: Plan, tape: Path, *, runner: cs_proc.Runner = run_thumb
 ) -> Path:
     """Write the thumbnails and report.html into `run_dir`; return the report's path.
 
@@ -271,7 +285,7 @@ def write_report(
     _check_free(run_dir)
     # Still refused here, and at publish: a name another program claims after the check.
     folder = _make_thumbs_dir(run_dir)
-    ffmpeg = cs_proc.require_tool("ffmpeg") if runner is cs_proc.run else "ffmpeg"
+    ffmpeg = cs_proc.require_tool("ffmpeg") if runner in _REAL_RUNNERS else "ffmpeg"
     thumbs: dict[str, str] = {}
     for stem, t in thumb_times(plan):
         out = folder / f"{stem}.jpg"

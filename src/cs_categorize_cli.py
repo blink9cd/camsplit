@@ -91,6 +91,16 @@ def register[P: argparse.ArgumentParser](
         "omitted, found beside the plan",
     )  # fmt: skip
     command.add_argument(
+        "--use-latest-signals", action="store_true",
+        help="read signals.json from the highest-numbered sibling run-NN folder "
+        "beside the plan's run folder instead of the plan's own signals.json",
+    )  # fmt: skip
+    command.add_argument(
+        "--date-overrides", type=Path, metavar="FILE", default=None,
+        help="JSON file mapping clip file names to verified dates or undated, "
+        "overriding the stamp vote",
+    )  # fmt: skip
+    command.add_argument(
         "--work", type=Path, metavar="DIR", default=None,
         help="the folder categorized/ is made in; omitted, the clips folder's nearest "
         "ancestor named work",
@@ -114,6 +124,21 @@ def _add_judging_options(command: argparse.ArgumentParser) -> None:
         "--link", action="store_true",
         help="hard-link each clip instead of copying it (one volume only; never edit "
         "a linked clip in place, since that edits the original)",
+    )  # fmt: skip
+    command.add_argument(
+        "--resume", action="store_true",
+        help="carry over clips that already passed in an earlier matching run instead "
+        "of re-running OCR, scene captions, and transcription",
+    )  # fmt: skip
+    command.add_argument(
+        "--clean-names", action="store_true",
+        help="name output clips cleanly from date, short scene or title summary, and "
+        "compact tape tag; falls back to date and tag when summaries are unavailable",
+    )  # fmt: skip
+    command.add_argument(
+        "--separate-notes", action="store_true",
+        help="write each clip's .txt sidecar into a mirrored notes/ folder instead of "
+        "beside the video file",
     )  # fmt: skip
     _add_transcript_options(command)
     _add_scene_options(command)
@@ -227,10 +252,14 @@ def run_categorize(args: argparse.Namespace, *, tool_version: str) -> int:
         scene=args.scene,
         caption_model=args.caption_model,
         ollama_models=args.ollama_models,
+        clean_names=args.clean_names,
+        separate_notes=args.separate_notes,
     )
     request = Request(
         clips_dirs=tuple(args.clips_dir), plan=args.plan, splits=args.splits,
-        work=args.work, settings=settings,
+        work=args.work, settings=settings, resume=args.resume,
+        use_latest_signals=args.use_latest_signals,
+        date_overrides=args.date_overrides,
     )  # fmt: skip
     on_clip = _print_progress if args.progress_lines else None
     outcome = cs_categorize.categorize(

@@ -88,6 +88,51 @@ enum SecretFileStore {
     }
   }
 
+  /// Read a manifest-declared TOML boolean switch under *home*, returning *spec.defaultValue*
+  /// when the target file, section, or key is absent or unreadable.
+  static func readTomlBool(_ spec: TomlSwitchSpec, home: String = NSHomeDirectory()) -> Bool {
+    guard let parts = SecretTarget.components(spec.target), let leaf = parts.last,
+      let parentFD = try? openParentDirectory(
+        home: home, dirs: Array(parts.dropLast()), create: false)
+    else { return spec.defaultValue }
+    defer { close(parentFD) }
+    guard let data = try? readRegularAt(parentFD: parentFD, leaf: leaf),
+      let text = String(data: data, encoding: .utf8)
+    else { return spec.defaultValue }
+    return SecretCodec.tomlBoolValue(
+      text, section: spec.section, key: spec.key, defaultValue: spec.defaultValue)
+  }
+
+  /// Atomically update *spec*'s TOML boolean under *home* at mode 0600 (preserving comments
+  /// and sibling keys), refusing symlinks, non-regular files, and oversized or non-UTF-8 files.
+  static func writeTomlBool(
+    _ spec: TomlSwitchSpec, value: Bool, home: String = NSHomeDirectory()
+  ) throws {
+    guard let parts = SecretTarget.components(spec.target), let leaf = parts.last else {
+      throw SecretStoreError.invalidTarget
+    }
+    guard
+      let parentFD = try openParentDirectory(
+        home: home, dirs: Array(parts.dropLast()), create: true)
+    else { throw SecretStoreError.invalidTarget }
+    defer { close(parentFD) }
+
+    let existingText: String
+    if let existing = try readRegularAt(parentFD: parentFD, leaf: leaf) {
+      guard let decoded = String(data: existing, encoding: .utf8) else {
+        throw SecretWriteError.unreadable
+      }
+      existingText = decoded
+    } else {
+      existingText = ""
+    }
+    let updated = SecretCodec.updateTomlBool(
+      existingText, section: spec.section, key: spec.key, value: value)
+    let data = Data(updated.utf8)
+    guard data.count <= SecretCodec.maxBytes else { throw SecretWriteError.tooLarge }
+    try writePrivateAt(parentFD: parentFD, leaf: leaf, data: data)
+  }
+
   /// Pin *home* and walk each intermediate component with `O_NOFOLLOW`, creating missing
   /// directories at mode 0700 when *create* is true. Returns nil only when *create* is
   /// false and a directory does not exist (`ENOENT`).

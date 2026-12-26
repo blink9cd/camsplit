@@ -99,7 +99,7 @@ class InstallPlanAndApplyTests(InstallTestCase):
         self.assertIn("Dry run (--install, target: launchd)", out)
         self.assertIn(str(Path(log_dir)), out)
         self.assertIn("nightly.plist", out)
-        self.assertIn("launchctl bootstrap gui/501", out)
+        self.assertIn("/bin/launchctl bootstrap gui/501", out)
 
     def test_launchd_apply_creates_dirs_writes_plist_and_bootstraps(self) -> None:
         host, runner = self.make_host("darwin")
@@ -119,7 +119,7 @@ class InstallPlanAndApplyTests(InstallTestCase):
         self.assertTrue(plist.is_file())
         self.assertTrue(log_dir.is_dir())
         self.assertEqual(
-            runner.calls, [["launchctl", "bootstrap", "gui/501", str(plist)]]
+            runner.calls, [["/bin/launchctl", "bootstrap", "gui/501", str(plist)]]
         )
         self.assertIn(str(plist), out)
 
@@ -139,7 +139,7 @@ class InstallPlanAndApplyTests(InstallTestCase):
         self.assertEqual(runner.calls, [])
         self.assertEqual(plist.read_bytes(), b"old")
 
-        bootout_cmd = ("launchctl", "bootout", "gui/501/nightly")
+        bootout_cmd = ("/bin/launchctl", "bootout", "gui/501/nightly")
         host2, runner2 = self.make_host(
             "darwin",
             responses={
@@ -153,8 +153,8 @@ class InstallPlanAndApplyTests(InstallTestCase):
         self.assertEqual(
             runner2.calls,
             [
-                ["launchctl", "bootout", "gui/501/nightly"],
-                ["launchctl", "bootstrap", "gui/501", str(plist)],
+                ["/bin/launchctl", "bootout", "gui/501/nightly"],
+                ["/bin/launchctl", "bootstrap", "gui/501", str(plist)],
             ],
         )
         self.assertNotEqual(plist.read_bytes(), b"old")
@@ -235,7 +235,7 @@ class UninstallPlanAndApplyTests(InstallTestCase):
         code, out, err = self.run_cli(["--name", "nightly", "--uninstall"], host=host)
         self.assertEqual(code, 0, err)
         self.assertIn("Dry run (--uninstall, target: launchd)", out)
-        self.assertIn("launchctl bootout gui/501/nightly", out)
+        self.assertIn("/bin/launchctl bootout gui/501/nightly", out)
         self.assertIn(str(plist), out)
         self.assertTrue(plist.is_file())
         self.assertEqual(runner.calls, [])
@@ -245,7 +245,9 @@ class UninstallPlanAndApplyTests(InstallTestCase):
         )
         self.assertEqual(code2, 0, err2)
         self.assertFalse(plist.exists())
-        self.assertEqual(runner.calls, [["launchctl", "bootout", "gui/501/nightly"]])
+        self.assertEqual(
+            runner.calls, [["/bin/launchctl", "bootout", "gui/501/nightly"]]
+        )
         self.assertIn(str(plist), out2)
 
     def test_systemd_uninstall_dry_run_and_apply(self) -> None:
@@ -333,7 +335,7 @@ class InstallRefusalAndErrorTests(InstallTestCase):
 
     def test_install_command_failure_returns_exit_two(self) -> None:
         plist = self.home / "Library" / "LaunchAgents" / "nightly.plist"
-        cmd = ("launchctl", "bootstrap", "gui/501", str(plist))
+        cmd = ("/bin/launchctl", "bootstrap", "gui/501", str(plist))
         host, _runner = self.make_host(
             "darwin",
             responses={cmd: sched_install.CommandResult(5, stderr="bootstrap failed")},
@@ -359,7 +361,7 @@ class InstallRefusalAndErrorTests(InstallTestCase):
         self.assertIn("disk full", err2)
 
     def test_uninstall_command_and_unlink_errors_return_exit_two(self) -> None:
-        cmd = ("launchctl", "bootout", "gui/501/nightly")
+        cmd = ("/bin/launchctl", "bootout", "gui/501/nightly")
         host, _runner = self.make_host(
             "darwin",
             responses={cmd: sched_install.CommandResult(1, stderr="bootout error")},

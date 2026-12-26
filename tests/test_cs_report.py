@@ -141,10 +141,10 @@ class RenderTests(unittest.TestCase):
     ) -> None:
         self.assertIn("Dropped spans", self.page)
         self.assertIn("under --min-clip 1 s", self.page)
-        self.assertIn("--min-clip 0", self.page)
-        # "Run", not "Split": the page is analyze's too, and split is a command name.
+        self.assertNotIn("--min-clip 0", self.page)
         self.assertIn(
-            "Run again with <code>--min-clip 0</code> to keep them.", self.page
+            "Set Min clip to 0 in Settings (Cut detection) and run again to keep them.",
+            self.page,
         )
         self.assertIn("start, 00:00:10.200", self.page)
         self.assertIn("end, 00:00:10.600", self.page)
@@ -155,7 +155,7 @@ class RenderTests(unittest.TestCase):
     def test_no_dropped_spans_says_none_and_omits_the_keep_hint(self) -> None:
         page = cs_report.render_html(dataclasses.replace(self.plan, dropped=()), {})
         self.assertIn("Dropped spans", page)
-        self.assertNotIn("--min-clip 0", page)
+        self.assertNotIn("Set Min clip to 0", page)
 
     def test_no_external_url(self) -> None:
         self.assertNotIn("http", self.page)
@@ -318,11 +318,12 @@ class WriteReportTests(TempCase):
         rec = _Recorder()
 
         def _bounded(
-            argv: list[str], timeout: float
+            argv: list[str], timeout: float, *, memory_limit: int = 0
         ) -> subprocess.CompletedProcess[str]:
+            del memory_limit
             return rec(argv, timeout)
 
-        # The real cs_proc.run stays the default; only its process launch is replaced, so
+        # The real run_thumb stays the default; only its process launch is replaced, so
         # no ffmpeg runs and the PATH lookup is the patched one.
         with (
             mock.patch.object(cs_proc, "require_tool", return_value="/x/ffmpeg") as req,

@@ -149,6 +149,7 @@ class FakeFfmpegCase(unittest.TestCase):
         self.bin = tmp / "bin"
         self.bin.mkdir()
         self.enterContext(mock.patch.dict(os.environ, {"PATH": str(self.bin)}))
+        self.enterContext(mock.patch.object(cs_proc, "STANDARD_TOOL_DIRS", ()))
         _fakes.patch_windows_memory_limit(self)
 
     def _fake(self, body: str) -> None:

@@ -99,6 +99,8 @@ class Request:
     secure_timestamp: bool = False
     #: build-portable's ``--notarize-profile`` Keychain profile name.
     notarize_profile: str | None = None
+    #: enqueueing modes' ``--file``: local file chosen for a `pick_file` action.
+    file: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -191,7 +193,11 @@ def _queue_and_run(request: Request, context: Context) -> int:
             print("queued 1 action", file=context.out)
         else:
             refused, jobs = dk_enqueue.enqueue(
-                context, request.items or (), request.action, ask=not request.yes
+                context,
+                request.items or (),
+                request.action,
+                ask=not request.yes,
+                file=request.file,
             )
     if request.via_app and jobs:
         dk_app_open.show_in_app(
@@ -346,7 +352,7 @@ def _forget(request: Request, context: Context) -> int:
     return EXIT_DONE
 
 
-def _install_app(request: Request, context: Context) -> int:
+def _install_app(request: Request, context: Context) -> int:  # pragma: only-on posix
     """Build, sign and install the Dock app (``dk_app_install``).
 
     The installer is imported only here and in `_uninstall_app`, so no other mode
@@ -356,9 +362,13 @@ def _install_app(request: Request, context: Context) -> int:
         import dk_app_install
     except ImportError as error:
         raise _missing_signed_app(error) from None
-    host = (context.app_host or dk_app_install.real_host_for)(context.entry)
-    signing = signing_config_path(request.signing_config, context.home)
-    return dk_app_install.run_install(
+    host = (  # pragma: only-on posix
+        context.app_host or dk_app_install.real_host_for
+    )(context.entry)
+    signing = signing_config_path(  # pragma: only-on posix
+        request.signing_config, context.home
+    )
+    return dk_app_install.run_install(  # pragma: only-on posix
         context.manifest,
         context.entry,
         request.pythons,
@@ -374,8 +384,10 @@ def _uninstall_app(_request: Request, context: Context) -> int:
         import dk_app_install
     except ImportError as error:
         raise _missing_signed_app(error) from None
-    host = (context.app_host or dk_app_install.real_host_for)(context.entry)
-    return dk_app_install.run_uninstall(context.manifest, host)
+    host = (  # pragma: only-on posix
+        context.app_host or dk_app_install.real_host_for
+    )(context.entry)
+    return dk_app_install.run_uninstall(context.manifest, host)  # pragma: only-on posix
 
 
 def _build_portable(request: Request, context: Context) -> int:
@@ -387,15 +399,21 @@ def _build_portable(request: Request, context: Context) -> int:
         raise _missing_signed_app(error) from None
     assert request.out_dir is not None  # checked by dock_kit.check_options
     assert request.formula is not None  # checked by dock_kit.check_options
-    host = (context.app_host or dk_app_install.real_host_for)(context.entry)
-    signing = signing_config_path(request.signing_config, context.home)
-    python_rel = (
+    host = (  # pragma: only-on posix
+        context.app_host or dk_app_install.real_host_for
+    )(context.entry)
+    signing = signing_config_path(  # pragma: only-on posix
+        request.signing_config, context.home
+    )
+    python_rel = (  # pragma: only-on posix
         request.python_rel
         if request.python_rel is not None
         else dk_app_portable.DEFAULT_PORTABLE_PYTHON_REL
     )
-    use_timestamp = request.secure_timestamp or request.notarize_profile is not None
-    return dk_app_portable.run_build_portable(
+    use_timestamp = (  # pragma: only-on posix
+        request.secure_timestamp or request.notarize_profile is not None
+    )
+    return dk_app_portable.run_build_portable(  # pragma: only-on posix
         context.manifest,
         context.entry,
         request.out_dir,
@@ -414,7 +432,7 @@ def _missing_signed_app(error: ImportError) -> OSError:
     return OSError(f"the app modes need signed_app beside the kit ({error})")
 
 
-def signing_config_path(text: str, home: Path) -> Path:
+def signing_config_path(text: str, home: Path) -> Path:  # pragma: only-on posix
     """*text* as a path, a leading ``~/`` standing for *home*, the CLI's home."""
     if text.startswith(_HOME_PREFIX):
         return home / text.removeprefix(_HOME_PREFIX)

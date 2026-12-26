@@ -5,6 +5,7 @@
 // (`IncomingURL`, `NotificationReply`, `Intent`, `Commands`), tested there.
 import AppKit
 import DockCore
+import UniformTypeIdentifiers
 
 extension StatusModel {
   /// The status line after a drop holding nothing the tool takes: what it does take.
@@ -134,26 +135,46 @@ extension StatusModel {
     }
   }
 
-  /// A button on *detail*: its sheet first when it has one, else at once. Running the item
+  /// A button on *detail*: if *intent* is a `pick_file` action with no file chosen yet,
+  /// asks for one first; then its sheet when it has one, else at once. Running the item
   /// again is held as a drop is while a tool setting fails its check (``enqueue(_:)``).
   func request(_ intent: Intent, on detail: RunDetail) {
-    if case .action(let info, _) = intent, info.name == ActionInfo.run,
+    if case .action(let info, _, _) = intent, info.name == ActionInfo.run,
       let notice = settingNotice
     {
       openSettingsWindow(at: notice)
       return
     }
-    guard let text = detail.confirmation(for: intent) else {
-      perform(intent)
+    let resolved: Intent
+    if case .action(let info, let item, nil) = intent, let pick = info.pickFile {
+      guard let url = pickFile(pick, pick.inItem ? item : nil) else { return }
+      if pick.inItem {
+        guard let chosenPath = ItemURLs.canonicalPath(url),
+          let folderPath = ItemURLs.canonicalPath(URL(filePath: item)),
+          RecordPath.isInside(chosenPath, folder: folderPath)
+        else {
+          statusLine = "Choose a file inside \(detail.row.title)."
+          return
+        }
+        resolved = .action(info, item: item, file: chosenPath)
+      } else {
+        resolved = .action(info, item: item, file: url.path(percentEncoded: false))
+      }
+    } else {
+      resolved = intent
+    }
+    guard let text = detail.confirmation(for: resolved) else {
+      perform(resolved)
       return
     }
-    sheet = PendingSheet(text: text, title: intent.title, answer: .intent(intent))
+    sheet = PendingSheet(text: text, title: resolved.title, answer: .intent(resolved))
   }
 
   /// A global action button from the toolbar: opens Settings if required tool settings
-  /// fail validation, else asks its confirmation sheet (when declared) or queues it now.
+  /// fail validation (unless `requiresSetting` is false), else asks its confirmation
+  /// sheet (when declared) or queues it now.
   func requestGlobal(_ action: ActionInfo) {
-    if let notice = settingNotice {
+    if action.requiresSetting, let notice = settingNotice {
       openSettingsWindow(at: notice)
       return
     }
@@ -165,12 +186,38 @@ extension StatusModel {
     sheet = PendingSheet(text: text, title: action.label, answer: .intent(intent))
   }
 
+  /// Execute an allowlisted inline fix action from a global-action record row.
+  func performGlobalRecordAction(_ action: GlobalRecordAction) {
+    guard let resolved = action.resolve(in: status, secrets: settings.secrets) else { return }
+    switch resolved {
+    case .openSettings(let key):
+      settingsFocus = key
+      openSettings?()
+      NSApp.activate()
+    case .resetSettings:
+      askResetToolSettings()
+    case .runGlobal(let info):
+      requestGlobal(info)
+    case .openSecret(let secretID):
+      secretFocus = secretID
+      openSettings?()
+      NSApp.activate()
+    case .reveal(let path):
+      guard FileManager.default.fileExists(atPath: path) else {
+        statusLine = "Could not reveal \(path): file or folder does not exist."
+        return
+      }
+      NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+    }
+  }
+
   /// Run what a confirmed sheet asked for.
   func perform(_ answer: PendingSheet.Answer) {
     switch answer {
     case .intent(let intent): perform(intent)
     case .drop(let drop): queue(drop)
     case .forget(let jobIDs): forget(jobIDs)
+    case .resetToolSettings: resetToolSettings()
     }
   }
 
@@ -260,6 +307,23 @@ extension StatusModel {
   func reveal(_ detail: RunDetail) {
     guard !detail.item.isEmpty else { return }
     NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: detail.item)])
+  }
+
+  /// Open a modal single-file panel configured from *spec* (starting in *directory* when
+  /// provided), returning the chosen URL or nil when canceled.
+  static func openFilePicker(_ spec: FilePickSpec, directory: String?) -> URL? {
+    let panel = NSOpenPanel()
+    panel.canChooseFiles = true
+    panel.canChooseDirectories = false
+    panel.allowsMultipleSelection = false
+    panel.message = spec.prompt
+    if let directory {
+      panel.directoryURL = URL(fileURLWithPath: directory, isDirectory: true)
+    }
+    let types = spec.extensions.compactMap { UTType(filenameExtension: $0) }
+    if !types.isEmpty { panel.allowedContentTypes = types }
+    guard panel.runModal() == .OK else { return nil }
+    return panel.url
   }
 
   /// The open panel, limited to the kinds the tool takes; what is chosen is received as a

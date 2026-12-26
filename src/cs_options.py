@@ -1,4 +1,4 @@
-"""Decision and junk threshold options shared by `analyze`, `replan`, and `split`.
+"""Decision and junk threshold options shared by `analyze`, `replan`, `reclock`, and `split`.
 
 Each threshold option is written out, not generated from the dataclass's fields, so a
 reader (or a tool reading the syntax tree) sees every option. The name is the field's

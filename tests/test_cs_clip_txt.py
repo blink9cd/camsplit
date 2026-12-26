@@ -125,6 +125,14 @@ class CameraDateTests(unittest.TestCase):
             "1997-06-14 (camera clock, 4 of 5 readings agree, 0.80; may be wrong)",
         )
 
+    def test_verified_override_with_and_without_time(self) -> None:
+        with_time = DateVote(DAY, "15:41", 1.0, 1, 1, "override", override=True)
+        self.assertEqual(
+            self._date(with_time, DATED), "1997-06-14 15:41 (verified override)"
+        )
+        day_only = DateVote(DAY, None, 1.0, 1, 1, "override", override=True)
+        self.assertEqual(self._date(day_only, DATED), "1997-06-14 (verified override)")
+
     def test_no_stamp(self) -> None:
         vote = DateVote(day=None, hhmm=None, share=0.0, voters=0, winners=0, text="")
         self.assertEqual(
@@ -277,7 +285,8 @@ class TranscriptLineTests(unittest.TestCase):
     def test_skipped_gives_its_reason(self) -> None:
         for detail in (
             "--no-transcript",
-            "Whisper is not installed: whisper-cli was not found on PATH",
+            "Whisper is not installed: whisper-cli was not found on PATH or standard "
+            "install folders",
         ):
             with self.subTest(detail=detail):
                 self.assertEqual(
@@ -371,6 +380,45 @@ class RenderPropertyTests(unittest.TestCase):
         text.encode("utf-8")
         for line, label in zip(lines, LABELS, strict=True):
             self.assertEqual(line[:13], f"{label:<13}")
+
+
+class RewriteHeaderTests(unittest.TestCase):
+    """extract_description_lines and rewrite_header preserve lines 4-6 verbatim."""
+
+    def test_extract_description_lines_returns_lines_4_to_6(self) -> None:
+        prior = cs_clip_txt.render(SOURCE, VOTE, DATED, TITLE, SPEECH, SCENE)
+        lines = prior.splitlines()
+        self.assertEqual(
+            cs_clip_txt.extract_description_lines(prior),
+            (lines[3], lines[4], lines[5]),
+        )
+
+    def test_extract_description_lines_rejects_malformed_records(self) -> None:
+        valid = cs_clip_txt.render(SOURCE, VOTE, DATED, TITLE, SPEECH, SCENE)
+        bad_cases = [
+            "",
+            "ok\n",
+            "\n".join(valid.splitlines()[:5]) + "\n",
+            valid + "\n",
+            valid.replace("Title text:", "Titles:    "),
+            valid.replace("Scene:     ", "Caption:   "),
+            valid.replace("Transcript:", "Speech:    "),
+            valid.replace("Clip:      ", "File:      "),
+        ]
+        for bad in bad_cases:
+            with self.subTest(bad=bad[:30]):
+                self.assertIsNone(cs_clip_txt.extract_description_lines(bad))
+
+    def test_rewrite_header_updates_lines_1_to_3_and_preserves_4_to_6(self) -> None:
+        prior = cs_clip_txt.render(
+            SOURCE, _vote(None), _undated(Flag.NO_STAMP), TITLE, SPEECH, SCENE
+        )
+        rewritten = cs_clip_txt.rewrite_header(prior, SOURCE, VOTE, DATED)
+        expected = cs_clip_txt.render(SOURCE, VOTE, DATED, TITLE, SPEECH, SCENE)
+        self.assertEqual(rewritten, expected)
+
+    def test_rewrite_header_returns_none_for_corrupt_prior(self) -> None:
+        self.assertIsNone(cs_clip_txt.rewrite_header("corrupt\n", SOURCE, VOTE, DATED))
 
 
 if __name__ == "__main__":

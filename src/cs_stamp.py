@@ -94,16 +94,19 @@ _DOTTED = re.compile(
     re.ASCII,
 )
 # Bounded on both sides, so a clock never starts or ends inside a longer digit run:
-# "2019:30" and "2000.12.25" hold no clock. One space may follow a separator:
-# OCR reads "5:59: 30AM" off a stamp whose second digits sit a little apart.
+# "2019:30" and "2000.12.25" hold no clock. One space may follow a separator ("5:59: 30AM");
+# 1-2 spaces before a colon with valid seconds are also accepted when AM/PM follows
+# ("2:39 :22PM", "2:39 : 22PM"), without capturing unrelated trailing tokens like ".05".
 # The separators are captured: a clock with a dot is refused unless _make_time finds it
 # safe (see _dotted_clock_refused).
 _TIME = re.compile(
-    r"(?<![\w:.])(\d{1,2})([:.])\s?(\d{2})(?!\d)(?:([:.])\s?(\d{2})(?!\d))?\s*([AP]M)?",
+    r"(?<![\w:.])(\d{1,2})([:.])\s?(\d{2})(?!\d)"
+    r"(?:([:.])\s?(\d{2})(?!\d)|[ \t]{1,2}:[ \t]?([0-5]\d)(?!\d)(?=\s*[AP]M))?"
+    r"\s*([AP]M)?",
     re.ASCII,
 )
-# The groups a clock reading can end on: minutes, seconds, AM/PM.
-_TIME_LAST_GROUPS = (3, 5, 6)
+# The groups a clock reading can end on: minutes, seconds (unspaced or spaced), AM/PM.
+_TIME_LAST_GROUPS = (3, 5, 6, 7)
 # What precedes a dotted clock that is really the day and year of a dotted date, as in
 # " 6. 4.07PM" or "6-4.07PM": a digit, an optional space, a date separator, an optional
 # space. Searched only in the few characters before the clock.
@@ -271,7 +274,7 @@ def _dotted_clock_refused(m: re.Match[str]) -> bool:
     separators = (m[2], m[4])
     if "." not in separators:
         return False
-    if m[6] is None or separators == (".", "."):
+    if m[7] is None or separators == (".", "."):
         return True
     start = m.start()
     return (
@@ -283,12 +286,12 @@ def _make_time(m: re.Match[str]) -> time | None:
     """The clock a time match names, or None when it is impossible."""
     if _dotted_clock_refused(m):
         return None
-    hour, minute, second = int(m[1]), int(m[3]), int(m[5] or 0)
-    if m[6] is not None:
+    hour, minute, second = int(m[1]), int(m[3]), int(m[5] or m[6] or 0)
+    if m[7] is not None:
         if not 1 <= hour <= _HOURS_PER_HALF_DAY:
             return None
         hour %= _HOURS_PER_HALF_DAY
-        if m[6] == "PM":
+        if m[7] == "PM":
             hour += _HOURS_PER_HALF_DAY
     try:
         return time(hour, minute, second)
@@ -298,7 +301,7 @@ def _make_time(m: re.Match[str]) -> time | None:
 
 def _is_full_clock(m: re.Match[str]) -> bool:
     """True when a time match has both its seconds field and AM/PM."""
-    return m[5] is not None and m[6] is not None
+    return bool(m[5] or m[6]) and m[7] is not None
 
 
 def _time_match(
@@ -357,7 +360,7 @@ def shows_seconds(text: str, order: DateOrder = "mdy") -> bool:
     the date blanked first. Never raises.
     """
     found = _time_match(_without_date(clean_ocr(text), order))
-    return found is not None and found[1][5] is not None
+    return found is not None and bool(found[1][5] or found[1][6])
 
 
 # fuzz-target

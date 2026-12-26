@@ -7,13 +7,17 @@ streams into is watched here (Watched), so none outlives its bound.
 from __future__ import annotations
 
 import contextlib
+import math
+import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
 from pathlib import Path
+from typing import Final
 
 # The shared bounded_run library ships at the repository root as bounded_run/, one level
 # above this file's src/ folder. That folder is the one candidate, never a search up the
@@ -51,8 +55,17 @@ _MIB = 1 << 20
 #: 109 / 164 MiB on the second, the sound at 21 / 40 MiB. A larger picture costs more;
 #: the bound leaves room for that without having been measured there.
 STREAM_MEMORY_LIMIT = 2 << 30
+#: Upper bound in seconds for any duration-scaled subprocess timeout (4 hours).
+MAX_DURATION_TIMEOUT_S = 14400.0
 # Where bounded_run refuses a memory bound before spawning: its module and function.
 _MEMORY_MODULE, _MEMORY_CHECK = "boundedrun_memory", "memory_bound"
+
+
+def cap_timeout(seconds: float, *, maximum: float = MAX_DURATION_TIMEOUT_S) -> float:
+    """Return `seconds` capped at `maximum`, falling back to `maximum` if non-finite."""
+    if not math.isfinite(seconds):
+        return maximum
+    return min(seconds, maximum)
 
 
 def ffmpeg_file(path: Path) -> str:
@@ -65,11 +78,62 @@ def ffmpeg_file(path: Path) -> str:
     return FILE_PROTOCOL + str(path)
 
 
-def require_tool(name: str) -> str:
-    """Return the absolute path of `name` on PATH, or raise MissingToolError naming it."""
+#: Standard macOS and POSIX install folders probed when PATH is minimal (GUI launches).
+STANDARD_TOOL_DIRS: Final[tuple[Path, ...]] = (
+    ()
+    if sys.platform == "win32"
+    else (
+        Path("/opt/homebrew/bin"),
+        Path("/usr/local/bin"),
+        Path("/usr/bin"),
+        Path("/bin"),
+    )
+)
+#: Extra install folders holding the Ollama CLI inside the desktop app bundle.
+OLLAMA_APP_DIRS: Final[tuple[Path, ...]] = (
+    ()
+    if sys.platform == "win32"
+    else (Path("/Applications/Ollama.app/Contents/Resources"),)
+)
+
+
+def _is_executable_file(path: Path) -> bool:
+    """True when *path* is an existing regular file with execute permission."""
+    try:
+        info = os.stat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and os.access(path, os.X_OK)
+
+
+def find_tool(name: str, *, standard_dirs: Sequence[Path] | None = None) -> str | None:
+    """Locate *name* on PATH, falling back to standard install folders for GUI launches."""
     found = shutil.which(name)
+    if found is not None:
+        return found
+    if not name or "/" in name or "\\" in name or "\x00" in name:
+        return None
+    dirs: Sequence[Path]
+    if standard_dirs is not None:
+        dirs = standard_dirs
+    elif name == "ollama":
+        dirs = (*STANDARD_TOOL_DIRS, *OLLAMA_APP_DIRS)
+    else:
+        dirs = STANDARD_TOOL_DIRS
+    for folder in dirs:
+        candidate = folder / name
+        if _is_executable_file(candidate):
+            return str(candidate)
+    return None
+
+
+def require_tool(name: str) -> str:
+    """Return the absolute path of `name` on PATH or standard folders, else MissingToolError."""
+    found = find_tool(name)
     if found is None:
-        raise MissingToolError(f"{name} is required but was not found on PATH")
+        raise MissingToolError(
+            f"{name} is required but was not found on PATH or standard install folders"
+        )
     return found
 
 

@@ -432,20 +432,22 @@ _TESTS = Path(__file__).resolve().parent / "tests"
 #: Per-file floors. A test deleted from a grouped suite drops its file below its floor and fails
 #: here, rather than the suite shrinking unnoticed. Raise a floor when adding tests.
 _MIN_GROUPED_TESTS_BY_FILE = {
-    "test_cpu_observer.py": 13,
+    "test_both_limits.py": 8,
+    "test_cpu_observer.py": 22,
     "test_drain_clock.py": 15,
     "test_drain_entry_window.py": 3,
     "test_drain_interrupt.py": 6,
     "test_fixture_lifetime.py": 2,
     "test_inherit_stderr.py": 2,
     "test_job_containment.py": 11,
-    "test_kernel_job_api.py": 13,
+    "test_kernel_job_api.py": 20,
     "test_live_registry.py": 11,
     "test_memory_fail_closed.py": 18,
     "test_memory_limit.py": 11,
     "test_memory_readers.py": 26,
     "test_memory_watchdog.py": 15,
     "test_nested_tree_kill.py": 1,
+    "test_output_limit.py": 16,
     "test_phase3_hardening.py": 10,
     "test_posix_tree.py": 29,
     "test_root_unreadable.py": 10,
@@ -458,6 +460,7 @@ _MIN_GROUPED_TESTS_BY_FILE = {
     "test_stream_tree.py": 5,
     "test_tree_observer.py": 13,
     "test_tree_walk_bound.py": 6,
+    "test_winjob_memory.py": 14,
 }
 
 

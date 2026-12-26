@@ -56,14 +56,17 @@ WAV_NAME = "audio.wav"
 # whisper-cli's -of takes a prefix and appends ".txt" itself under -otxt.
 TEXT_PREFIX = "text"
 TEXT_SUFFIX = ".txt"
-#: Why no transcript is made when whisper-cli is not on PATH.
-NO_WHISPER = "Whisper is not installed: whisper-cli was not found on PATH"
-#: Why none is made when a model file is missing: the kind of model, its file name, and
-#: the option that names a copy kept elsewhere. It names no folder, since it is written
-#: into every clip's text record; `categorize --help` prints the models folder's path.
+#: Why no transcript is made when whisper-cli is not found.
+NO_WHISPER = (
+    "Whisper is not installed: whisper-cli was not found on PATH or standard install"
+    " folders"
+)
+#: Why none is made when a model file is missing: the kind of model and its file name,
+#: with GUI remediation wording. It names no folder, since it is written into every clip's
+#: text record.
 NO_MODEL = (
-    "no {kind}: {name} was not found; link it into camsplit's models folder, which "
-    "categorize --help names, or name a copy with {option}"
+    "no {kind}: {name} was not found; run Setup models in Camsplit, or choose the "
+    "model file in Settings (Models)"
 )
 
 
@@ -72,40 +75,42 @@ def models_folder() -> Path:
     return Path(platformdirs.user_data_dir("camsplit")) / "models"
 
 
-def _missing(path: Path, option: str) -> MissingToolError:
-    """The error for one missing model file, naming the option that sets it."""
+def _missing(path: Path, label: str) -> MissingToolError:
+    """The error for one missing model file, naming the Settings field that sets it."""
     return MissingToolError(
-        f"the model file {path} was not found: name an existing copy with {option}, "
-        f"or link it into {models_folder()}; categorize never downloads a model"
+        f"the {label} file {path} was not found; run Setup models in Camsplit, or "
+        f"choose an existing file in Settings (Models)"
     )
 
 
 def check_models(model: Path, vad_model: Path) -> None:
     """Raise MissingToolError unless both model files exist, naming the first missing."""
     if not model.is_file():
-        raise _missing(model, "--whisper-model")
+        raise _missing(model, "Whisper model")
     if not vad_model.is_file():
-        raise _missing(vad_model, "--vad-model")
+        raise _missing(vad_model, "voice-activity model")
 
 
 def missing_model(model: Path, vad_model: Path) -> str | None:
     """Why no transcript can be made for want of a model file, or None when both exist.
 
     The Whisper model is checked first, as check_models checks it. The reason names the
-    file and its option, never a folder, so a text record that carries it can be shared.
+    file, never a folder, so a text record that carries it can be shared.
     """
-    for path, kind, option in (
-        (model, "Whisper model", "--whisper-model"),
-        (vad_model, "voice activity model", "--vad-model"),
+    for path, kind in (
+        (model, "Whisper model"),
+        (vad_model, "voice activity model"),
     ):
         if not path.is_file():
-            return NO_MODEL.format(kind=kind, name=path.name, option=option)
+            return NO_MODEL.format(kind=kind, name=path.name)
     return None
 
 
 def whisper_timeout(duration: float) -> float:
     """Seconds `whisper-cli` is allowed for a clip `duration` seconds long."""
-    return WHISPER_TIMEOUT_BASE_S + duration * WHISPER_TIMEOUT_PER_SECOND
+    return cs_proc.cap_timeout(
+        WHISPER_TIMEOUT_BASE_S + duration * WHISPER_TIMEOUT_PER_SECOND
+    )
 
 
 def tidy(text: str) -> str:
@@ -196,7 +201,9 @@ def transcribe(
     `no-speech`; a program that fails or times out makes it `failed` with the message.
     """
     wav, prefix = scratch / WAV_NAME, scratch / TEXT_PREFIX
-    extract_timeout = EXTRACT_TIMEOUT_BASE_S + duration * EXTRACT_TIMEOUT_PER_SECOND
+    extract_timeout = cs_proc.cap_timeout(
+        EXTRACT_TIMEOUT_BASE_S + duration * EXTRACT_TIMEOUT_PER_SECOND
+    )
     failed = functools.partial(
         _failed, programs=(ffmpeg, whisper), folders=(clip, wav, model, vad_model)
     )

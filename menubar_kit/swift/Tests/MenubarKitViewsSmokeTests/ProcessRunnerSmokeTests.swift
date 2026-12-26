@@ -158,3 +158,27 @@ func outputPastTheCapIsReadAndDropped() async throws {
   #expect(code == 0)
   #expect(output.count == cap)
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func aMinimalLaunchEnvironmentStillFindsHomebrewBins() async throws {
+  let scratch = try Scratch()
+  let command = try scratch.script("printf '%s|%s' \"$PATH\" \"$KEEP_ME\"\nexit 0\n")
+  let runner = ProcessCommandRunner(environment: {
+    ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "KEEP_ME": "present"]
+  })
+  let expected = CommandOutcome.exited(
+    code: 0,
+    output: Data("/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/usr/local/bin|present".utf8),
+    errorTail: "")
+
+  let runOutcome = await withCheckedContinuation { continuation in
+    runner.run(command) { continuation.resume(returning: $0) }
+  }
+  #expect(runOutcome == expected)
+
+  let startOutcome = await withCheckedContinuation { continuation in
+    _ = runner.start(command) { continuation.resume(returning: $0) }
+  }
+  #expect(startOutcome == expected)
+}

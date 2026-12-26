@@ -78,6 +78,37 @@ private func declared() throws -> [SettingSpec] {
   #expect(!FileManager.default.fileExists(atPath: file))
 }
 
+@Test func moveAsideAndResetHandlesMissingCorruptAndSymlink() throws {
+  let scratch = try LiveScratch()
+  let missing = scratch.path("missing/\(ToolSettingsFile.fileName)")
+  #expect(try ToolSettingsStore.moveAsideAndReset(path: missing, declared: try declared()) == nil)
+  #expect(ToolSettingsStore.load(path: missing) == .loaded([:]))
+
+  let corrupt = scratch.path("corrupt/\(ToolSettingsFile.fileName)")
+  try FileManager.default.createDirectory(
+    atPath: scratch.path("corrupt"), withIntermediateDirectories: true)
+  try "{broken".write(toFile: corrupt, atomically: true, encoding: .utf8)
+  let backup = try #require(
+    try ToolSettingsStore.moveAsideAndReset(
+      path: corrupt, declared: try declared(), stamp: "20261225T180000Z"))
+  #expect(backup.contains("tool-settings.json.corrupt-20261225T180000Z-"))
+  #expect(try String(contentsOfFile: backup, encoding: .utf8) == "{broken")
+  #expect(ToolSettingsStore.load(path: corrupt) == .loaded([:]))
+
+  let outside = scratch.path("outside.json")
+  try "keep".write(toFile: outside, atomically: true, encoding: .utf8)
+  let link = scratch.path("linked/\(ToolSettingsFile.fileName)")
+  try FileManager.default.createDirectory(
+    atPath: scratch.path("linked"), withIntermediateDirectories: true)
+  try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: outside)
+  let linkBackup = try #require(
+    try ToolSettingsStore.moveAsideAndReset(
+      path: link, declared: try declared(), stamp: "20261225T180001Z"))
+  #expect(FileManager.default.fileExists(atPath: linkBackup))
+  #expect(try String(contentsOfFile: outside, encoding: .utf8) == "keep")
+  #expect(ToolSettingsStore.load(path: link) == .loaded([:]))
+}
+
 /// A status listing one finished run of *item* whose record is *record*, under *base*
 /// when given.
 private func detail(item: String, record: String, base: String?) throws -> RunDetail {

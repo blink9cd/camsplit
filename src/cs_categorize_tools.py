@@ -14,7 +14,6 @@ folder, or the model is missing.
 
 from __future__ import annotations
 
-import shutil
 import tempfile
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -73,7 +72,7 @@ def whisper_or_skip(settings: Settings) -> tuple[str, Transcript | None]:
         whisper = cs_proc.require_tool(WHISPER)
         cs_transcribe.check_models(settings.whisper_model, settings.vad_model)
         return whisper, None
-    found = shutil.which(WHISPER)
+    found = cs_proc.find_tool(WHISPER)
     if found is None:
         return "", Transcript("", "skipped", cs_transcribe.NO_WHISPER)
     reason = cs_transcribe.missing_model(settings.whisper_model, settings.vad_model)

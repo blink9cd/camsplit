@@ -451,7 +451,7 @@ class RequireModelTests(ServerCase):
 class RequireModelErrorTextTests(FakeToolsCase):
     """A refused model list's reason, which quotes Ollama's answer, names no models folder."""
 
-    CARD = Path("/Volumes/camsplit-test-card/models/ollama")
+    CARD = Path(os.path.abspath("/Volumes/camsplit-test-card/models/ollama"))
 
     def reason(self, hidden: tuple[Path, ...]) -> str:
         """The refusal when /api/tags answers HTTP 500 quoting a file under CARD."""

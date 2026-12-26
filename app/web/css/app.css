@@ -132,6 +132,10 @@ button:disabled {
 }
 
 .banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
   padding: 10px 14px;
   border-radius: 8px;
   border: 1px solid var(--rule);
@@ -141,6 +145,67 @@ button:disabled {
 .banner.error {
   border-color: var(--fail);
   color: var(--fail);
+}
+
+.paths-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.paths-grid label,
+.checkbox-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--dim);
+}
+
+.checkbox-label {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+}
+
+.paths-grid input,
+.add-cut-row input,
+.time-edit-row input,
+.trim-input {
+  font: inherit;
+  font-size: 13px;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--rule);
+  background: var(--bg);
+  color: var(--fg);
+}
+
+.stage-actions,
+.add-cut-row,
+.manual-cuts,
+.time-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.stage-actions {
+  margin-top: 12px;
+}
+
+.manual-cuts {
+  margin-bottom: 10px;
+}
+
+.trim-input {
+  width: 78px;
+}
+
+.time-edit-row input {
+  width: 124px;
 }
 
 .hidden {

@@ -12,6 +12,8 @@ enum TrackPane {
   /// The run has no record, or the manifest no tracks section.
   case none
   case rows([TrackRow])
+  /// Structured schema-1 record emitted by a global action.
+  case global(GlobalRecord)
   /// The pane's whole text: the record could not be shown.
   case unavailable(String)
 }
@@ -26,12 +28,13 @@ struct PendingSheet: Identifiable {
   /// What the confirming button does.
   let answer: Answer
 
-  /// What a confirmed sheet runs: a button's intent, a drop's queueing, or Clear Checked's
-  /// removal of the runs named.
+  /// What a confirmed sheet runs: a button's intent, a drop's queueing, Clear Checked's
+  /// removal of the runs named, or Reset Settings for unreadable `tool-settings.json`.
   enum Answer {
     case intent(Intent)
     case drop(DropRun)
     case forget([String])
+    case resetToolSettings
   }
 }
 
@@ -81,7 +84,7 @@ final class StatusModel {
   /// The sheet being shown, or nil.
   var sheet: PendingSheet?
   /// The selected run's tracks.
-  private(set) var tracks: TrackPane = .none
+  var tracks: TrackPane = .none
   /// The running run's cover, when it is selected and the manifest names one.
   var cover: CoverLoader.Cover?
   /// The selected finished row's picture strip, or nil when it shows none
@@ -101,7 +104,7 @@ final class StatusModel {
 
   /// The selected run's record, for what the pane shows of it beside its tracks; the last
   /// run's until the selected one's is read, and nil for a run with none.
-  private(set) var recordRead: ReadRecord?
+  var recordRead: ReadRecord?
   /// Each item's generation of Done list thumbnail, bumped as a job of it finishes, so the
   /// rows on show ask for theirs again (``evictFinished(previous:current:)``).
   var thumbnailEpochs = ItemGenerations()
@@ -123,9 +126,16 @@ final class StatusModel {
   @ObservationIgnored var openWindow: (() -> Void)?
   /// Opens the Settings window; set by the window when it first appears.
   @ObservationIgnored var openSettings: (() -> Void)?
+  /// Opens a file picker for a `pick_file` action, optionally starting inside a folder;
+  /// replaced in tests to avoid blocking on a modal panel.
+  @ObservationIgnored var pickFile: @MainActor (FilePickSpec, String?) -> URL? =
+    StatusModel.openFilePicker
   /// The key of the tool setting the Settings window should go to, asked for by the
   /// notice's button or a held drop; its group takes it and clears it.
   var settingsFocus: String?
+  /// The id of the secret whose entry sheet the Settings window should open, asked for by
+  /// a global record's `open-secret` button; ``SecretsSettingsGroup`` takes it and clears it.
+  var secretFocus: String?
   /// Whether a held drop asked for the Settings window before any window had appeared to
   /// open it; the window opens it on appearing (``openPendingSettings()``).
   var settingsOpenPending = false
@@ -139,7 +149,7 @@ final class StatusModel {
   @ObservationIgnored private var notifierStarted = false
   /// What the track pane last read (``recordKey(_:path:)``), so an unchanged record is not
   /// read again.
-  @ObservationIgnored private(set) var loadedRecord: String?
+  @ObservationIgnored var loadedRecord: String?
   /// The job a drop or a window action queued, to select once it shows up; dropped when
   /// its command ends without having queued it (``PendingJob/afterCommand(_:own:)``).
   @ObservationIgnored var pendingJob: PendingJob?
@@ -155,25 +165,47 @@ final class StatusModel {
   var toolValues: [String: SettingValue]?
   /// Whether `tool-settings.json` was unreadable on the last load, so repeated status
   /// refreshes do not log or overwrite the status line every second.
-  @ObservationIgnored var toolSettingsUnreadable = false
+  var toolSettingsUnreadable = false
   /// The daily age-out while the app runs (``startDailyAgeOut()``), canceled in ``stop()``.
   @ObservationIgnored var ageOutTicker: Task<Void, Never>?
   /// Configured/missing status for each manifest-declared secret id; never holds values.
   var secretStatus: [String: Bool] = [:]
+  /// Current boolean value for each manifest-declared TOML switch id.
+  var tomlSwitchValues: [String: Bool] = [:]
+  /// Last error saving a TOML switch, or nil.
+  var tomlSwitchError: String?
+  /// Pre-launch finished rows hidden until the user restores old history.
+  var sessionHistory: SessionHistory
+  /// Base home directory for TOML switch files; replaced in tests to stay inside scratch.
+  @ObservationIgnored var tomlSwitchHome: String = NSHomeDirectory()
 
-  init(settings: AppSettings, swapLimit: Duration = StatusModel.swapLimit) {
+  init(
+    settings: AppSettings,
+    swapLimit: Duration = StatusModel.swapLimit,
+    showPriorHistory: Bool = false
+  ) {
     self.settings = settings
     self.swapLimit = swapLimit
+    self.sessionHistory = SessionHistory(showingPrior: showPriorHistory)
     runner = Runner(
       environment: ChildEnvironment.make(
         inherited: ProcessInfo.processInfo.environment, settings: settings))
+    refreshTomlSwitches()
   }
 
-  /// Every job the status lists: running, waiting, and finished.
-  var rows: [RunRow] { status.map { Rows.rows($0, seen: seen) } ?? [] }
+  /// Every job the status lists without session-history filtering.
+  var allRows: [RunRow] { status.map { Rows.rows($0, seen: seen) } ?? [] }
 
-  /// The Done list: finished runs only, each marked while it needs a check.
-  var doneRows: [RunRow] { status.map { Rows.done($0, seen: seen) } ?? [] }
+  /// Visible jobs: running, waiting, and finished rows not hidden by ``sessionHistory``.
+  var rows: [RunRow] { sessionHistory.visibleRows(allRows) }
+
+  /// The Done list: visible finished runs only, each marked while it needs a check.
+  var doneRows: [RunRow] {
+    sessionHistory.visibleRows(status.map { Rows.done($0, seen: seen) } ?? [])
+  }
+
+  /// Footer toggle label for restoring or hiding pre-launch history, or nil when none exists.
+  var restoreHistoryLabel: String? { sessionHistory.restoreLabel(in: allRows) }
 
   /// The strip above the Done list: the running job and the waiting line.
   var strip: Strip { Strip.make(status) }
@@ -225,6 +257,12 @@ final class StatusModel {
     watch?.stop()
     windowShownWatches.forEach(NotificationCenter.default.removeObserver)
     windowShownWatches = []
+  }
+
+  /// Clear any active status-bar error or notice text.
+  func dismissStatusBar() {
+    statusProblem = nil
+    statusLine = nil
   }
 
   /// Run *work* on a task held until it ends, so no command is ever left unawaited.
@@ -286,10 +324,21 @@ final class StatusModel {
     if unchanged { markSelectionSeen() }
   }
 
+  /// Toggle whether pre-launch finished history rows are shown in the Done list.
+  func togglePriorHistory() {
+    sessionHistory.showingPrior.toggle()
+    guard let status else { return }
+    settleSelection(previous: status, document: status)
+    loadRecord()
+    loadPictures()
+    showPane()
+  }
+
   /// Store *document*, follow its files, set the badge, settle the selection, and mark it
   /// seen once it is a finished run the window shows.
   private func apply(_ document: StatusDocument) {
     let previous = status
+    sessionHistory.seedIfNeeded(from: document)
     status = document
     statusProblem = nil
     evictFinished(previous: previous, current: document)
@@ -298,6 +347,7 @@ final class StatusModel {
     loadPreferences(document)
     loadToolSettings(document)
     refreshSecretStatus()
+    refreshTomlSwitches()
     setBadge()
     if !notifierStarted {
       notifierStarted = true
@@ -330,7 +380,9 @@ final class StatusModel {
     case .notYet, nil:
       break
     }
-    let settled = QueueFollow.settle(pane, previous: previous, status: document, picked: picked)
+    let settled = sessionHistory.visibleSelection(
+      QueueFollow.settle(pane, previous: previous, status: document, picked: picked),
+      in: document)
     if settled != pane { choose(settled) }
   }
 
@@ -340,48 +392,5 @@ final class StatusModel {
   func setBadge() {
     NSApp.dockTile.badgeLabel = Badge.label(status, seen: seen ?? .fresh(now: .now))
     NSApp.dockTile.display()
-  }
-
-  /// Read the selected run's record into the track pane, off the main actor. A running
-  /// run's record is read again on each progress line, so its table fills in as it goes.
-  ///
-  /// The cover is looked for only once the rows it takes its tracks from are this run's:
-  /// right away when the run has no record, else when its record is read. The
-  /// record is read through its action's own guide when it has one (``RunDetail/tracks``),
-  /// and once more when the run ends, so a pending track reads not reached.
-  private func loadRecord() {
-    guard let detail, let path = detail.recordPath, detail.usesRecord else {
-      loadedRecord = nil
-      tracksRecord = nil
-      tracks = .none
-      recordRead = nil
-      loadCover()
-      return
-    }
-    let running = selectionIsRunning
-    let key = recordKey(detail, path: path)
-    guard key != loadedRecord else { return }
-    loadedRecord = key
-    hold { [weak self] in
-      // Read under the row's record base when it has one, else under its item.
-      let read = await Task.detached {
-        // A missing record, or one whose links lead out of its folder, reads as empty,
-        // which DockCore reports as unavailable.
-        TrackRecord.document(RecordFile.read(detail, maxBytes: TrackRecord.maxBytes) ?? Data())
-      }.value
-      guard let self, loadedRecord == key else { return }
-      let rows = detail.tracks.map { spec in
-        read.flatMap { TrackRecord.rows($0, spec: spec, running: running) }
-      }
-      switch rows {
-      case .success(let rows): tracks = .rows(rows)
-      case .failure(let reason): tracks = .unavailable(reason.message)
-      case nil: tracks = .none
-      }
-      recordRead = ReadRecord(jobID: detail.row.id, document: try? read.get())
-      tracksRecord = key
-      loadCover()
-      showPane()
-    }
   }
 }

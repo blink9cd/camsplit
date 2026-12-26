@@ -6,11 +6,11 @@ import Testing
 
 @Test(arguments: [
   (BarDot?.none, "all clear"),
-  (.attention, "something needs a look"),
-  (.unknown, "something cannot be judged"),
-  (.failed, "something failed"),
-  (.finding, "something was found"),
-  (.waiting, "something is waiting"),
+  (.attention, "alert"),
+  (.unknown, "status unknown"),
+  (.failed, "failed"),
+  (.finding, "to triage"),
+  (.waiting, "waiting"),
 ])
 func theDotsWordsAreOpenToEveryTray(dot: BarDot?, words: String) {
   #expect(BarSpeech.words(for: dot) == words)

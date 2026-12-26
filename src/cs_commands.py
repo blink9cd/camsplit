@@ -371,16 +371,11 @@ def _analyze_one(
 
 
 def _split_one(
-    tape: Path,
-    work: Path,
-    settings: cs_analyze.AnalyzeSettings,
-    stages: cs_analyze.Stages,
-    slug: str | None = None,
-    *,
-    tool_version: str,
-    enc: cs_cut.EncodeSettings,
-    progress: Callable[[], cs_progress.Announce],
-) -> tuple[Path, int]:
+    tape: Path, work: Path, settings: cs_analyze.AnalyzeSettings,
+    stages: cs_analyze.Stages, slug: str | None = None, *, tool_version: str,
+    enc: cs_cut.EncodeSettings, progress: Callable[[], cs_progress.Announce],
+    on_clip: cs_progress.OnClip | None = None,
+) -> tuple[Path, int]:  # fmt: skip
     """Analyze one tape, then cut it by the new plan; return its clips folder and count."""
     announce = progress()
     run, count = _analyze_one(
@@ -388,7 +383,7 @@ def _split_one(
         tool_version=tool_version, progress=announce,
     )  # fmt: skip
     announce()
-    return cs_cut.cut_tape(tape, run / cs_analyze.PLAN_NAME, enc), count
+    return cs_cut.cut_tape(tape, run / cs_analyze.PLAN_NAME, enc, on_clip=on_clip), count  # fmt: skip
 
 
 def run_analyze(args: argparse.Namespace, *, tool_version: str) -> int:
@@ -405,8 +400,8 @@ def run_split(args: argparse.Namespace, *, tool_version: str) -> int:
     """Handle `split`: analyze each tape, then cut it by the plan just written.
 
     The exit codes and the per-tape lines are analyze's; an OK line names the clips
-    folder rather than the run folder. With --progress-lines each tape gets a fresh
-    counter, so its steps print as `tape: step <n> of 8` before its own line.
+    folder rather than the run folder. With --progress-lines each tape prints
+    `tape: step <n> of 8` and `cut: clip <n> of <total>` before its own line.
     """
     _require(ANALYZE_TOOLS)
     counter = functools.partial(
@@ -414,9 +409,11 @@ def run_split(args: argparse.Namespace, *, tool_version: str) -> int:
         cs_progress.print_flushed,
     )  # fmt: skip
     progress = counter if args.progress_lines else lambda: cs_progress.silent
+    on_clip = cs_progress.print_cut_progress if args.progress_lines else None
     step = functools.partial(
-        _split_one, tool_version=tool_version, enc=encode_from(args), progress=progress
-    )
+        _split_one, tool_version=tool_version, enc=encode_from(args),
+        progress=progress, on_clip=on_clip,
+    )  # fmt: skip
     return _each_tape(args, step, need_cut=True)
 
 

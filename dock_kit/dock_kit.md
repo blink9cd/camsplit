@@ -25,8 +25,8 @@ item, runs the tool's command on it, records the result and posts one notificati
   (`tool-settings.json`), checks each value, and turns them into argv parts.
 - `src/dk_secrets_spec.py` parses a manifest's declared `secrets` (`raw`, `env`, `toml_key`)
   and validates their `~/...` targets.
-- `src/dk_action_button.py` parses `symbol` and `again_label`, how an action looks as a
-  button.
+- `src/dk_action_button.py` parses `symbol`, `again_label`, `pick_file`, `confirm`,
+  `group`, and `group_symbol`, how an action looks and collects input.
 - `src/dk_action_offers.py` parses `offered_on` and `offer_when.because`, and checks the
   rules that tie one action to another once every action is parsed.
 - `src/dk_view_spec.py` parses the `app`, `record` and `tracks` sections the Dock app
@@ -443,6 +443,7 @@ file>)`; `samples/example_entry.py` is one. The options are named, never positio
 | `--via-app` | `enqueue-and-drain` only: with the Dock app installed, open it on the first job queued, before the drain (what the Quick Action passes); a usage error beside any other mode. |
 | `--yes` | `enqueue` and `enqueue-and-drain` only: queue a large folder's jobs without asking first (default: ask). |
 | `--action` | The action those two queue the items for (default `run`); a name the manifest does not declare is a usage error, and the option is refused beside any other mode. |
+| `--file` | The local file chosen for an action declaring `pick_file`; required by `enqueue` and `enqueue-and-drain` when `--action` declares `pick_file`, and refused otherwise. |
 | `--job` | The job id `stop` and `remove` act on, given once; `forget` takes it once per run to remove. Required by those three, refused by the rest. |
 | `--rows` | How many history rows `status` shows (default 5). |
 | `--format` | `status`'s output: `text` (the default) or `json`, the status document below; refused beside any other mode. |

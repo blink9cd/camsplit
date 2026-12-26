@@ -15,7 +15,6 @@ camsplit's loopback Ollama server).
 from __future__ import annotations
 
 import hmac
-import html
 import http.server
 import json
 import os
@@ -29,16 +28,50 @@ from email.message import Message
 from pathlib import Path
 from typing import Final
 
+import cd_review_tape
+
 _PROJECT: Final = Path(__file__).resolve().parents[2]
 _WEB_ROOT: Final = _PROJECT / "app" / "web"
 _APP_SRC: Final = _PROJECT / "app" / "cs_app" / "src"
 
-#: Actions accepted over POST /api/action (matching csa_actions.ACTIONS).
+#: Actions accepted over POST /api/action (matching csa_actions.ACTIONS + choose-tape).
 ALLOWED_ACTIONS: Final = frozenset(
-    {"load-run", "update-plan", "cut-plan", "doctor", "setup-models"}
+    {
+        "load-run",
+        "update-plan",
+        "cut-plan",
+        "clean-clips",
+        "categorize-clips",
+        "replan-run",
+        "compare-clip",
+        "keep-outputs",
+        "choose-tape",
+        "doctor",
+        "setup-models",
+    }
 )
 #: Actions that require `request["run_dir"]` to match the session's run folder.
-_RUN_SCOPED_ACTIONS: Final = frozenset({"load-run", "update-plan", "cut-plan"})
+_RUN_SCOPED_ACTIONS: Final = frozenset(
+    {
+        "load-run",
+        "update-plan",
+        "cut-plan",
+        "clean-clips",
+        "categorize-clips",
+        "replan-run",
+        "compare-clip",
+        "keep-outputs",
+    }
+)
+#: Actions that also require `request["tape"]` to match the session's pinned tape.
+_TAPE_SCOPED_ACTIONS: Final = frozenset({"cut-plan", "compare-clip"})
+#: Keys allowed in server-pinned global defaults forwarded to doctor / setup-models.
+_DOCTOR_DEFAULT_KEYS: Final = frozenset(
+    {"work", "whisper_model", "vad_model", "ollama_models", "caption_model"}
+)
+_SETUP_DEFAULT_KEYS: Final = frozenset(
+    {"whisper_model", "vad_model", "ollama_models", "caption_model"}
+)
 #: Static asset subdirectories and their fixed MIME types (no active HTML/SVG serving).
 _ASSET_MIME: Final[dict[tuple[str, str], str]] = {
     ("css", ".css"): "text/css; charset=utf-8",
@@ -46,6 +79,8 @@ _ASSET_MIME: Final[dict[tuple[str, str], str]] = {
 }
 #: Maximum JSON request body accepted by POST /api/action (2 MiB).
 MAX_BODY_BYTES: Final = 2 * 1024 * 1024
+#: Maximum static asset byte size served from app/web/ (2 MiB).
+MAX_ASSET_BYTES: Final = 2 * 1024 * 1024
 #: Per-connection socket timeout so stalled clients cannot pin handler threads.
 SOCKET_TIMEOUT_SECONDS: Final = 10
 #: Header carrying the per-session CSRF token.
@@ -60,14 +95,7 @@ type Dispatcher = Callable[[str, Mapping[str, object]], dict[str, object]]
 type Opener = Callable[[Sequence[str]], object]
 
 
-def inject_meta(page_html: str, *, token: str, run_dir: Path, tape: Path) -> str:
-    """Inject escaped token, run_dir, and tape meta tags before `</head>`."""
-    tags = (
-        f'<meta name="camsplit-review-token" content="{html.escape(token, quote=True)}">\n'
-        f'<meta name="camsplit-review-run" content="{html.escape(str(run_dir), quote=True)}">\n'
-        f'<meta name="camsplit-review-tape" content="{html.escape(str(tape), quote=True)}">\n'
-    )
-    return page_html.replace("</head>", tags + "</head>", 1)
+inject_meta: Final = cd_review_tape.inject_meta
 
 
 def is_valid_host(host: str | None, port: int) -> bool:
@@ -126,9 +154,20 @@ def safe_asset(root: Path, rel: str) -> tuple[Path, str] | None:
     return target, ctype
 
 
+def _reject_json_constant(token: str) -> object:
+    """Reject non-standard JSON constants (NaN, Infinity, -Infinity)."""
+    raise ValueError(f"invalid JSON constant: {token}")
+
+
 def _read_regular_bytes(path: Path) -> bytes | None:
-    """Read *path* without following symlinks or blocking on FIFOs; None if not regular."""
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    """Read *path* up to MAX_ASSET_BYTES without following symlinks or blocking on FIFOs."""
+    flags = (
+        os.O_RDONLY
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_NOCTTY", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
     try:
         fd = os.open(path, flags)
     except OSError:
@@ -139,10 +178,21 @@ def _read_regular_bytes(path: Path) -> bytes | None:
             return None
         with os.fdopen(fd, "rb") as stream:
             fd = -1
-            return stream.read()
+            data = stream.read(MAX_ASSET_BYTES + 1)
+            return None if len(data) > MAX_ASSET_BYTES else data
     finally:
         if fd >= 0:
             os.close(fd)
+
+
+def _pinned_global_body(
+    action: str, global_defaults: Mapping[str, object] | None
+) -> dict[str, object]:
+    """Filter server-pinned *global_defaults* down to the keys *action* accepts."""
+    if not global_defaults:
+        return {}
+    allowed = _DOCTOR_DEFAULT_KEYS if action == "doctor" else _SETUP_DEFAULT_KEYS
+    return {k: v for k, v in global_defaults.items() if k in allowed and v is not None}
 
 
 def handle_action(
@@ -153,6 +203,9 @@ def handle_action(
     dispatcher: Dispatcher,
     run_dir: Path,
     tape: Path,
+    global_defaults: Mapping[str, object] | None = None,
+    session_tape: list[Path] | None = None,
+    tape_picker: Callable[[], Path | None] = cd_review_tape.pick_tape_native,
 ) -> tuple[int, dict[str, object]]:
     """Validate CSRF token, action, and session scope; dispatch and return `(status, body)`."""
     msg_id = payload.get("id")
@@ -173,6 +226,9 @@ def handle_action(
                 "detail": f"unknown action {action!r}",
             },
         }
+    if action == "choose-tape":
+        return cd_review_tape.handle_choose_tape(msg_id, session_tape, tape_picker)
+    current_tape = session_tape[0] if session_tape else tape
     body: Mapping[str, object] = request if isinstance(request, Mapping) else {}
     if action in _RUN_SCOPED_ACTIONS:
         if body.get("run_dir") != str(run_dir):
@@ -181,15 +237,16 @@ def handle_action(
                 "ok": False,
                 "error": {"kind": "native", "detail": "run_dir does not match session"},
             }
-        if action == "cut-plan" and body.get("tape") != str(tape):
+        if action in _TAPE_SCOPED_ACTIONS and body.get("tape") != str(current_tape):
             return 403, {
                 "id": msg_id,
                 "ok": False,
                 "error": {"kind": "native", "detail": "tape does not match session"},
             }
+        body = cd_review_tape.apply_session_defaults(action, body, global_defaults)
     else:
-        # Global actions (`doctor`, `setup-models`) accept no client-supplied paths here.
-        body = {}
+        # Global actions (`doctor`, `setup-models`) use only server-pinned defaults.
+        body = _pinned_global_body(action, global_defaults)
     try:
         reply = dispatcher(action, body)
     except Exception:  # noqa: BLE001 - sanitize unexpected backend failures in bridge envelope
@@ -212,10 +269,14 @@ def make_handler(
     dispatcher: Dispatcher,
     dispatch_lock: threading.Lock | None = None,
     close_event: threading.Event | None = None,
+    global_defaults: Mapping[str, object] | None = None,
+    session_tape: list[Path] | None = None,
+    tape_picker: Callable[[], Path | None] = cd_review_tape.pick_tape_native,
 ) -> type[http.server.BaseHTTPRequestHandler]:
     """Build a request handler class bound to one loopback review session."""
     lock = dispatch_lock if dispatch_lock is not None else threading.Lock()
     close_started = close_event if close_event is not None else threading.Event()
+    tape_holder = session_tape if session_tape is not None else [tape]
 
     class Handler(http.server.BaseHTTPRequestHandler):
         timeout = SOCKET_TIMEOUT_SECONDS
@@ -308,7 +369,9 @@ def make_handler(
                 return
             raw = self.rfile.read(length)
             try:
-                payload = json.loads(raw.decode("utf-8"))
+                payload = json.loads(
+                    raw.decode("utf-8"), parse_constant=_reject_json_constant
+                )
             except (ValueError, RecursionError):
                 self._send(400, b"{}", "application/json")
                 return
@@ -316,6 +379,9 @@ def make_handler(
                 self._send(400, b"{}", "application/json")
                 return
             with lock:
+                if close_started.is_set():
+                    self._send(503, b"{}", "application/json")
+                    return
                 code, reply = handle_action(
                     token=token,
                     given_token=given,
@@ -323,8 +389,16 @@ def make_handler(
                     dispatcher=dispatcher,
                     run_dir=run_dir,
                     tape=tape,
+                    global_defaults=global_defaults,
+                    session_tape=tape_holder,
+                    tape_picker=tape_picker,
                 )
-            self._send(code, json.dumps(reply).encode("utf-8"), "application/json")
+            try:
+                encoded = json.dumps(reply, allow_nan=False).encode("utf-8")
+            except ValueError:
+                self._send(500, b"{}", "application/json")
+                return
+            self._send(code, encoded, "application/json")
 
     return Handler
 
@@ -344,14 +418,17 @@ def serve_review(
     opener: Opener,
     *,
     open_bin: str = "/usr/bin/open",
+    global_defaults: Mapping[str, object] | None = None,
 ) -> int:  # pragma: no cover - live browser launch and server lifecycle seam
     """Start a loopback review server for *run_dir* / *tape*, open in browser, serve until stop."""
     token = secrets.token_hex(32)
     dispatcher = _default_dispatcher()
     dispatch_lock = threading.Lock()
     index_src = (_WEB_ROOT / "index.html").read_text(encoding="utf-8")
+    raw_keep = global_defaults.get("keep_dest") if global_defaults else None
+    keep_dest = raw_keep if isinstance(raw_keep, str) and raw_keep else None
     index_bytes = inject_meta(
-        index_src, token=token, run_dir=run_dir, tape=tape
+        index_src, token=token, run_dir=run_dir, tape=tape, keep_dest=keep_dest
     ).encode("utf-8")
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), http.server.BaseHTTPRequestHandler
@@ -366,6 +443,7 @@ def serve_review(
         tape=tape,
         dispatcher=dispatcher,
         dispatch_lock=dispatch_lock,
+        global_defaults=global_defaults,
     )
     url = f"http://127.0.0.1:{port}/"
     try:

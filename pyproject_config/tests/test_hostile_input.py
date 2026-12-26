@@ -437,22 +437,57 @@ class WalkBoundsTest(unittest.TestCase):
             pc.nearest(Path("/elsewhere"), stop=root, is_file=present.__contains__)
         )
 
+    def test_fake_seam_ignores_real_git_root_on_disk(self) -> None:
+        with TemporaryDirectory() as tmp:
+            outer = Path(tmp).resolve()
+            repo = outer / "repo"
+            sub = repo / "pkg"
+            sub.mkdir(parents=True)
+            (repo / ".git").mkdir()
+            present = {outer / "pyproject.toml"}
+            self.assertEqual(
+                pc.nearest(sub, is_file=present.__contains__),
+                outer / "pyproject.toml",
+            )
+
     def test_world_writable_ancestor_is_skipped_on_posix(self) -> None:
+        import stat
+
         with TemporaryDirectory() as tmp:
             shared = Path(tmp).resolve() / "shared"
             child = shared / "untracked"
             child.mkdir(parents=True)
-            (shared / "pyproject.toml").write_text(
+            pyproject = shared / "pyproject.toml"
+            pyproject.write_text(
                 f'[tool.{_TABLE}]\nallow = ["bad"]\n', encoding="utf-8", newline="\n"
             )
             shared.chmod(0o777)
+
+            # `Path.stat` passes `follow_symlinks` by name on some versions (3.12 does).
+            def fake_stat(path: Path, *, follow_symlinks: bool = True) -> mock.Mock:
+                if path == pyproject:
+                    return mock.Mock(st_mode=stat.S_IFREG | 0o600)
+                if path == shared:
+                    return mock.Mock(st_mode=stat.S_IFDIR | 0o777)
+                return mock.Mock(st_mode=stat.S_IFDIR | 0o700)
+
             try:
                 if os.name == "posix":
                     self.assertIsNone(pc.nearest(child, is_file=pc.default_is_file))
+                with (
+                    mock.patch.object(pc.os, "name", "posix"),
+                    mock.patch.object(pc.os, "stat", side_effect=fake_stat),
+                ):
+                    self.assertIsNone(pc.nearest(child, is_file=pc.default_is_file))
+                with (
+                    mock.patch.object(pc.os, "name", "posix"),
+                    mock.patch.object(pc.os, "stat", side_effect=OSError("boom")),
+                ):
+                    self.assertFalse(pc._is_world_writable(shared))
                 with mock.patch.object(pc.os, "name", "nt"):
                     self.assertEqual(
                         pc.nearest(child, is_file=pc.default_is_file),
-                        shared / "pyproject.toml",
+                        pyproject,
                     )
             finally:
                 shared.chmod(0o700)

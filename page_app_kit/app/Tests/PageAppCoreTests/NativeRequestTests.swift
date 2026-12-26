@@ -35,6 +35,23 @@ func eachNativeFixtureDecodesToItsTypedRequest(
   #expect(decoded == .success(.chooseFile(extensions: [])))
 }
 
+@Test func chooseFileSupportsDirectoriesOption() {
+  let both = NativeRequest.decode(
+    .chooseFile, request: Data(#"{"extensions": ["zip"], "directories": true}"#.utf8))
+  #expect(both == .success(.chooseFileOrDirectory(extensions: ["zip"])))
+
+  let anyBoth = NativeRequest.decode(.chooseFile, request: Data(#"{"directories": true}"#.utf8))
+  #expect(anyBoth == .success(.chooseFileOrDirectory(extensions: [])))
+
+  let explicitFalse = NativeRequest.decode(
+    .chooseFile, request: Data(#"{"extensions": ["zip"], "directories": false}"#.utf8))
+  #expect(explicitFalse == .success(.chooseFile(extensions: ["zip"])))
+
+  let badType = NativeRequest.decode(
+    .chooseFile, request: Data(#"{"extensions": ["zip"], "directories": "yes"}"#.utf8))
+  #expect(badType == .failure(.native(NativeRequest.badRequest(.chooseFile))))
+}
+
 @Test(arguments: [
   (NativeAction.chooseFile, #"{"extensions": "json"}"#),
   (.saveFile, #"{"source": "/a"}"#),
@@ -282,7 +299,7 @@ func onlyReturnEnterAndEscapeAnswerTheConfirmSheetsCancel(code: UInt16, cancels:
   }
 }
 
-// `sync-window`: required JSON object `state`, serialized UTF-8 <= 65,536 bytes, no unknown keys.
+// `sync-window`: required JSON object `state`, serialized UTF-8 <= 262,144 bytes, no unknown keys.
 
 @Test func syncWindowDecodesValidStateObjectAndEnforcesExactSizeCap() throws {
   let decoded = NativeRequest.decode(
@@ -293,18 +310,23 @@ func onlyReturnEnterAndEscapeAnswerTheConfirmSheetsCancel(code: UInt16, cancels:
   #expect(empty == .success(.syncWindow(state: Data("{}".utf8))))
 
   let base = Data(#"{"p":""}"#.utf8).count
-  let exactPad = String(repeating: "x", count: 65_536 - base)
+  let projectPad = String(repeating: "x", count: 131_072 - base)
+  let projectReq = try JSONSerialization.data(withJSONObject: ["state": ["p": projectPad]])
+  #expect(
+    NativeRequest.decode(.syncWindow, request: projectReq)
+      == .success(.syncWindow(state: Data(#"{"p":"\#(projectPad)"}"#.utf8))))
+
+  let exactPad = String(repeating: "x", count: 262_144 - base)
   let exactReq = try JSONSerialization.data(withJSONObject: ["state": ["p": exactPad]])
   #expect(
     NativeRequest.decode(.syncWindow, request: exactReq)
       == .success(.syncWindow(state: Data(#"{"p":"\#(exactPad)"}"#.utf8))))
 
-  let overPad = String(repeating: "x", count: 65_537 - base)
+  let overPad = String(repeating: "x", count: 262_145 - base)
   let overReq = try JSONSerialization.data(withJSONObject: ["state": ["p": overPad]])
-  if case .failure(.native) = NativeRequest.decode(.syncWindow, request: overReq) {
-  } else {
-    Issue.record("expected .native refusal for oversize state")
-  }
+  #expect(
+    NativeRequest.decode(.syncWindow, request: overReq)
+      == .failure(.native("the sync-window state is larger than 262144 bytes")))
 }
 
 @Test(arguments: [

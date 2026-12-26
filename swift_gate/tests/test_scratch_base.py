@@ -204,6 +204,11 @@ class PortableScratchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             swgate_scratch.prepare_scratch(Path("other") / "pkg", base)
 
+    def test_prepare_scratch_rejects_mismatched_package_key(self) -> None:
+        base = Path("base")
+        with self.assertRaises(ValueError):
+            swgate_scratch.prepare_scratch(base / "wrong_name", base, package_key="pkg")
+
     def test_scratch_for_wraps_resolve_errors(self) -> None:
         for exc in (OSError("boom"), RuntimeError("loop")):
             with (

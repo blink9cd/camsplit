@@ -77,8 +77,9 @@ class AppendRecentTests(StateCase):
         self.assertEqual(len(lines), 2)
         self.assertEqual(lines[1], b"")
         self.assertEqual(json.loads(lines[0])["item"], "/a\nb")
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
-        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
 
     def test_an_existing_loose_history_is_made_private(self) -> None:
         self.state.mkdir()
@@ -86,7 +87,8 @@ class AppendRecentTests(StateCase):
         path.write_bytes(b"")
         path.chmod(0o644)
         dk_history.append(self.state, record(1))
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_a_short_write_raises(self) -> None:
         with (
@@ -152,7 +154,8 @@ class ForgetTests(StateCase):
             dk_history.append(self.state, record(number))
         dk_history.forget(self.state, {record(1).job_id})
         path = self.state / dk_history.HISTORY_NAME
-        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        if sys.platform != "win32":
+            self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
 
     def test_an_append_waits_for_forget_and_is_kept(self) -> None:
         # Hold history.lock as forget does; an append from another thread (its own

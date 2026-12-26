@@ -2,6 +2,22 @@
 
 Notable changes to this project, newest first.
 
+## 0.5.0 - 2026-12-26
+
+### Added
+
+- Interactive **Review boundaries** loopback web app launched directly from the Dock app
+  (`dock/dock.py review`), supporting plan editing, re-cutting, cleaning, categorizing,
+  replanning, video/audio comparison, preflight doctor checks, and model setup.
+- Dock app support for global-action records, standalone stage actions, and macOS standard
+  install-folder fallback (`ffmpeg`, `ffprobe`, `tesseract`, and `ollama`).
+- Public README screenshots for the Dock app, Review UI, and HTML report.
+
+### Changed
+
+- Hardened review-server origin/CSRF/path checks, `kqueue` Ollama exit watching, ExFAT
+  sidecar filtering, and cross-platform test isolation.
+
 ## 0.4.0 - 2026-12-23
 
 ### Added
@@ -31,7 +47,50 @@ Notable changes to this project, newest first.
   support a context of 8,192 tokens, which camsplit asks for so the five frames fit.
 - `--resume` on `analyze` and `split`: skips any tape that already has a completed run
   under `--work` (matching `plan.json` name, size, and head SHA-256, `report.html`, and
-  for `split`, `splits*.csv` and a `clips*` folder), leaving any partial run untouched.
+  for `split`, a matching `(splits*.csv, clips*)` pair containing all planned regular
+  clip files), leaving any partial run untouched.
+- `--input-dir DIR` (repeatable, combinable with `--input`) and `--recursive` on
+  `analyze` and `split` (`src/cs_discover.py`): discovers video files in sorted path
+  order while skipping hidden entries, `.part` files, symlinked folders, symlinked files
+  escaping the root, and camsplit's own output folders, assigning collision-free flat
+  slugs and protecting every input tree from writes.
+- `reclock` command (`src/cs_reclock.py`, `src/cs_reclock_cli.py`): re-runs only stamp
+  location and clock reading on `--input` against an existing `signals.json`, preserving
+  saved junk, cuts, frame scores, duration, and audio-step signals while writing a new
+  `signals.json` (with `reclocked_from`) and `plan.json` into the next free `run-NN`
+  folder.
+- `categorize --resume` (`src/cs_categorize_resume.py`): writes per-clip `progress.jsonl`
+  checkpoints and carries over already-passed clips with intact `.mp4` and `.txt`
+  outputs from matching prior runs without re-running OCR, scene captions, or
+  transcription.
+- `categorize --use-latest-signals` (reads `signals.json` from the highest-numbered
+  sibling `run-NN` folder beside the plan's run folder) and
+  `categorize --date-overrides FILE` (`src/cs_categorize_overrides.py`, applies verified
+  date or undated overrides from JSON).
+- `--progress-lines` on `split` and `categorize` (`src/cs_progress.py`): prints flushed
+  progress lines (`tape: step <n> of 8`, `clips: clip <n> of <N>`) for progress bars
+  without changing default output.
+- Picture-hold boundary gates (`src/cs_hold_gate.py`, `src/cs_audio_step.py`):
+  `--gap-hold-max` (default `0.4`) and `--gap-score-max` (default `26.0`) reject
+  low-score held gaps, and `--cut-hold-max` (default `0.7`) with `--cut-audio-step-min`
+  (default `0.06`) rejects unconfirmed held cuts in visual disturbance bursts or without
+  an audio spectral step.
+- **Doctor** and **Setup models** actions (`dock/dock.py doctor`,
+  `dock/dock.py setup-models`, and in-app actions): `doctor` checks required Python
+  packages, `ffmpeg`, `ffprobe`, `tesseract`, optional Whisper/VAD tools and models,
+  optional Ollama and local caption model manifests, and the work folder when set.
+  `setup-models` downloads missing pinned Whisper and VAD models over HTTPS with
+  SHA-256 verification, symlink checks right before atomic replacement, and isolated
+  loopback `ollama pull` with `OLLAMA_NO_CLOUD=1` (refusing cloud models).
+- **Camsplit Review** app (`app/`, built on `page_app_kit` and `menubar_kit`): opens an
+  analyzed run folder to inspect thumbnails, toggle, delete, or promote boundaries, save
+  `plan.json` and `report.html`, run `cut`, `clean`, `categorize`, `replan`, `compare`,
+  and `keep`, and run **Doctor** and **Setup models**.
+- Standalone Dock stage actions and Settings parity (`dock/dock.py`,
+  `dock/camsplit.dock.json`): adds `analyze`, `cut`, `clean`, `categorize`, `replan`,
+  `compare`, `compare-audio`, and `keep` actions alongside the `Clean` settings group
+  (`--dock-clean`, deinterlace, band lines, chroma shift, denoise), `Resume scope`,
+  `Keep destination folder`, and `Keep work area active after Keep`.
 - Flat-gray no-signal detection (`gray` junk kind, `--gray-chroma-max`, default `12.0`):
   treats neutral flat-gray digitizer screens as junk gaps rather than recording frames.
 - Plausible-year filtering (`--min-year`, default `1975`; `--max-year`, default `0` for
@@ -61,13 +120,24 @@ Notable changes to this project, newest first.
 - Hard-cut detection clamps backward decoded timestamps monotonically so tapes with
   corrupt H.264 frame-reorder timestamps still write a monotonic `signals.json` that
   `replan` can load.
+- Process-tree memory bounds (`cs_proc.run_bounded`) now also cover `locate`, `cut`,
+  `report` thumbnails, and `probe`, completing bounded execution across every
+  untrusted-media `ffmpeg`, `ffprobe`, `tesseract`, and `whisper-cli` call.
+- Hardening across CLI, Dock, and Review paths: rejects non-finite or negative probed
+  durations and fails closed on `NaN` duration checks; enforces regular-file and swap
+  checks in `keep` and bounded regular-file reads in `signals`, `truth`, `categorize`,
+  `scratch`, and the loopback review server; caps duration-scaled subprocess timeouts at
+  four hours; handles `RecursionError` in `recipe` JSON parsing; strips folder paths on
+  POSIX `bytes` errors in `clean`; verifies SHA-256 and re-checks symlinks before
+  replacing files in `setup-models`; and hides unsupported buttons while displaying
+  thumbnail-remap warnings in loopback browser review mode.
 
 ## 0.3.0 - 2026-12-07
 
 ### Added
 
 - `clean --audio`: filters every audio stream of a clip through the audio cleanup chain
-  (`highpass=f=80,adeclip,afftdn=nr=12,dynaudnorm`) into AAC at 192 kbps instead of
+  (`highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm`) into AAC at 192 kbps instead of
   copying it unchanged, and verifies every cleaned audio stream's duration stays within
   0.1 s of its source. `clean.json` moves to schema `2`, adding an `audio` object
   (`codec`, `filter`, `bitrate`) under `settings`. See `samples/clean.md` for a hand run.
@@ -77,10 +147,12 @@ Notable changes to this project, newest first.
   anything if any target exists, if any source escapes `--work`, or if any symlink is
   encountered. `analyze` also records regenerable `.scratch` and `thumbs` folders in
   `<work>/.scratch-caches`.
-- Process-tree memory bounds across every native tool call that reads untrusted media or
-  images (`ffmpeg`, `ffprobe`, `tesseract`, `whisper-cli`) through the vendored
-  `bounded_run` library, including a new `stream_bounded` entry point for raw video and
-  audio decoding, failing closed when a child's process tree exceeds its memory limit.
+- Process-tree memory bounds added for initial untrusted-media native tool calls
+  (`ffmpeg`, `ffprobe`, `tesseract`, `whisper-cli`) through the vendored `bounded_run`
+  library, including a new `stream_bounded` entry point for raw video and audio decoding,
+  failing closed when a child's process tree exceeds its memory limit (`0.4.0` extends
+  `cs_proc.run_bounded` to the remaining `locate`, `cut`, `report` thumbnail, and `probe`
+  calls).
 
 ### Changed
 

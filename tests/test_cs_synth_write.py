@@ -80,6 +80,7 @@ class FakeFfmpegCase(unittest.TestCase):
         self.bin = self.tmp / "bin"
         self.bin.mkdir()
         self.enterContext(mock.patch.dict(os.environ, {"PATH": str(self.bin)}))
+        self.enterContext(mock.patch.object(cs_proc, "STANDARD_TOOL_DIRS", ()))
         self.out = self.tmp / "tape.mp4"
         self.truth = self.tmp / "tape.truth.json"
 

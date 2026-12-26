@@ -6,6 +6,7 @@ two model files are files in the case's own folder.
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -29,10 +30,19 @@ class RequireToolsTests(fx.CategorizeCase):
 
     def test_auto_with_everything_installed_makes_the_transcript(self) -> None:
         tools = cs_categorize_tools.require_tools(self.settings("auto"))
-        self.assertEqual(tools.whisper, str(fx.fake_tool_path(self.bin, "whisper-cli")))
+        self.assertEqual(
+            os.path.normcase(tools.whisper),
+            os.path.normcase(str(fx.fake_tool_path(self.bin, "whisper-cli"))),
+        )
         self.assertIsNone(tools.transcript_skip)
-        self.assertEqual(tools.ffmpeg, str(fx.fake_tool_path(self.bin, "ffmpeg")))
-        self.assertEqual(tools.tesseract, str(fx.fake_tool_path(self.bin, "tesseract")))
+        self.assertEqual(
+            os.path.normcase(tools.ffmpeg),
+            os.path.normcase(str(fx.fake_tool_path(self.bin, "ffmpeg"))),
+        )
+        self.assertEqual(
+            os.path.normcase(tools.tesseract),
+            os.path.normcase(str(fx.fake_tool_path(self.bin, "tesseract"))),
+        )
 
     def test_auto_without_whisper_cli_skips_saying_so(self) -> None:
         self._remove_fake("whisper-cli")
@@ -62,11 +72,11 @@ class RequireToolsTests(fx.CategorizeCase):
         self.assertIn("whisper-cli", str(caught.exception))
         self.assertEqual(caught.exception.exit_code, 2)
 
-    def test_require_without_a_model_exits_2_naming_its_option(self) -> None:
+    def test_require_without_a_model_exits_2_naming_it(self) -> None:
         self.model.unlink()
         with self.assertRaises(MissingToolError) as caught:
             cs_categorize_tools.require_tools(self.settings("require"))
-        self.assertIn("--whisper-model", str(caught.exception))
+        self.assertIn("Whisper model", str(caught.exception))
 
     def test_off_needs_neither_whisper_cli_nor_its_models(self) -> None:
         self._remove_fake("whisper-cli")

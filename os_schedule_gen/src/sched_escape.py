@@ -23,7 +23,7 @@ ending in ``\``, or starting or ending in whitespace, is refused rather than wri
 from __future__ import annotations
 
 import re
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from types import MappingProxyType
 from typing import Callable, Final, Mapping, Optional, Sequence
 
@@ -56,8 +56,6 @@ _XML_CONTROL = re.compile(
     "\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
     "\ud800-\udfff\ufffe\uffff]"
 )
-#: Task Scheduler environment-variable reference pattern (``%NAME%``).
-_TASK_PERCENT_REF = re.compile(r"%[^%]+%")
 #: The variable a builder's ``path_value`` sets, which no extra environment may set again.
 _PATH_VARIABLE = "PATH"
 #: A valid POSIX environment variable name (used by systemd, cron, and CLI --env).
@@ -262,6 +260,15 @@ def validated_environment(
     return merged
 
 
+def _is_absolute_here_or_on_a_mac(path: str) -> bool:
+    """Whether *path* is absolute to launchd, or on the host building the plist.
+
+    So a Windows host may build one from its own paths, which only a test does, while a Mac
+    or Linux host still refuses a drive path: launchd would read it as relative.
+    """
+    return PurePosixPath(path).is_absolute() or Path(path).is_absolute()
+
+
 def validate_launchd_inputs(
     python: str,
     script: Optional[str],
@@ -269,41 +276,22 @@ def validate_launchd_inputs(
     working_directory: Optional[str],
     log_paths: "tuple[str, str] | None",
 ) -> None:
-    """Validate launchd command, directory, and log paths against controls and relative logs."""
+    """Validate launchd command, directory, and log paths against controls and relative paths."""
     refuse_command_breaks(python, script, args, working_directory=working_directory)
+    if working_directory is not None:
+        if not PurePosixPath(working_directory).is_absolute():
+            raise ValueError(
+                f"working_directory must be an absolute POSIX path: {working_directory!r}"
+            )
+    elif script is not None and not PurePosixPath(script).parent.is_absolute():
+        raise ValueError(
+            f"script parent directory must be an absolute POSIX path: {script!r}"
+        )
     if log_paths is not None:
         refuse_line_breaks(stdout_log=log_paths[0], stderr_log=log_paths[1])
         for label, path in (("stdout", log_paths[0]), ("stderr", log_paths[1])):
-            if not PurePosixPath(path).is_absolute():
+            if not _is_absolute_here_or_on_a_mac(path):
                 raise ValueError(f"log_paths ({label}) must be absolute: {path!r}")
-
-
-def task_xml_warnings(
-    program: str, args: Sequence[str], working_directory: Optional[str]
-) -> "list[str]":
-    """Return Task Scheduler hazard warnings for ``.bat``/``.cmd`` targets and ``%NAME%``."""
-    warnings: "list[str]" = []
-    if program.lower().endswith((".bat", ".cmd")):
-        warnings.append(
-            "warning: --program ends in .bat/.cmd; cmd.exe does not parse "
-            'CommandLineToArgvW quoting and \\" can break out into shell metacharacters'
-        )
-    flagged = [
-        opt
-        for opt, val in [
-            ("--program", program),
-            ("--working-directory", working_directory),
-            *(("--arg", word) for word in args),
-        ]
-        if val is not None and _TASK_PERCENT_REF.search(val) is not None
-    ]
-    if flagged:
-        opts = ", ".join(dict.fromkeys(flagged))
-        warnings.append(
-            f"warning: task-xml {opts} contains a %NAME% pattern; "
-            "Task Scheduler expands environment references with no escape"
-        )
-    return warnings
 
 
 def systemd_environment_lines(path_value: str, environment: Mapping[str, str]) -> str:
@@ -454,8 +442,6 @@ def cli_input_refusal(
     env: Sequence[str],
 ) -> Optional[str]:
     """Validate CLI option values for emptiness, line breaks/NUL, and relative dirs."""
-    from pathlib import PureWindowsPath
-
     if not program or not program.strip():
         return "--program must not be empty"
     values = (

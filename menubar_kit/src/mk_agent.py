@@ -54,12 +54,13 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 import stat
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Final
 
 import app_bundle
@@ -81,14 +82,16 @@ __all__ = [
     "SETTINGS_MODE",
     "AppInstall",
     "agent_plist",
+    "build_agent_path",
     "confirm_running",
     "install_app",
     "switch_on",
     "uninstall_app",
 ]
 
-#: The agent's whole PATH: launchd's own is minimal.
-PATH_VALUE: Final = "/usr/bin:/bin"
+#: The agent's default PATH: Homebrew (Apple Silicon, then Intel) ahead of the system
+#: directories, since launchd's own environment is minimal.
+PATH_VALUE: Final = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 #: The settings file's mode: the user's alone, since it names paths under the home.
 SETTINGS_MODE: Final = 0o600
 #: A LaunchAgent plist's mode, as `launchd_agent` writes one.
@@ -129,15 +132,54 @@ class AppInstall:
     #: Earlier names of this app's bundle folder (its `app_name` before a rename), each
     #: removed after the new bundle is loaded when it is provably this app's (`mk_retire`).
     retired_bundles: tuple[str, ...] = ()
+    #: Extra POSIX-absolute directories prepended ahead of `PATH_VALUE` in the agent's PATH.
+    extra_path: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
-        """Refuse both settings sources or neither, and a retired name that is not plain."""
+        """Refuse both settings sources or neither, bad retired names, or bad extra_path."""
         if (self.settings_for is None) == (not self.settings):
             raise ValueError("an install takes settings or settings_for: exactly one")
         mk_retire.check_retired_names(self.retired_bundles)
+        build_agent_path(self.extra_path)
 
 
-def agent_plist(layout: Layout, paths: Paths, environment: Mapping[str, str]) -> bytes:
+#: Forbidden PATH chars: C0/C1 controls, DEL, bidi, surrogates, and noncharacters.
+_FORBIDDEN_PATH_CHARS: Final = re.compile(
+    "[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069"
+    "\ud800-\udfff\ufffe\uffff]"
+)
+
+
+def build_agent_path(extra_path: Sequence[str] = ()) -> str:
+    """Prepend validated POSIX-absolute `extra_path` entries ahead of `PATH_VALUE`."""
+    if isinstance(extra_path, (str, bytes)):
+        raise ValueError("extra_path must be a sequence of directories, not str/bytes")
+    entries: list[str] = []
+    for entry in extra_path:
+        if (
+            not entry
+            or ":" in entry
+            or _FORBIDDEN_PATH_CHARS.search(entry) is not None
+            or not PurePosixPath(entry).is_absolute()
+        ):
+            raise ValueError(
+                f"extra_path entry must be an absolute POSIX directory without ':': {entry!r}"
+            )
+        if entry not in entries:
+            entries.append(entry)
+    for default_entry in PATH_VALUE.split(":"):
+        if default_entry not in entries:
+            entries.append(default_entry)
+    return ":".join(entries)
+
+
+def agent_plist(
+    layout: Layout,
+    paths: Paths,
+    environment: Mapping[str, str],
+    *,
+    extra_path: Sequence[str] = (),
+) -> bytes:
     """The agent's plist: the installed app at load, restarted only after a failure.
 
     The agent names the installed app, so Login Items lists it under the app's own row.
@@ -148,7 +190,7 @@ def agent_plist(layout: Layout, paths: Paths, environment: Mapping[str, str]) ->
         program_arguments=[str(executable)],
         working_directory=str(paths.data_dir),
         log_paths=(str(paths.out_log), str(paths.err_log)),
-        path_value=PATH_VALUE,
+        path_value=build_agent_path(extra_path),
         keep_alive=launchd_agent.RESTART_AFTER_FAILURE,
         process_type=launchd_agent.PROCESS_TYPE_INTERACTIVE,
         environment=environment,
@@ -284,7 +326,7 @@ def _replace_agent(
     # The settings file may sit outside the data folder; its folder must exist before the
     # old agent stops, since the atomic write makes no folder.
     make_private(paths.settings_file.parent)
-    plist = agent_plist(layout, paths, spec.environment)
+    plist = agent_plist(layout, paths, spec.environment, extra_path=spec.extra_path)
     paths.launch_agents_dir.mkdir(parents=True, exist_ok=True)
     atomic_write.replace_bytes(paths.launch_agent_plist, plist, mode=PLIST_MODE)
     stopped = _stop_old_agent(host, layout)

@@ -58,6 +58,13 @@ extension StatusModel {
     sheet = PendingSheet(text: text, title: "Clear", answer: .forget(jobs))
   }
 
+  /// Ask once before clearing a single Done row by its job id.
+  func askForgetRow(_ jobID: String) {
+    guard let status, let prompt = Prune.forgetPrompt(status, jobID: jobID) else { return }
+    let text = [prompt.title, prompt.message].compactMap { $0 }.joined(separator: "\n\n")
+    sheet = PendingSheet(text: text, title: "Clear", answer: .forget([jobID]))
+  }
+
   /// Remove *jobIDs* from the history through the kit, then read the status again; a
   /// failure puts *title* on the status line (`Clear Checked failed (exit 2): ...`). A
   /// *background* removal (the age-out) never clears the line when it succeeds.

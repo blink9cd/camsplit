@@ -24,8 +24,12 @@ from _pak_fixtures import (  # noqa: E402
     make_install_kit,
     write_client,
 )
+import app_bundle  # noqa: E402 - on sys.path once _pak_fixtures is imported
 import page_app_kit  # noqa: E402 - on sys.path once _pak_fixtures is imported
 import pak_install  # noqa: E402 - on sys.path once _pak_fixtures is imported
+
+
+_POSIX_INSTALL = "install_app requires POSIX private folders"
 
 
 def run_quietly(call: object) -> tuple[int, str, str]:
@@ -142,6 +146,7 @@ class AppModesTest(unittest.TestCase):
             "--mode", "install-app", "--python", str(self.kit.python), *extra
         )
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_install_app_installs_and_prints_the_path(self) -> None:
         self.assertEqual(self.install(), 0)
         self.assertIn(f"installed {self.kit.installed()}", self.kit.output())
@@ -179,11 +184,21 @@ class AppModesTest(unittest.TestCase):
         self.assertFalse(self.kit.installed().exists())
         self.assertIn("built (not installed)", self.kit.output())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_uninstall_app_removes_the_app(self) -> None:
         self.install()
         self.assertEqual(self.run_mode("--mode", "uninstall-app"), 0)
         self.assertFalse(self.kit.installed().exists())
         self.assertIn(f"removed {self.kit.installed()}", self.kit.output())
+
+    def test_uninstall_reports_what_went_and_what_would_not(self) -> None:
+        gone = self.kit.installed()
+        with mock.patch.object(pak_install, "uninstall_app", return_value=[gone]):
+            self.assertEqual(self.run_mode("--mode", "uninstall-app"), 0)
+        self.assertIn(f"removed {gone}", self.kit.output())
+        failure = app_bundle.BuildFailed("invented")
+        with mock.patch.object(pak_install, "uninstall_app", side_effect=failure):
+            self.assertEqual(self.run_mode("--mode", "uninstall-app"), 1)
 
     def test_uninstall_with_nothing_installed_says_so(self) -> None:
         self.assertEqual(self.run_mode("--mode", "uninstall-app"), 0)
@@ -193,6 +208,7 @@ class AppModesTest(unittest.TestCase):
         (self.kit.installed() / "Contents").mkdir(parents=True)
         self.assertEqual(self.run_mode("--mode", "uninstall-app"), 2)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_uninstall_that_cannot_move_the_bundle_exits_one(self) -> None:
         self.install()
         with mock.patch("os.rename", side_effect=OSError("x")):

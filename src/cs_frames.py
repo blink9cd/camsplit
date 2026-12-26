@@ -133,7 +133,9 @@ def stream_features(path: Path, duration: float) -> Iterator[FrameFeatures]:
 
     ffmpeg is resolved on PATH by iter_planes, which raises MissingToolError naming it.
     """
-    timeout = max(MIN_STREAM_TIMEOUT_S, duration * STREAM_TIMEOUT_PER_SECOND)
+    timeout = cs_proc.cap_timeout(
+        max(MIN_STREAM_TIMEOUT_S, duration * STREAM_TIMEOUT_PER_SECOND)
+    )
     previous_y: np.ndarray | None = None
     for t, yuv in iter_planes(
         path, fps=SAMPLE_FPS, width=FEATURE_W, height=FEATURE_H,

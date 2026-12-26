@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import signal
+import subprocess
 import sys
 import threading
 import time
@@ -83,7 +84,6 @@ class FinishedJobTest(dock_case.JobCase):
         clips_2.mkdir(parents=True)
         (self.split_run / "thumbs").mkdir()
         (self.split_run / "clips-notnum").mkdir()
-        (self.split_run / "plan.json").write_text("{}", encoding="utf-8", newline="\n")
         (self.split_run / "splits-2.csv").write_text(
             "file\nclips-2/a.mp4\n", encoding="utf-8", newline="\n"
         )
@@ -106,6 +106,12 @@ class FinishedJobTest(dock_case.JobCase):
         plain_run = self.work / SLUG / "run-03"
         (plain_run / "clips").mkdir(parents=True)
         (plain_run / "clips" / "b.mp4").write_bytes(b"clip")
+        (plain_run / "splits.csv").write_text(
+            "clip,file,start,end,duration,flags,first_stamp\n"
+            "1,clips/b.mp4,0.000,10.000,10.000,,\n",
+            encoding="utf-8",
+            newline="\n",
+        )
         found = cd_job._clips_folder(
             self.tape,
             cd_job.Finished(0, [f"SKIP other.mp4 -> {plain_run}"], []),
@@ -168,6 +174,9 @@ class FinishedJobTest(dock_case.JobCase):
         given = categorize[categorize.index("--splits") + 1]
         self.assertEqual(given, str(self.split_run / "splits-2.csv"))
 
+    @unittest.skipIf(
+        sys.platform == "win32", "Windows NTFS forbids '>' in folder names"
+    )
     def test_work_folder_holding_arrow_delimiter_succeeds(self) -> None:
         self.work = self.root / "work -> two"
         self.work.mkdir()
@@ -346,12 +355,18 @@ class WorkFolderTest(dock_case.JobCase):
 
     @unittest.skipIf(RUNS_AS_ROOT, "root writes through any mode")
     def test_a_read_only_folder_is_refused(self) -> None:
+        if sys.platform == "win32":
+            # Windows chmod(0o500) does not make a directory unwritable to os.access.
+            with mock.patch.object(cd_job.os, "access", return_value=False):
+                self.assert_refused(
+                    self.routed(), f"work folder: {self.work} is not writable"
+                )
+            return
         self.work.chmod(0o500)
         self.addCleanup(self.work.chmod, 0o700)
         self.assert_refused(self.routed(), f"work folder: {self.work} is not writable")
 
 
-@unittest.skipIf(sys.platform == "win32", "Stop's SIGINT to a process is POSIX's")
 class StopTest(dock_case.JobCase):
     """Stop's SIGINT mid-run: the runner waits for the child, then exits 130."""
 
@@ -371,6 +386,7 @@ class StopTest(dock_case.JobCase):
         self.assertEqual(outcome.err.splitlines()[-1], "stopped")
         self.assertEqual(len(self.calls()), 1)
 
+    @unittest.skipIf(sys.platform == "win32", "Stop's SIGINT to a process is POSIX's")
     def test_stop_mid_split_waits_and_exits_130(self) -> None:
         self.script(
             "split", {"stdout": [SPLIT_STEPS[0]], "interrupt": True, "sleep": LINGER}
@@ -379,6 +395,7 @@ class StopTest(dock_case.JobCase):
         self.assert_stopped(outcome)
         self.assertEqual(outcome.out, SPLIT_STEPS[0] + "\n")
 
+    @unittest.skipIf(sys.platform == "win32", "Stop's SIGINT to a process is POSIX's")
     def test_a_child_that_outlasts_the_stop_wait_is_killed(self) -> None:
         self.script("split", {"interrupt": True, "sleep": STUCK})
         started = time.monotonic()
@@ -401,6 +418,25 @@ class StopTest(dock_case.JobCase):
             outcome = self.job()
         self.assert_stopped(outcome)
 
+    def test_stop_kills_a_child_that_outlasts_wait_on_interrupt(self) -> None:
+        self.script("split", {"close_stdout": True, "sleep": STUCK})
+
+        class Interrupted(threading.Thread):
+            """A reader thread whose start is interrupted by Stop's SIGINT."""
+
+            def start(self) -> None:
+                raise KeyboardInterrupt
+
+        started = time.monotonic()
+        with (
+            mock.patch.object(cd_job.threading, "Thread", Interrupted),
+            mock.patch.object(cd_job, "STOP_WAIT_SECONDS", LINGER),
+        ):
+            outcome = self.job()
+        self.assertLess(time.monotonic() - started, STUCK / 2)
+        self.assertEqual(outcome.code, 130)
+        self.assertEqual(outcome.err.splitlines()[-1], "stopped")
+
     def test_stop_between_the_steps_exits_130(self) -> None:
         self.script("split", self.cut())
         with mock.patch.object(cd_job, "run_categorize", side_effect=KeyboardInterrupt):
@@ -408,10 +444,16 @@ class StopTest(dock_case.JobCase):
         self.assertEqual((outcome.code, outcome.err), (130, "stopped\n"))
 
 
-@unittest.skipIf(sys.platform == "win32", "a killed process's code is POSIX's")
 class ReapTest(dock_case.JobCase):
     """A child that closes its output but does not exit is killed after the reap wait."""
 
+    def test_reap_kills_a_lingering_child_after_timeout(self) -> None:
+        proc = mock.Mock()
+        proc.wait.side_effect = [subprocess.TimeoutExpired(["split"], LINGER), 1]
+        self.assertEqual(cd_job._reap(proc), 1)
+        proc.kill.assert_called_once_with()
+
+    @unittest.skipIf(sys.platform == "win32", "a killed process's code is POSIX's")
     def test_a_lingering_split_is_killed_and_fails(self) -> None:
         self.script("split", {"close_stdout": True, "sleep": STUCK})
         with mock.patch.object(cd_job, "REAP_SECONDS", LINGER):

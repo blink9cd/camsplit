@@ -62,7 +62,9 @@ class SceneLineTests(unittest.TestCase):
         for scene in (
             Scene("", "skipped", "--no-scene"),
             Scene(
-                "", "skipped", "Ollama is not installed: ollama was not found on PATH"
+                "",
+                "skipped",
+                "Ollama is not installed: ollama was not found on PATH or standard install folders",
             ),
             Scene("", "failed", "the model gave an empty answer", MODEL),
         ):

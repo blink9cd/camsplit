@@ -61,7 +61,7 @@ class Retirement:
     reason: str = ""
 
 
-def _validate_ancestors(folder: Path, uid: int) -> None:
+def _validate_ancestors(folder: Path, uid: int) -> None:  # pragma: only-on posix
     """Refuse unless every ancestor above `folder` is a safe directory."""
     if sys.platform == "win32":  # pragma: only-on win32
         return
@@ -112,6 +112,23 @@ def require_app_folder(
         ) from None
     if not stat.S_ISDIR(found.st_mode):
         raise Refused(f"{folder} is not a folder; refusing to install an app there")
+    _refuse_shared_or_far(folder, found, data_dir, data, uid)  # pragma: only-on posix
+    _validate_ancestors(folder, uid)  # pragma: only-on posix
+    return folder  # pragma: only-on posix
+
+
+def _refuse_shared_or_far(  # pragma: only-on posix
+    folder: Path,
+    found: os.stat_result,
+    data_dir: Path,
+    data: os.stat_result,
+    uid: int,
+) -> None:
+    """Refused unless `folder` is this user's alone and on `data_dir`'s volume.
+
+    Judged by owner and mode, so on Windows, which reports every folder as writable by
+    all, it always refuses, as it should: an app is installed on macOS.
+    """
     if found.st_uid != uid:
         raise Refused(f"{folder} belongs to another user; refusing to install there")
     if found.st_mode & _SHARED_WRITE:
@@ -120,8 +137,6 @@ def require_app_folder(
         raise Refused(
             f"{folder} is on another volume than {data_dir}; the app swap needs one"
         )
-    _validate_ancestors(folder, uid)
-    return folder
 
 
 def _lsregister(host: Host, flag: str, bundle: Path, verb: str, after: str) -> None:

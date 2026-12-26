@@ -212,6 +212,144 @@ class SetupModelsTest(unittest.TestCase):
             self.assertEqual(downloaded, [specs[0].name])
             self.assertEqual(results[0].status, "downloaded")
 
+    def test_custom_whisper_and_vad_model_paths_are_honored(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models = root / "default-models"
+            custom_w = root / "custom" / "my-whisper.bin"
+            custom_v = root / "custom" / "my-vad.bin"
+            specs = _fake_manifest()
+            payloads = {
+                specs[0].name: b"whisper-bytes-v1",
+                specs[1].name: b"vad-bytes-v1",
+            }
+            targets: list[Path] = []
+
+            def _dl(spec: cd_setup_models.ModelSpec, dest: Path) -> None:
+                targets.append(dest)
+                cd_setup_models.write_verified_stream(
+                    io.BytesIO(payloads[spec.name]), spec, dest
+                )
+
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models,
+                download=_dl,
+                which=lambda _n: None,
+                ollama_pull=lambda _d, _m: (0, ""),
+            )
+            code, results = cd_setup_models.run_setup_models(
+                whisper_model=custom_w,
+                vad_model=custom_v,
+                manifest=specs,
+                seams=seams,
+                stream=io.StringIO(),
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(targets, [custom_w, custom_v])
+            self.assertEqual(custom_w.read_bytes(), b"whisper-bytes-v1")
+            self.assertEqual(custom_v.read_bytes(), b"vad-bytes-v1")
+            self.assertEqual(
+                [r.status for r in results[:2]], ["downloaded", "downloaded"]
+            )
+
+            # Re-running with differently-named existing custom model preserves it without re-downloading.
+            custom_w.write_bytes(b"user-supplied-custom-whisper-model")
+            targets.clear()
+            code2, results2 = cd_setup_models.run_setup_models(
+                whisper_model=custom_w,
+                vad_model=custom_v,
+                manifest=specs,
+                seams=seams,
+                stream=io.StringIO(),
+            )
+            self.assertEqual(code2, 0)
+            self.assertEqual(targets, [])
+            self.assertEqual([r.status for r in results2[:2]], ["present", "present"])
+
+            # Refuse identical whisper/vad paths, symlinks, directories, and NUL paths.
+            code_same, res_same = cd_setup_models.run_setup_models(
+                whisper_model=custom_w,
+                vad_model=custom_w,
+                manifest=specs,
+                seams=seams,
+                stream=io.StringIO(),
+            )
+            self.assertEqual(code_same, 1)
+            self.assertEqual([r.status for r in res_same[:2]], ["failed", "failed"])
+
+            sym_w = root / "sym-w.bin"
+            sym_w.symlink_to(custom_w)
+            dir_v = root / "dir-v"
+            dir_v.mkdir()
+            code_bad, res_bad = cd_setup_models.run_setup_models(
+                whisper_model=sym_w,
+                vad_model=dir_v,
+                manifest=specs,
+                seams=seams,
+                stream=io.StringIO(),
+            )
+            self.assertEqual(code_bad, 1)
+            self.assertEqual([r.status for r in res_bad[:2]], ["failed", "failed"])
+            with self.assertRaises(cd_setup_models.DownloadError):
+                cd_setup_models.write_verified_stream(
+                    io.BytesIO(b"whisper-bytes-v1"), specs[0], sym_w
+                )
+
+            code_nul, res_nul = cd_setup_models.run_setup_models(
+                whisper_model=Path("bad\x00path.bin"),
+                vad_model=custom_v,
+                manifest=specs,
+                seams=seams,
+                stream=io.StringIO(),
+            )
+            self.assertEqual(code_nul, 1)
+            self.assertEqual(res_nul[0].status, "failed")
+
+    def test_single_custom_default_and_symlinked_parent_collisions_are_refused(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            models = root / "default-models"
+            specs = _fake_manifest()
+            downloaded: list[Path] = []
+
+            def _dl(_spec: cd_setup_models.ModelSpec, dest: Path) -> None:
+                downloaded.append(dest)
+
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models,
+                download=_dl,
+                which=lambda _n: None,
+                ollama_pull=lambda _d, _m: (0, ""),
+            )
+            # Single custom whisper path pointing at the default VAD model path.
+            code1, res1 = cd_setup_models.run_setup_models(
+                whisper_model=models / specs[1].name,
+                manifest=specs,
+                seams=seams,
+                stream=io.StringIO(),
+            )
+            self.assertEqual(code1, 1)
+            self.assertEqual([r.status for r in res1[:2]], ["failed", "failed"])
+            self.assertEqual(downloaded, [])
+
+            # Symlinked parent directory resolving to the same destination file.
+            real_dir = root / "real-dir"
+            real_dir.mkdir()
+            link_dir = root / "link-dir"
+            link_dir.symlink_to(real_dir, target_is_directory=True)
+            code2, res2 = cd_setup_models.run_setup_models(
+                whisper_model=real_dir / "shared.bin",
+                vad_model=link_dir / "shared.bin",
+                manifest=specs,
+                seams=seams,
+                stream=io.StringIO(),
+            )
+            self.assertEqual(code2, 1)
+            self.assertEqual([r.status for r in res2[:2]], ["failed", "failed"])
+            self.assertEqual(downloaded, [])
+
     def test_pull_via_private_server_starts_pulls_with_env_and_stops(self) -> None:
         import subprocess
         from unittest import mock

@@ -29,14 +29,31 @@ struct MainWindow: View {
     .frame(minHeight: 360)
     .toolbar {
       ToolbarItemGroup {
-        ForEach(model.status?.globalActions ?? [], id: \.name) { action in
-          Button {
-            model.requestGlobal(action)
-          } label: {
-            if let symbol = action.symbol {
-              Label(action.label, systemImage: symbol)
-            } else {
-              Text(action.label)
+        ForEach(StatusDocument.toolbarEntries(for: model.status)) { entry in
+          switch entry {
+          case .button(let action):
+            toolbarButton(action)
+          case .menu(let label, let symbol, let actions):
+            Menu {
+              ForEach(ToolbarEntry.sections(for: actions)) { section in
+                if let title = section.title {
+                  Section(title) {
+                    ForEach(section.actions, id: \.name) { action in
+                      toolbarButton(action)
+                    }
+                  }
+                } else {
+                  ForEach(section.actions, id: \.name) { action in
+                    toolbarButton(action)
+                  }
+                }
+              }
+            } label: {
+              if let symbol {
+                Label(label, systemImage: symbol)
+              } else {
+                Text(label)
+              }
             }
           }
         }
@@ -60,6 +77,19 @@ struct MainWindow: View {
       model.openPendingSettings()
     }
   }
+
+  /// One global action button, shared by standalone toolbar buttons and menu items.
+  private func toolbarButton(_ action: ActionInfo) -> some View {
+    Button {
+      model.requestGlobal(action)
+    } label: {
+      if let symbol = action.symbol {
+        Label(action.label, systemImage: symbol)
+      } else {
+        Text(action.label)
+      }
+    }
+  }
 }
 
 /// The bar under the window: the status line (why the status could not be read, else the
@@ -74,7 +104,18 @@ struct StatusBar: View {
     if line != nil || note != nil {
       VStack(alignment: .leading, spacing: 2) {
         if let line {
-          Text(line).font(.callout).lineLimit(2)
+          HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(line).font(.callout).lineLimit(2)
+            Spacer(minLength: 8)
+            if model.toolSettingsUnreadable {
+              Button("Reset Settings\u{2026}") { model.askResetToolSettings() }
+                .controlSize(.small)
+                .accessibilityIdentifier("statusbar.reset-settings")
+            }
+            Button("Dismiss") { model.dismissStatusBar() }
+              .controlSize(.small)
+              .accessibilityIdentifier("statusbar.dismiss")
+          }
         }
         if let note {
           Text(note).font(.footnote)

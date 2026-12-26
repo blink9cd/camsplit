@@ -97,7 +97,7 @@ class ResourcesTest(unittest.TestCase):
         self.assertTrue(dest.is_dir())
         self.assertEqual(list(dest.iterdir()), [])
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_a_symlink_file_resource_is_refused(self) -> None:
         link = self.icon.parent / "link.icns"
         link.symlink_to(self.icon)
@@ -105,7 +105,7 @@ class ResourcesTest(unittest.TestCase):
             self.assemble(**{"AppIcon.icns": link})
         self.assertEqual(list(self.out_dir.iterdir()), [])
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_a_symlink_directory_resource_is_refused(self) -> None:
         real_dir = self.icon.parent / "real_web"
         real_dir.mkdir()
@@ -115,7 +115,7 @@ class ResourcesTest(unittest.TestCase):
             self.assemble(web=link_dir)
         self.assertEqual(list(self.out_dir.iterdir()), [])
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_a_symlink_inside_a_directory_resource_is_refused(self) -> None:
         cases = ("file_link", "dir_link", "broken_link")
         for kind in cases:

@@ -22,7 +22,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from pathlib import Path
-from typing import get_args
+from typing import Final, get_args
 
 import cs_cuts
 import cs_decide
@@ -144,11 +144,17 @@ def save_signals(path: Path, saved: SignalsFile) -> None:
         raise UsageError(f"{path} already exists; it is never overwritten") from exc
 
 
+#: Maximum signals.json byte size read from disk (64 MiB).
+MAX_SIGNALS_BYTES: Final = 64 * 1024 * 1024
+
+
 def load_signals(path: Path) -> SignalsFile:
     """Read and check the signals file at `path`; InputError naming it or its bad field."""
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        text = cs_plan.read_regular_bytes(path, max_bytes=MAX_SIGNALS_BYTES).decode(
+            "utf-8"
+        )
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise InputError(f"cannot read signals file {path}: {exc}") from exc
     try:
         return signals_from_text(text)

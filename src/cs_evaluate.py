@@ -26,6 +26,7 @@ import cs_frames
 import cs_match
 import cs_plan
 import cs_probe
+import cs_proc
 import cs_publish
 import cs_truth
 from cs_errors import InputChangedError, InputError, UsageError
@@ -257,8 +258,11 @@ def hand_clips(hand_dir: Path) -> list[Path]:
 
 def _gray_frames(path: Path, duration: float) -> np.ndarray:
     """Every fingerprint frame of `path`, stacked; `duration` sizes the timeout."""
-    timeout = max(
-        cs_frames.MIN_STREAM_TIMEOUT_S, duration * cs_frames.STREAM_TIMEOUT_PER_SECOND
+    timeout = cs_proc.cap_timeout(
+        max(
+            cs_frames.MIN_STREAM_TIMEOUT_S,
+            duration * cs_frames.STREAM_TIMEOUT_PER_SECOND,
+        )
     )
     frames = [
         plane

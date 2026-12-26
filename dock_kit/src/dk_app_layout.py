@@ -27,6 +27,7 @@ from dk_manifest import Manifest
 from dk_quick_action import send_file_types
 from dk_secrets_spec import secret_document
 from dk_settings_spec import declaration_document
+from dk_toml_switches import serialize_toml_switches
 
 #: The Dock app's version: the kit's, since the one app serves every tool.
 KIT_VERSION: Final = "2.0.0"
@@ -222,6 +223,9 @@ def settings_document(
     if manifest.secrets:
         # Written only when declared, so a tool without secrets bakes the same bytes.
         document["secrets"] = [secret_document(s) for s in manifest.secrets]
+    if manifest.toml_switches:
+        # Written only when declared, so a tool without toml_switches bakes the same bytes.
+        document["toml_switches"] = serialize_toml_switches(manifest.toml_switches)
     return document
 
 

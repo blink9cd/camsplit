@@ -38,6 +38,8 @@ import pak_install  # noqa: E402 - on sys.path once _pak_fixtures is imported
 import pak_manifest  # noqa: E402 - on sys.path once _pak_fixtures is imported
 from app_bundle import BuildFailed, Refused  # noqa: E402
 
+_POSIX_INSTALL = "install_app requires POSIX private folders"
+
 #: The signed_app steps install takes, in the order it must take them.
 _SEQUENCE = (
     (app_install, "refuse_linked_worktree"),
@@ -110,6 +112,7 @@ class InstallCase(unittest.TestCase):
         )
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
 class SequenceTest(InstallCase):
     """The signed_app steps, in order, with the Dock app's settings."""
 
@@ -149,6 +152,7 @@ class SequenceTest(InstallCase):
         self.assertNotIn(FAKE_IDENTITY, self.kit.output())
 
 
+@unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
 class BundleTest(InstallCase):
     """The installed bundle: where it lands, its plist and its resources."""
 
@@ -224,8 +228,14 @@ class RefusalTest(InstallCase):
         self.assertIn("worktree", self.refused())
         self.assert_nothing_built()
 
+    @unittest.skipIf(sys.platform == "win32", "Windows files have no execute bit")
     def test_an_interpreter_that_is_not_an_executable_file_is_refused(self) -> None:
         self.kit.python.chmod(0o644)
+        self.assertIn("executable", self.refused())
+        self.assert_nothing_built()
+
+    def test_an_interpreter_that_is_not_there_is_refused(self) -> None:
+        self.kit.python.unlink()
         self.assertIn("executable", self.refused())
         self.assert_nothing_built()
 
@@ -236,6 +246,7 @@ class RefusalTest(InstallCase):
         self.assertIn("3.12", message)
         self.assert_nothing_built()
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_the_probe_is_bounded(self) -> None:
         self.install()
         self.assertEqual(self.kit.probe.timeouts, [pak_install.PROBE_TIMEOUT_S])
@@ -254,6 +265,7 @@ class RefusalTest(InstallCase):
                 self.assertIn("version", self.refused())
         self.assert_nothing_built()
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_missing_signing_config_falls_back_to_adhoc_with_warning(self) -> None:
         self.kit.signing_config.unlink()
         installed = self.install()
@@ -285,6 +297,7 @@ class RefusalTest(InstallCase):
 class FailureTest(InstallCase):
     """A step that fails after the checks: BuildFailed, and nothing left half done."""
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_failed_build_installs_nothing_and_leaves_no_staging(self) -> None:
         self.kit.base.tools.build_rc = 1
         self.assertIn("swift build failed", self.failed())
@@ -306,10 +319,12 @@ class FailureTest(InstallCase):
 
         self.kit.use_run(run)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_an_installed_bundle_that_does_not_verify_fails(self) -> None:
         self.fail_second_verify()
         self.assertIn("did not verify", self.failed())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_verify_that_cannot_run_fails(self) -> None:
         base = self.kit.host.run
         calls: list[int] = []
@@ -324,6 +339,7 @@ class FailureTest(InstallCase):
         self.kit.use_run(run)
         self.assertIn("TimeoutExpired", self.failed())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_an_installed_bundle_that_reads_back_another_id_fails(self) -> None:
         base = self.kit.host.run
 
@@ -336,6 +352,7 @@ class FailureTest(InstallCase):
         self.kit.use_run(run)
         self.assertIn("read back", self.failed())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_swap_that_fails_is_build_failed(self) -> None:
         with mock.patch.object(app_install, "swap_in", side_effect=OSError("x")):
             self.assertIn("swap", self.failed())
@@ -344,6 +361,7 @@ class FailureTest(InstallCase):
         with mock.patch.object(shutil, "copytree", side_effect=OSError("x")):
             self.assertIn("OSError", self.failed())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_staging_folder_that_cannot_be_cleared_is_a_warning(self) -> None:
         real = shutil.rmtree
         state = pak_install.state_dir(self.kit.manifest(), self.kit.base.home)
@@ -405,6 +423,7 @@ class UninstallTest(InstallCase):
         """Remove the client's app; the bundles removed."""
         return pak_install.uninstall_app(self.kit.manifest(), self.kit.host)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_uninstall_unregisters_and_removes_only_the_named_bundle(self) -> None:
         installed = self.install()
         other = self.kit.applications / "Other.app"
@@ -413,6 +432,13 @@ class UninstallTest(InstallCase):
         self.assertFalse(installed.exists())
         self.assertTrue(other.is_dir())
         self.assertIn("lsregister -u Example Pages.app", self.kit.log)
+
+    def test_the_kits_own_bundle_is_the_one_handed_on_for_removal(self) -> None:
+        installed = self.kit.installed()
+        self.fake_bundle(installed, "local.pageappkit.example-pages")
+        with mock.patch.object(pak_install, "remove_bundle") as remove:
+            self.assertEqual(self.uninstall(), [installed])
+        self.assertEqual(remove.call_args.args[2], installed)
 
     def test_with_nothing_installed_nothing_is_removed(self) -> None:
         self.assertEqual(self.uninstall(), [])
@@ -429,6 +455,7 @@ class UninstallTest(InstallCase):
         with self.assertRaises(Refused):
             self.uninstall()
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_bundle_that_cannot_be_moved_aside_fails(self) -> None:
         self.install()
         with mock.patch.object(os, "rename", side_effect=OSError("x")):
@@ -436,6 +463,7 @@ class UninstallTest(InstallCase):
                 self.uninstall()
         self.assertTrue(self.kit.installed().is_dir())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_bundle_moved_aside_but_not_deleted_is_a_warning(self) -> None:
         self.install()
         with mock.patch.object(shutil, "rmtree", side_effect=OSError("x")):

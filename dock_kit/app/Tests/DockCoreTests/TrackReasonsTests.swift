@@ -158,3 +158,25 @@ private func onlyRow(after: String) throws -> TrackRow {
   #expect(PaneProgress.of(reached, values: nil) == .working)
   #expect(PaneProgress.of([], values: counted) == nil)
 }
+
+@Test func anEmptyReasonPathReadsFieldsDirectlyFromTheTrack() throws {
+  let specText = """
+    {"schema": {"field": "schema", "equals": 1}, "list": "tracks", "name": "path",
+     "outcome": "status", "unreached": "status", "details": [], "look_if_nonempty": [],
+     "outcomes": {"ok": "done", "error": "look"},
+     "reasons": [{"path": "", "text": "{error}"}]}
+    """
+  let spec = try JSONDecoder().decode(TracksSpec.self, from: json(specText))
+  let record = json(
+    """
+    {"schema": 1, "tracks": [
+      {"path": "01.mp3", "status": "error", "error": "permission denied"},
+      {"path": "02.mp3", "status": "error"}
+    ]}
+    """)
+  let rows = try TrackRecord.rows(record, spec: spec).get()
+  #expect(rows[0].tone == .look)
+  #expect(rows[0].reasons == ["permission denied"])
+  #expect(rows[1].tone == .look)
+  #expect(rows[1].reasons == ["unavailable"])
+}

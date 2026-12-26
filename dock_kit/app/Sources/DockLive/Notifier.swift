@@ -138,7 +138,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     let buttons = note.actions.map { info in
       UNNotificationAction(
         identifier: Announcement.identifier(ofAction: info.name), title: info.label,
-        options: info.confirm == nil ? [] : [.foreground])
+        options: (info.confirm == nil && info.pickFile == nil) ? [] : [.foreground])
     }
     categories[note.categoryID] = UNNotificationCategory(
       identifier: note.categoryID, actions: buttons, intentIdentifiers: [])

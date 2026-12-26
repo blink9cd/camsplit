@@ -247,7 +247,7 @@ def _check_audio_durations(
     for index, (want, got) in enumerate(zip(source, cleaned, strict=True)):
         if want is None or got is None:
             raise ProcessError(f"audio stream {index} has no duration to compare")
-        if abs(got - want) > AUDIO_DURATION_SLACK_S:
+        if not (abs(got - want) <= AUDIO_DURATION_SLACK_S):
             raise ProcessError(
                 f"cleaned audio stream {index} lasts {got:.3f} s, "
                 f"not the source's {want:.3f} s"
@@ -270,9 +270,9 @@ def check_cleaned(
         )
     if source.has_audio and not cleaned.has_audio:
         raise ProcessError("the cleaned clip has no audio, but its source does")
-    if (
+    if not (
         abs(cleaned.duration - source.duration)
-        > 1.0 / source.fps + ROUNDING_ALLOWANCE_S
+        <= 1.0 / source.fps + ROUNDING_ALLOWANCE_S
     ):
         raise ProcessError(
             f"the cleaned clip lasts {cleaned.duration:.3f} s, not the source's "

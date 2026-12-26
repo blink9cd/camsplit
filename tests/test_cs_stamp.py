@@ -61,6 +61,20 @@ EXTRA_CASES = [
     # OCR can read a space after a clock's separator.
     ("3:41: 30PM\nJUN 14 1997", date(1997, 6, 14), time(15, 41, 30)),
     ("7: 25: 40PM", None, time(19, 25, 40)),
+    # OCR can insert whitespace before the seconds separator before AM/PM.
+    ("2:39 :22PM", None, time(14, 39, 22)),
+    ("2:42 :05AM", None, time(2, 42, 5)),
+    ("12:05 :10PM", None, time(12, 5, 10)),
+    ("12:05 :10AM", None, time(0, 5, 10)),
+    ("11:19 :07PM", None, time(23, 19, 7)),
+    ("2:39 : 22PM", None, time(14, 39, 22)),
+    ("2:39  :22PM", None, time(14, 39, 22)),
+    # Spaced trailing dots, invalid seconds, or wide gaps must not spoil HH:MM.
+    ("12:30 .05", None, time(12, 30, 0)),
+    ("12:30   .97", None, time(12, 30, 0)),
+    ("10:15 :99", None, time(10, 15, 0)),
+    ("10:15 . 20", None, time(10, 15, 0)),
+    ("2:39      :22PM", None, time(2, 39, 0)),
 ]
 
 

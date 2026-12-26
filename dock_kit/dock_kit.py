@@ -177,6 +177,11 @@ def build_parser(prog: str | None) -> argparse.ArgumentParser:
         help="the manifest action the enqueueing modes queue the items for",
     )
     parser.add_argument(
+        "--file",
+        type=Path,
+        help="the chosen file for an action with pick_file; enqueueing modes only",
+    )
+    parser.add_argument(
         "--job",
         action="append",
         help=(
@@ -274,6 +279,8 @@ def check_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error(f"--yes goes with --mode {queue_modes} only")
     if "action" in typed and not queueing:
         parser.error(f"--action goes with --mode {queue_modes} only")
+    if args.file is not None and not queueing:
+        parser.error(f"--file goes with --mode {queue_modes} only")
     _check_jobs(parser, args)
     if "format" in typed and args.mode != "status":
         parser.error("--format goes with --mode status only")
@@ -379,13 +386,17 @@ def main(
 def _check_enqueue_items(
     parser: argparse.ArgumentParser, args: argparse.Namespace, loaded: Manifest
 ) -> None:
-    """Enforce `--items` presence for item actions and absence for global actions."""
+    """Enforce `--items` and `--file` rules for item, global, and `pick_file` actions."""
     action = loaded.actions[args.action]
     if action.is_global and args.items is not None:
         parser.error(f"--items is not allowed for global action {args.action}")
     if not action.is_global and args.items is None:
         queue_modes = " or ".join(sorted(ENQUEUEING))
         parser.error(f"--items goes with --mode {queue_modes} only")
+    if action.pick_file is not None and args.file is None:
+        parser.error(f"--file is required for action {args.action}")
+    if action.pick_file is None and args.file is not None:
+        parser.error(f"--file is not allowed for action {args.action}")
 
 
 def _request(args: argparse.Namespace) -> dk_cli_modes.Request:
@@ -408,6 +419,7 @@ def _request(args: argparse.Namespace) -> dk_cli_modes.Request:
         entry_rel=args.entry_rel,
         secure_timestamp=args.secure_timestamp,
         notarize_profile=args.notarize_profile,
+        file=args.file,
     )
 
 

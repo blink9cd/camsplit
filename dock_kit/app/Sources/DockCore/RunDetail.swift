@@ -2,8 +2,8 @@ import Foundation
 
 /// Something the window asks the tool to do, by a button, a notification, or a sheet.
 public enum Intent: Equatable, Sendable {
-  /// Run *action* on *item*, an absolute path, through the queue.
-  case action(ActionInfo, item: String)
+  /// Run *action* on *item*, an absolute path, through the queue, with optional picked *file*.
+  case action(ActionInfo, item: String, file: String? = nil)
   /// Run a global *action* (no item) through the queue.
   case globalAction(ActionInfo)
   /// Stop the running job, whose action waits *graceSeconds* after its signal before it
@@ -15,8 +15,9 @@ public enum Intent: Equatable, Sendable {
   /// The argv that does it, always through ``Commands``.
   public func argv(_ settings: AppSettings) -> [String] {
     switch self {
-    case .action(let info, let item):
-      return Commands.enqueue(settings, action: info.name, items: [URL(filePath: item)])
+    case .action(let info, let item, let file):
+      return Commands.enqueue(
+        settings, action: info.name, items: [URL(filePath: item)], file: file)
     case .globalAction(let info):
       return Commands.enqueueGlobal(settings, action: info.name)
     case .stop(let jobID, _):
@@ -29,7 +30,7 @@ public enum Intent: Equatable, Sendable {
   /// Its button's title, which also names it in the status line.
   public var title: String {
     switch self {
-    case .action(let info, _), .globalAction(let info): return info.label
+    case .action(let info, _, _), .globalAction(let info): return info.label
     case .stop: return "Stop"
     case .remove: return "Remove"
     }
@@ -39,7 +40,7 @@ public enum Intent: Equatable, Sendable {
   /// a remove, which queue nothing. The window selects that job once it shows up.
   public var queuedItem: String? {
     switch self {
-    case .action(_, let item): return item
+    case .action(_, let item, _): return item
     case .globalAction: return ""
     case .stop, .remove: return nil
     }
@@ -90,6 +91,9 @@ public struct RunDetail: Sendable {
   public let hasNewerJob: Bool
   /// Whether the item's newest run was cleared with no run of it since.
   public let itemCleared: Bool
+  /// Whether this row's record is a structured schema-1 global-action record under
+  /// `records/<job_id>.json` (which never inherits top-level `tracks` or `media`).
+  public let usesGlobalRecord: Bool
 
   /// What a waiting job's pane says while another job runs.
   public static let startsAfterText = "Starts after the run in progress."
@@ -122,8 +126,9 @@ public struct RunDetail: Sendable {
   /// The sheet shown before *intent* runs, or nil when it runs at once.
   public func confirmation(for intent: Intent) -> String? {
     switch intent {
-    case .action(let info, _):
-      return Confirmations.action(info, itemName: row.title)
+    case .action(let info, _, let file):
+      let fileName = file.map { ($0 as NSString).lastPathComponent }
+      return Confirmations.action(info, itemName: row.title, fileName: fileName)
     case .globalAction(let info):
       return Confirmations.action(info, itemName: "")
     case .stop:
@@ -155,17 +160,22 @@ public enum RunDetails {
       RecordPath.resolve(item: item, record: $0, base: base)
     }
     let action = status.actions.first { $0.name == row.action }
+    let usesGlobalRecord =
+      item.isEmpty && action?.tracks == nil && recordFile == "records/\(jobID).json"
     return RunDetail(
       row: row, item: item, label: label(ofAction: row.action, in: status.actions),
       record: record, offered: offered,
       recordPath: recordPath, recordFolder: recordPath.map { _ in base ?? item },
       graceSeconds: running?.graceSeconds,
       waitNote: waitNote(jobID: jobID, in: status),
-      // An action keeping a record of its own (Sync timing) reads it through its own guide.
-      tracks: action?.tracks ?? status.tracks, media: action?.media ?? status.media,
+      // Structured global records never inherit top-level item tracks or media; an action
+      // keeping a record of its own reads it through its own guide.
+      tracks: usesGlobalRecord ? nil : (action?.tracks ?? status.tracks),
+      media: usesGlobalRecord ? nil : (action?.media ?? status.media),
       actions: status.actions,
       hasNewerJob: !item.isEmpty && !Rows.newestJobs(status, honoringClears: false).contains(jobID),
-      itemCleared: status.clearedItems.contains(item))
+      itemCleared: status.clearedItems.contains(item),
+      usesGlobalRecord: usesGlobalRecord)
   }
 
   /// ``RunDetail/startsAfterText`` when *jobID* is in the queue's waiting list while some

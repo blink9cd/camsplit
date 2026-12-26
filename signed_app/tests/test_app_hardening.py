@@ -120,7 +120,7 @@ class SignOutFolderTest(unittest.TestCase):
         with mock.patch.object(Path, "lstat", fake_lstat):
             self.assertIn("belongs to another user", self.refused())
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_a_symlinked_bundle_is_refused(self) -> None:
         real_bundle = self.out_dir / "Real.app"
         real_bundle.mkdir()
@@ -128,7 +128,7 @@ class SignOutFolderTest(unittest.TestCase):
         self.bundle.symlink_to(real_bundle)
         self.assertIn("not a real bundle folder", self.refused())
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_symlinked_entitlements_file_is_refused(self) -> None:
         real_ent = self.out_dir / "real.entitlements"
         real_ent.write_bytes(b"<plist/>")
@@ -148,7 +148,7 @@ class SignOutFolderTest(unittest.TestCase):
         with self.assertRaisesRegex(app_bundle.Refused, "ad-hoc"):
             app_bundle.read_identity(self.kit.host, config, allow_adhoc=False)
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_swift_build_refuses_symlinked_product(self) -> None:
         scratch = self.kit.home / "scratch"
         scratch.mkdir()

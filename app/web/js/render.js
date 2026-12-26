@@ -1,5 +1,5 @@
 /**
- * DOM rendering helpers for Camsplit Review's boundary, clip, and doctor panels.
+ * DOM rendering helpers for Camsplit Review's clips, boundaries, dropped spans, and doctor panels.
  */
 
 import {
@@ -7,7 +7,11 @@ import {
   hasPendingEdits,
   isSafeJpegDataUri,
   normalizeStatus,
+  parseTimestamp,
   promoteRejectedSelection,
+  removeManualCut,
+  setBoundaryEdit,
+  setClipTrim,
   toggleBoundarySelection,
 } from "./review_model.js";
 
@@ -37,7 +41,44 @@ export function thumbFigure(src, label) {
 }
 
 /**
- * Render the clips table, boundary review cards, and rejected candidate cards.
+ * Render one numeric trim input cell bound to `state.clipTrims`.
+ * @param {any} state
+ * @param {Record<string, any>} clip
+ * @param {"trim_head" | "trim_tail"} field
+ * @param {() => void} onChange
+ * @returns {HTMLElement}
+ */
+function trimCell(state, clip, field, onChange) {
+  const td = document.createElement("td");
+  const input = document.createElement("input");
+  input.type = "number";
+  input.step = "0.1";
+  input.min = "0";
+  input.className = "trim-input";
+  const staged = state.clipTrims.get(clip.index);
+  const current = staged ? staged[field] : clip[field] ?? 0;
+  input.value = String(current);
+  input.addEventListener("change", () => {
+    const val = Number(input.value);
+    if (!Number.isFinite(val) || val < 0) {
+      input.value = String(current);
+      return;
+    }
+    const existing = state.clipTrims.get(clip.index) || {
+      trim_head: clip.trim_head ?? 0,
+      trim_tail: clip.trim_tail ?? 0,
+    };
+    const nextHead = field === "trim_head" ? val : existing.trim_head;
+    const nextTail = field === "trim_tail" ? val : existing.trim_tail;
+    setClipTrim(state, clip.index, nextHead, nextTail);
+    onChange();
+  });
+  td.appendChild(input);
+  return td;
+}
+
+/**
+ * Render the clips table, manual cuts, boundaries, rejected candidates, and dropped spans.
  * @param {Record<string, any>} els
  * @param {any} state
  * @param {boolean} isBusy
@@ -50,25 +91,52 @@ export function renderReviewView(els, state, isBusy, onChange) {
   els.clipsSection.classList.remove("hidden");
   els.boundariesSection.classList.remove("hidden");
   els.rejectedSection.classList.remove("hidden");
+  if (els.droppedSection) {
+    els.droppedSection.classList.remove("hidden");
+  }
   els.applyEditsBtn.disabled = isBusy || !hasPendingEdits(state);
 
   els.clipsBody.replaceChildren();
   for (const clip of data.clips) {
     const tr = document.createElement("tr");
-    const cells = [
+    const leading = [
       String(clip.index),
       clip.start_clock,
       clip.end_clock,
       clip.duration_clock,
-      clip.flags.join(", ") || "-",
-      clip.first_stamp || "-",
     ];
-    for (const val of cells) {
+    for (const val of leading) {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.appendChild(td);
+    }
+    tr.appendChild(trimCell(state, clip, "trim_head", onChange));
+    tr.appendChild(trimCell(state, clip, "trim_tail", onChange));
+    const trailing = [clip.flags.join(", ") || "-", clip.first_stamp || "-"];
+    for (const val of trailing) {
       const td = document.createElement("td");
       td.textContent = val;
       tr.appendChild(td);
     }
     els.clipsBody.appendChild(tr);
+  }
+
+  if (els.manualCutsList) {
+    els.manualCutsList.replaceChildren();
+    for (const t of state.manualCuts) {
+      const chip = document.createElement("span");
+      chip.className = "badge badge-ok";
+      chip.textContent = `New cut @ ${t}s `;
+      const rm = document.createElement("button");
+      rm.type = "button";
+      rm.textContent = "Remove";
+      rm.addEventListener("click", () => {
+        removeManualCut(state, t);
+        onChange();
+      });
+      chip.appendChild(rm);
+      els.manualCutsList.appendChild(chip);
+    }
   }
 
   els.boundariesList.replaceChildren();
@@ -91,6 +159,39 @@ export function renderReviewView(els, state, isBusy, onChange) {
       thumbFigure(b.thumb_before, "before"),
       thumbFigure(b.thumb_after, "after"),
     );
+    const editRow = document.createElement("div");
+    editRow.className = "time-edit-row";
+    const staged = state.boundaryEdits.get(b.index);
+    const startInput = document.createElement("input");
+    startInput.type = "text";
+    startInput.value = staged ? String(staged.start) : b.start_clock;
+    startInput.setAttribute("aria-label", `Boundary ${b.index + 1} start`);
+    const endInput = document.createElement("input");
+    endInput.type = "text";
+    endInput.value = staged ? String(staged.end) : b.end_clock;
+    endInput.setAttribute("aria-label", `Boundary ${b.index + 1} end`);
+    const errorNote = document.createElement("p");
+    errorNote.className = "dim error hidden";
+    errorNote.setAttribute("role", "alert");
+    const applyTime = () => {
+      const s = parseTimestamp(startInput.value);
+      const e = parseTimestamp(endInput.value);
+      if (s !== null && e !== null && s <= e) {
+        errorNote.textContent = "";
+        errorNote.classList.add("hidden");
+        setBoundaryEdit(state, b.index, s, e);
+        onChange();
+      } else {
+        const prev = state.boundaryEdits.get(b.index);
+        startInput.value = prev ? String(prev.start) : b.start_clock;
+        endInput.value = prev ? String(prev.end) : b.end_clock;
+        errorNote.textContent = "Enter valid start <= end timestamps (seconds or HH:MM:SS.mmm).";
+        errorNote.classList.remove("hidden");
+      }
+    };
+    startInput.addEventListener("change", applyTime);
+    endInput.addEventListener("change", applyTime);
+    editRow.append(startInput, endInput);
     const actions = document.createElement("div");
     actions.className = "card-actions";
     const toggleBtn = document.createElement("button");
@@ -109,7 +210,7 @@ export function renderReviewView(els, state, isBusy, onChange) {
       onChange();
     });
     actions.append(toggleBtn, deleteBtn);
-    card.append(title, meta, thumbs, actions);
+    card.append(title, meta, thumbs, editRow, errorNote, actions);
     els.boundariesList.appendChild(card);
   }
 
@@ -146,15 +247,38 @@ export function renderReviewView(els, state, isBusy, onChange) {
     card.append(title, meta, thumbs, actions);
     els.rejectedList.appendChild(card);
   }
+
+  if (els.droppedList) {
+    els.droppedList.replaceChildren();
+    const dropped = Array.isArray(data.dropped) ? data.dropped : [];
+    for (const d of dropped) {
+      const card = document.createElement("article");
+      card.className = "review-item";
+      const title = document.createElement("strong");
+      title.textContent = `Dropped ${d.index + 1}: ${d.start_clock} to ${d.end_clock}`;
+      const meta = document.createElement("p");
+      meta.className = "dim";
+      meta.textContent = d.reason;
+      const thumbs = document.createElement("div");
+      thumbs.className = "thumbs";
+      thumbs.append(
+        thumbFigure(d.thumb_start, "start"),
+        thumbFigure(d.thumb_end, "end"),
+      );
+      card.append(title, meta, thumbs);
+      els.droppedList.appendChild(card);
+    }
+  }
 }
 
 /**
- * Render preflight doctor check rows with inline Setup Models fix buttons.
+ * Render preflight doctor check rows with inline Setup Models and Open Settings buttons.
  * @param {HTMLElement} listEl
  * @param {Array<Record<string, any>>} checks
  * @param {() => void} onSetupModels
+ * @param {(key: string) => void} [onOpenSetting]
  */
-export function renderDoctorRows(listEl, checks, onSetupModels) {
+export function renderDoctorRows(listEl, checks, onSetupModels, onOpenSetting) {
   listEl.replaceChildren();
   for (const item of checks) {
     const status = normalizeStatus(item.status);
@@ -173,6 +297,17 @@ export function renderDoctorRows(listEl, checks, onSetupModels) {
       btn.type = "button";
       btn.textContent = "Setup Models";
       btn.addEventListener("click", onSetupModels);
+      li.appendChild(btn);
+    } else if (
+      typeof item.fix_action === "string" &&
+      item.fix_action.startsWith("open-settings:") &&
+      onOpenSetting
+    ) {
+      const key = item.fix_action.slice("open-settings:".length);
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.textContent = "Open Settings";
+      btn.addEventListener("click", () => onOpenSetting(key));
       li.appendChild(btn);
     }
     listEl.appendChild(li);

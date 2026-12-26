@@ -19,8 +19,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import PureWindowsPath
 import re
-from typing import TYPE_CHECKING, Union
+from typing import TYPE_CHECKING, Optional, Tuple, Union
 from xml.sax.saxutils import escape
 
 from sched_escape import refuse_xml_controls
@@ -54,6 +55,65 @@ _MAX_RESTART_COUNT = 255
 _ISO8601_DURATION = re.compile(
     r"^P(?:(?=\d|T)(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+S)?)?)$"
 )
+#: Task Scheduler environment-variable reference pattern (``%NAME%``).
+_TASK_PERCENT_REF = re.compile(r"%[^%]+%")
+#: Characters cmd.exe interprets as quote toggles or shell metacharacters.
+_CMD_UNSAFE_CHARS = re.compile(r'["&|><^%]')
+
+
+def is_cmd_target(program: str) -> bool:
+    """True when *program* resolves to ``cmd``/``cmd.exe``, ``%COMSPEC%``, or ``.bat``/``.cmd``."""
+    normalized = PureWindowsPath(program).name.split(":", 1)[0].rstrip(" .").lower()
+    return normalized in ("cmd", "cmd.exe", "%comspec%") or normalized.endswith(
+        (".bat", ".cmd")
+    )
+
+
+def refuse_cmd_injection(
+    program: str, script: Optional[str], args: Tuple[str, ...]
+) -> None:
+    """Refuse quotes or shell metacharacters in arguments for ``cmd.exe``/``.bat``/``.cmd``."""
+    if not is_cmd_target(program):
+        return
+    if script is not None and _CMD_UNSAFE_CHARS.search(script) is not None:
+        raise ValueError(
+            "script contains cmd.exe quotes or metacharacters, which cannot be "
+            f"safely passed to {program!r}: {script!r}"
+        )
+    for index, word in enumerate(args):
+        if _CMD_UNSAFE_CHARS.search(word) is not None:
+            raise ValueError(
+                f"args[{index}] contains cmd.exe quotes or metacharacters, which "
+                f"cannot be safely passed to {program!r}: {word!r}"
+            )
+
+
+def task_xml_warnings(
+    program: str, args: Sequence[str], working_directory: Optional[str]
+) -> "list[str]":
+    """Return Task Scheduler hazard warnings for ``cmd.exe``/``.bat``/``.cmd`` and ``%NAME%``."""
+    warnings: "list[str]" = []
+    if is_cmd_target(program):
+        warnings.append(
+            "warning: --program targets cmd.exe or a .bat/.cmd script; cmd.exe does not "
+            "parse CommandLineToArgvW quoting (delimiters like '=', ',', ';' split words)"
+        )
+    flagged = [
+        opt
+        for opt, val in [
+            ("--program", program),
+            ("--working-directory", working_directory),
+            *(("--arg", word) for word in args),
+        ]
+        if val is not None and _TASK_PERCENT_REF.search(val) is not None
+    ]
+    if flagged:
+        opts = ", ".join(dict.fromkeys(flagged))
+        warnings.append(
+            f"warning: task-xml {opts} contains a %NAME% pattern; "
+            "Task Scheduler expands environment references with no escape"
+        )
+    return warnings
 
 
 @dataclass(frozen=True)

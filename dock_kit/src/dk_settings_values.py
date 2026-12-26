@@ -25,8 +25,10 @@ from __future__ import annotations
 import json
 import math
 import os
+import secrets
 import unicodedata
 from collections.abc import Callable, Collection, Mapping, Sequence
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Final, NoReturn
 
 import atomic_write
@@ -116,6 +118,25 @@ def write_values(
             f"the settings file would be over {MAX_SETTINGS_BYTES} bytes"
         )
     atomic_write.replace_bytes(state / SETTINGS_FILE, encoded, mode=PRIVATE_FILE_MODE)
+
+
+def reset_values(state: Path, *, stamp: str | None = None) -> Path | None:
+    """Move an existing ``tool-settings.json`` aside and write empty defaults.
+
+    Uses ``os.replace`` so symlinks and directories standing at the path are moved aside
+    rather than followed or deleted. Returns the backup path, or ``None`` when no file
+    existed.
+    """
+    path = state / SETTINGS_FILE
+    if not os.path.lexists(path):
+        return None
+    stamp_text = (
+        stamp if stamp is not None else datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    )
+    backup = state / f"{SETTINGS_FILE}.corrupt-{stamp_text}-{secrets.token_hex(4)}"
+    os.replace(path, backup)
+    write_values(state, {})
+    return backup
 
 
 def _checked_document(document: object) -> dict[str, SettingValue]:

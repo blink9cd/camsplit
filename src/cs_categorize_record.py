@@ -64,6 +64,8 @@ class Settings:
     scene: Need = "auto"
     caption_model: str = DEFAULT_CAPTION_MODEL
     ollama_models: Path = field(default_factory=default_ollama_models)
+    clean_names: bool = False
+    separate_notes: bool = False
 
 
 @dataclass(frozen=True)
@@ -141,13 +143,16 @@ def _vote_doc(vote: DateVote | None) -> Doc | None:
     if vote is None:
         return None
     day = None if vote.day is None else vote.day.isoformat()
-    return {
+    doc: Doc = {
         "day": day,
         "time": vote.hhmm,
         "share": vote.share,
         "voters": vote.voters,
         "winners": vote.winners,
     }
+    if vote.override:
+        doc["override"] = True
+    return doc
 
 
 def _read_doc(read: TitleRead | Scene | Transcript | None) -> Doc | None:
@@ -155,7 +160,7 @@ def _read_doc(read: TitleRead | Scene | Transcript | None) -> Doc | None:
     return None if read is None else {"status": read.status, "detail": read.detail}
 
 
-def _clip_doc(record: ClipRecord) -> Doc:
+def clip_doc(record: ClipRecord) -> Doc:
     """One clip's row in the record."""
     clip = record.clip
     destination = None if record.destination is None else str(record.destination)
@@ -198,10 +203,12 @@ def record_doc(
             "scene": settings.scene,
             "caption_model": settings.caption_model,
             "ollama_models": str(settings.ollama_models),
+            "clean_names": settings.clean_names,
+            "separate_notes": settings.separate_notes,
             "this_year": this_year,
         },
         "inputs": list(inputs),
-        "clips": [_clip_doc(record) for record in records],
+        "clips": [clip_doc(record) for record in records],
         "passed": passed,
         "failed": len(records) - passed,
     }

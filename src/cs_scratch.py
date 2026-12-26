@@ -15,7 +15,11 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Final
 
+import cs_plan
 from cs_errors import UsageError
+
+#: Maximum byte size read from `.scratch-caches` (1 MiB).
+MAX_CACHES_BYTES: Final = 1024 * 1024
 
 #: Prefix of a dedicated camsplit work area under a shared work folder.
 AREA_PREFIX: Final = "camsplit-"
@@ -108,7 +112,13 @@ def record_caches(work: Path, caches: Sequence[Path]) -> Path | None:
     _refuse_non_regular(target)
     existing: set[str] = set()
     if target.is_file():
-        for raw in target.read_text(encoding="utf-8").splitlines():
+        try:
+            content = cs_plan.read_regular_bytes(
+                target, max_bytes=MAX_CACHES_BYTES
+            ).decode("utf-8")
+        except (OSError, UnicodeDecodeError, ValueError) as exc:
+            raise UsageError(f"cannot read {target}: {exc}") from exc
+        for raw in content.splitlines():
             line = raw.strip()
             if line:
                 existing.add(line)

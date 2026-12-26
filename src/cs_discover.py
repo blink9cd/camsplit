@@ -67,12 +67,22 @@ def _list_dir(folder: Path, *, is_root: bool) -> list[Path] | None:
 
 
 def _within_root(entry: Path, root_resolved: Path) -> bool:
-    """Whether `entry` resolves inside `root_resolved` (false on broken/escaping links)."""
+    """Whether `entry` resolves to a non-hidden, non-output file inside `root_resolved`."""
     try:
         resolved = entry.resolve()
     except OSError:  # pragma: no cover - cyclic/unresolvable OS symlink error
         return False
-    return resolved.is_relative_to(root_resolved)
+    if not resolved.is_relative_to(root_resolved):
+        return False
+    rel = resolved.relative_to(root_resolved)
+    if any(part.startswith(".") for part in rel.parts):
+        return False
+    parent = resolved.parent
+    while parent != root_resolved and parent.is_relative_to(root_resolved):
+        if _is_own_output_dir(parent):
+            return False
+        parent = parent.parent
+    return True
 
 
 # fuzz-target

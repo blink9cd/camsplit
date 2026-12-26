@@ -52,10 +52,11 @@ class RunStreamedTests(unittest.TestCase):
         recorder = Recorder()
         code = (
             "import sys\n"
-            "print('step 1 of 2', flush=True)\n"
-            "print('caf\\u00e9\\r')\n"
-            "sys.stdout.write('no newline')\n"
-            "sys.stderr.write('oops\\n')\n"
+            "sys.stdout.buffer.write(b'step 1 of 2\\n')\n"
+            "sys.stdout.buffer.flush()\n"
+            "sys.stdout.buffer.write('caf\\u00e9\\r\\n'.encode('utf-8'))\n"
+            "sys.stdout.buffer.write(b'no newline')\n"
+            "sys.stderr.buffer.write(b'oops\\n')\n"
             "sys.exit(3)\n"
         )
         run = recorder.run(code)
@@ -66,6 +67,9 @@ class RunStreamedTests(unittest.TestCase):
         self.assertEqual(recorder.lines, ["step 1 of 2", "café", "no newline"])
         self.assertEqual(len(recorder.pids), 1)
 
+    @unittest.skipIf(
+        sys.platform == "win32", "process groups (os.getpgid) are POSIX-only"
+    )
     def test_the_child_leads_its_own_process_group(self) -> None:
         recorder = Recorder()
         run = recorder.run("import os; print(os.getpgid(0), os.getpid())")
@@ -98,7 +102,9 @@ class RunStreamedTests(unittest.TestCase):
     def test_stdout_past_the_cap_is_dropped_and_counted(self) -> None:
         recorder = Recorder()
         with mock.patch.object(dk_stream, "MAX_STDOUT_BYTES", 10):
-            run = recorder.run("print('0123456789abcdef'); print('next')")
+            run = recorder.run(
+                "import sys; sys.stdout.buffer.write(b'0123456789abcdef\\nnext\\n')"
+            )
         self.assertEqual(run.stdout, "0123456789")
         self.assertEqual(run.dropped_bytes, len("abcdef\nnext\n"))
         # Lines are still handed on whole past the cap: progress keeps arriving.

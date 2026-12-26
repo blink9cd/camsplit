@@ -14,6 +14,7 @@ import os
 import shutil
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import date
 from pathlib import Path, PurePosixPath
 from typing import Any
 from unittest import mock
@@ -110,6 +111,16 @@ class CategorizeCliTests(fx.CategorizeCase):
         self.assertEqual(code, 0, err)
         text = (self.run_dir / DATED).with_suffix(".txt").read_text(encoding="utf-8")
         self.assertIn("hello there, in auto", text)
+
+    def test_resume_flag_reuses_completed_clips_in_new_run(self) -> None:
+        code, _out, err = self.run_categorize()
+        self.assertEqual(code, 0, err)
+        # Break whisper-cli on the second run; --resume must still pass using run-01.
+        self._fake("whisper-cli", "raise SystemExit(3)\n")
+        code, out, err = self.run_categorize("--resume")
+        self.assertEqual(code, 0, err)
+        self.assertIn("2 clips: 2 passed, 0 failed ->", out)
+        self.assertIn("run-02", out)
 
     def test_a_failed_transcript_fails_its_clip_and_exits_1(self) -> None:
         self._fake("whisper-cli", "raise SystemExit(3)\n")
@@ -213,13 +224,16 @@ class CategorizeCliTests(fx.CategorizeCase):
         text = (self.run_dir / DATED).with_suffix(".txt").read_text(encoding="utf-8")
         self.assertIn(
             "Scene:       not made (Ollama is not installed: ollama was not found "
-            "on PATH)",
+            "on PATH or standard install folders)",
             text,
         )
         self.assertEqual(self.record()["clips"][0]["scene"]["status"], "skipped")
 
     def test_scene_without_ollama_exits_2_naming_it(self) -> None:
-        self.assertIn("ollama was not found on PATH", self.assert_refused("--scene"))
+        self.assertIn(
+            "ollama was not found on PATH or standard install folders",
+            self.assert_refused("--scene"),
+        )
 
     def test_a_hosted_caption_model_exits_2(self) -> None:
         err = self.assert_refused("--caption-model", "gpt-oss:120b-cloud")
@@ -285,7 +299,7 @@ class CategorizeCliTests(fx.CategorizeCase):
 
     def test_a_missing_model_exits_2_under_transcript_naming_its_option(self) -> None:
         self.model.unlink()
-        self.assertIn("--whisper-model", self.assert_refused("--transcript"))
+        self.assertIn("Whisper model", self.assert_refused("--transcript"))
 
     def test_refusals_exit_2_before_any_write(self) -> None:
         beach = self.add_tape("beach", fx.READINGS)
@@ -369,6 +383,35 @@ class CategorizeCliTests(fx.CategorizeCase):
             "OK a\\u2028b\\udc80.mp4 -> undated/c\\u2029d.mp4",
         )
 
+    def test_use_latest_signals_picks_newer_sibling_and_records_path(self) -> None:
+        # Place run-02/signals.json beside run-01 with readings for clip02 as well.
+        import cs_signals
+        from cs_types import Signals
+
+        saved = cs_signals.load_signals(self.tape.signals)
+        updated = Signals(
+            duration=saved.signals.duration,
+            step=saved.signals.step,
+            junk=(),
+            cuts=(),
+            clock=(
+                *fx.READINGS,
+                *fx.dated(date(1998, 7, 4), 12, 0, 12.0, 13.0, 14.0),
+            ),
+        )
+        run2 = self.tape.run.parent / "run-02"
+        run2.mkdir()
+        sig2 = run2 / "signals.json"
+        sig2.write_text(
+            cs_signals.signals_to_text(dataclasses.replace(saved, signals=updated)),
+            encoding="utf-8",
+            newline="\n",
+        )
+        code, out, err = self.run_categorize("--use-latest-signals")
+        self.assertEqual(code, 0, err)
+        self.assertIn("by_year/1998/1998-07-04_1200_family_clip02.mp4", out)
+        self.assertEqual(self.record()["inputs"][0]["signals"], str(sig2))
+
     def test_help_shows_each_default_and_the_prerequisites(self) -> None:
         out = io.StringIO()
         with redirect_stdout(out), self.assertRaises(SystemExit):
@@ -376,7 +419,8 @@ class CategorizeCliTests(fx.CategorizeCase):
         text = " ".join(out.getvalue().split())
         for expected in (
             "(default: 0.8)", "(default: en)", "(default: auto)", "--clips-dir DIR",
-            "tesseract", "whisper-cli", str(cs_categorize_record.default_model()),
+            "--use-latest-signals", "tesseract", "whisper-cli",
+            str(cs_categorize_record.default_model()),
             str(cs_categorize_record.default_vad_model()),
             "qwen2.5vl:3b", "--no-scene", "Ollama",
         ):  # fmt: skip

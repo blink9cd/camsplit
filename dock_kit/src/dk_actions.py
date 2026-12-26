@@ -36,7 +36,14 @@ from enum import StrEnum
 from types import MappingProxyType
 from typing import Final
 
-from dk_action_button import parse_again_label, parse_symbol
+from dk_action_button import (
+    CONFIRM_FIELD as CONFIRM_FIELD,
+    FILE_PLACEHOLDER as FILE_PLACEHOLDER,
+    FilePickSpec,
+    check_file_placeholder,
+    parse_button_fields,
+    parse_scope,
+)
 from dk_action_offers import (
     RUN as RUN,
     OfferBecause,
@@ -57,7 +64,6 @@ from dk_manifest_fields import (
     parse_summary,
     positive_seconds,
     string_list,
-    template_fields,
 )
 from dk_media_callouts import CalloutSpec, MediaSpec, parse_callouts, parse_media
 from dk_settings_spec import check_settings_part
@@ -85,8 +91,6 @@ PHASE_ONE_RUN_LABEL: Final = "Run"
 PHASE_ONE_UNDO_LABEL: Final = "Undo"
 #: How long a stopped action is given to finish before it is killed, unless it says.
 DEFAULT_GRACE_SECONDS: Final = 30.0
-#: The one field a confirmation may name: the item's own name, never its path.
-CONFIRM_FIELD: Final = "item_name"
 
 #: The rule for an action's name and an interpreter role: short, lowercase, URL-safe.
 _NAME_RULE: Final = "[a-z][a-z0-9-]{0,31}"
@@ -101,18 +105,28 @@ _PHASE_ONE_REQUIRED: Final = frozenset({"command", "timeout_seconds", "summary"}
 _PHASE_ONE_OPTIONAL: Final = frozenset({"undo"})
 _PHASE_ONE_KEYS: Final = _PHASE_ONE_REQUIRED | _PHASE_ONE_OPTIONAL
 _ACTION_REQUIRED: Final = frozenset({"label", "command", "timeout_seconds", "summary"})
-_OPTIONAL_PARTS: Final = (
-    "progress",
-    "confirm",
-    "offer_when",
-    "record",
-    "tracks",
-    "symbol",
-)
+_OPTIONAL_PARTS: Final = ("progress", "offer_when", "record", "tracks")
 #: The optional keys a global action may not hold: each serves an item's rows.
-_ITEM_ONLY: Final = ("offered_on", "offer_when", "pictures", "media", "callouts")
+_ITEM_ONLY: Final = (
+    "offered_on",
+    "offer_when",
+    "pictures",
+    "media",
+    "callouts",
+    "pick_file",
+    "offer_without_record",
+)
+_BUTTON_KEYS: Final = (
+    "confirm",
+    "symbol",
+    "again_label",
+    "group",
+    "group_symbol",
+    "subgroup",
+    "requires_setting",
+)
 _ACTION_OPTIONAL: Final = frozenset(
-    (*_OPTIONAL_PARTS, *_ITEM_ONLY, "stop", "scope", "again_label")
+    (*_OPTIONAL_PARTS, *_ITEM_ONLY, *_BUTTON_KEYS, "stop", "scope")
 )
 _PROGRESS_KEYS: Final = frozenset({"pattern", "template"})
 _STOP_KEYS: Final = frozenset({"signal", "grace_seconds"})
@@ -199,6 +213,18 @@ class Action:
     callouts: tuple[CalloutSpec, ...] = ()
     #: `run`'s alone: the button that runs a finished item again; None for no button.
     again_label: str | None = None
+    #: Optional local file picker for an item action; None when no file is picked.
+    pick_file: FilePickSpec | None = None
+    #: Optional menu group label for a global or non-`run` item action; None for standalone.
+    group: str | None = None
+    #: Optional SF Symbol for the menu group; allowed only when `group` is set.
+    group_symbol: str | None = None
+    #: Optional menu subgroup heading; allowed only when `group` is set.
+    subgroup: str | None = None
+    #: Whether this action is offered on finished rows with no run record.
+    offer_without_record: bool = False
+    #: Whether a global action is blocked when required settings fail validation.
+    requires_setting: bool = True
 
     @property
     def is_global(self) -> bool:
@@ -291,34 +317,34 @@ def _action(name: str, value: object, declared: Collection[str]) -> Action:
     label = f"actions.{name}"
     fields = json_object(value, label)
     check_keys(fields, _ACTION_REQUIRED, _ACTION_OPTIONAL, label)
-    scope = _scope(fields.get("scope"), name, f"{label}.scope")
+    scope = ActionScope(parse_scope(fields.get("scope"), name, f"{label}.scope"))
     if scope == ActionScope.GLOBAL:
         for key in _ITEM_ONLY:
             if fields.get(key) is not None:
                 raise ManifestError(f"{label}.{key} is not for a global action")
     timeout = positive_seconds(fields["timeout_seconds"], f"{label}.timeout_seconds")
     summary = parse_summary(fields["summary"], f"{label}.summary")
-    progress, confirm, offer, record, tracks, symbol = (
-        fields.get(key) for key in _OPTIONAL_PARTS
-    )
+    progress, offer, record, tracks = (fields.get(key) for key in _OPTIONAL_PARTS)
     is_item = scope == ActionScope.ITEM
+    button = parse_button_fields(fields, name, is_item=is_item, label=label)
     return Action(
         name=name,
         label=nonempty_string(fields["label"], f"{label}.label"),
         command=parse_command(
-            fields["command"], f"{label}.command", require_item=is_item
+            fields["command"],
+            f"{label}.command",
+            require_item=is_item,
+            require_file=button.pick_file is not None,
         ),
         timeout_seconds=timeout,
         summary=summary,
         progress=None if progress is None else _progress(progress, f"{label}.progress"),
         stop=_stop(fields.get("stop"), timeout, f"{label}.stop"),
-        confirm=None
-        if confirm is None
-        else _confirm(confirm, f"{label}.confirm", allow_item_field=is_item),
+        confirm=button.confirm,
         offer_when=None if offer is None else _offer_when(offer, f"{label}.offer_when"),
         record=None if record is None else parse_record(record, f"{label}.record"),
         tracks=None if tracks is None else parse_tracks(tracks, f"{label}.tracks"),
-        symbol=parse_symbol(symbol, f"{label}.symbol"),
+        symbol=button.symbol,
         offer_reason=None
         if offer is None
         else _offer_reason(offer, f"{label}.offer_when.reason"),
@@ -334,27 +360,22 @@ def _action(name: str, value: object, declared: Collection[str]) -> Action:
         scope=scope,
         media=parse_media(fields.get("media"), f"{label}.media"),
         callouts=parse_callouts(fields.get("callouts"), f"{label}.callouts"),
-        again_label=parse_again_label(
-            fields.get("again_label"), name, f"{label}.again_label"
-        ),
+        again_label=button.again_label,
+        pick_file=button.pick_file,
+        group=button.group,
+        group_symbol=button.group_symbol,
+        subgroup=button.subgroup,
+        offer_without_record=button.offer_without_record,
+        requires_setting=button.requires_setting,
     )
 
 
-def _scope(value: object, name: str, label: str) -> ActionScope:
-    """*value* as an ActionScope; null or absent is `item`; `run` may not be `global`."""
-    if value is None:
-        return ActionScope.ITEM
-    names = [scope.value for scope in ActionScope]
-    if not isinstance(value, str) or value not in names:
-        raise ManifestError(f"{label} must be one of {', '.join(names)}")
-    scope = ActionScope(value)
-    if name == RUN and scope == ActionScope.GLOBAL:
-        raise ManifestError(f"{label} must be {ActionScope.ITEM.value}")
-    return scope
-
-
 def parse_command(
-    value: object, label: str, *, require_item: bool = True
+    value: object,
+    label: str,
+    *,
+    require_item: bool = True,
+    require_file: bool = False,
 ) -> tuple[str, ...]:
     """*value* as an argv template holding its placeholders as whole parts."""
     parts = string_list(value, label)
@@ -372,6 +393,7 @@ def parse_command(
     if sum(_is_python_part(part, label) for part in parts) > 1:
         raise ManifestError(f"{label} must hold {PYTHON_PLACEHOLDER} at most once")
     check_settings_part(parts, label)
+    check_file_placeholder(parts, has_pick_file=require_file, label=label)
     return parts
 
 
@@ -436,22 +458,6 @@ def _signal(value: object, label: str) -> StopSignal:
     if not isinstance(value, str) or value not in names:
         raise ManifestError(f"{label} must be one of {', '.join(names)}")
     return StopSignal(value)
-
-
-def _confirm(value: object, label: str, *, allow_item_field: bool = True) -> str:
-    """*value* as a confirmation; item actions allow only `{item_name}`, global none."""
-    text = nonempty_string(value, label)
-    for field, spec, conversion in template_fields(text, label):
-        if not allow_item_field:
-            raise ManifestError(
-                f"{label} may not name fields on a global action;"
-                " write a literal brace doubled"
-            )
-        if field != CONFIRM_FIELD or spec or conversion:
-            raise ManifestError(
-                f"{label} names only {{{CONFIRM_FIELD}}}; write a literal brace doubled"
-            )
-    return text
 
 
 def _offer_when(value: object, label: str) -> tuple[str, int]:

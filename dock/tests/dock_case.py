@@ -36,8 +36,10 @@ sys.path[:0] = [
 
 import cd_job  # noqa: E402 - the dock's src/, inserted above
 import cd_route  # noqa: E402 - the dock's src/, inserted above
+import cs_plan  # noqa: E402 - camsplit's src/, inserted above
 import fake_camsplit  # noqa: E402 - this folder, inserted above
 from cs_cut import SPLITS_COLUMNS  # noqa: E402 - camsplit's src/, inserted above
+from cs_types import ProbeFacts  # noqa: E402 - camsplit's src/, inserted above
 
 #: The stand-in camsplit.py every job runs.
 FAKE_CAMSPLIT: Final = _TESTS / "fake_camsplit.py"
@@ -154,10 +156,22 @@ class JobCase(unittest.TestCase):
         clips = self.split_run / folder
         row = ["1", f"{folder}/{CLIP}", "0.000", "10.000", "10.000", "", ""]
         table = ",".join(SPLITS_COLUMNS) + "\n" + ",".join(row) + "\n"
+        plan = cs_plan.Plan(
+            tape=cs_plan.tape_id(self.tape, ProbeFacts(10.0, 30.0, 640, 480, False)),
+            slug=SLUG,
+            stamp_box=None,
+            settings={},
+            boundaries=(),
+            rejected=(),
+            clips=(cs_plan.PlanClip(1, 0.0, 10.0, (), None),),
+            tool_version="1",
+        )
         return {
             "files": {
                 str(clips / CLIP): "video",
-                str(self.split_run / "plan.json"): "{}",
+                str(self.split_run / "plan.json"): json.dumps(
+                    cs_plan.plan_to_doc(plan)
+                ),
                 str(self.split_run / splits): table,
                 str(self.split_run / "report.html"): "<p>report</p>",
             },

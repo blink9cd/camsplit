@@ -21,7 +21,7 @@ import cs_progress  # noqa: E402 - import follows the sys.path bootstrap above
 
 #: The pattern the Dock app's manifest matches a progress line with.
 LINE = re.compile(
-    r"^(?P<step>tape|clips): (?:step|clip) (?P<done>\d+) of (?P<total>\d+)$"
+    r"^(?P<step>tape|cut|clips): (?:step|clip) (?P<done>\d+) of (?P<total>\d+)$"
 )
 
 
@@ -64,11 +64,12 @@ class CounterTests(unittest.TestCase):
 
     def test_clip_line_names_the_clip_and_the_total(self) -> None:
         self.assertEqual(cs_progress.clip_line(3, 12), "clips: clip 3 of 12")
+        self.assertEqual(cs_progress.cut_line(3, 12), "cut: clip 3 of 12")
 
     def test_every_line_matches_the_manifests_pattern(self) -> None:
         lines: list[str] = []
         cs_progress.step_counter("tape", "step", 8, lines.append)()
-        for line in (*lines, cs_progress.clip_line(1, 2)):
+        for line in (*lines, cs_progress.cut_line(1, 2), cs_progress.clip_line(1, 2)):
             with self.subTest(line=line):
                 self.assertIsNotNone(LINE.fullmatch(line))
 

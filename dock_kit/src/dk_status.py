@@ -191,9 +191,28 @@ def _action(action: Action) -> dict[str, object]:
         entry["callouts"] = [_callout(each) for each in action.callouts]
     if action.again_label is not None:
         entry["again_label"] = action.again_label
+    if action.pick_file is not None:
+        pick_entry: dict[str, object] = {
+            "extensions": list(action.pick_file.extensions),
+            "prompt": action.pick_file.prompt,
+        }
+        if action.pick_file.in_item:
+            pick_entry["in_item"] = True
+        entry["pick_file"] = pick_entry
     if action.is_global:
         # Left out for item actions, so an app without global actions keeps its shape.
         entry["scope"] = action.scope.value
+    if action.group is not None:
+        entry["group"] = action.group
+    if action.group_symbol is not None:
+        entry["group_symbol"] = action.group_symbol
+    if action.subgroup is not None:
+        entry["subgroup"] = action.subgroup
+    if action.offer_without_record:
+        entry["offer_without_record"] = True
+    if not action.requires_setting:
+        # Left out when true (the default), so existing status documents keep their shape.
+        entry["requires_setting"] = False
     return entry
 
 
@@ -219,7 +238,11 @@ def _tracks(tracks: TracksSpec) -> dict[str, object]:
 
     `changes` and `run_notes` are left out when the manifest gives none.
     """
-    paths = {"changes": tracks.changes, "run_notes": tracks.run_notes}
+    paths = {
+        "changes": tracks.changes,
+        "run_notes": tracks.run_notes,
+        "run_errors": tracks.run_errors,
+    }
     return {
         "schema": {"field": tracks.schema_field, "equals": tracks.schema_value},
         "list": tracks.list_field,

@@ -157,8 +157,9 @@ class PhaseOneTests(ManifestCase):
     def test_a_part_merely_starting_with_python_is_plain(self) -> None:
         command = ["{pythonista}", "{item}"]
         manifest = self.load(sample_document(command=command, undo=None))
-        argv = dk_manifest.item_argv(manifest, Path("/item"), "py")
-        self.assertEqual(argv, ["{pythonista}", "/item"])
+        item = Path("/item")
+        argv = dk_manifest.item_argv(manifest, item, "py")
+        self.assertEqual(argv, ["{pythonista}", str(item)])
         self.assertEqual(dk_actions.python_roles(manifest.actions), frozenset())
 
 
@@ -376,17 +377,18 @@ class ActionArgvTests(unittest.TestCase):
 
     def test_each_role_is_filled(self) -> None:
         pythons = {"": "/py/default", "sync": "/py/sync"}
+        script = str(self.tool_dir.parent / "lyricstool.py")
         run = dk_argv.action_argv(
             self.actions["run"], self.tool_dir, self.item, pythons
         )
         sync = dk_argv.action_argv(
             self.actions["sync"], self.tool_dir, self.item, pythons
         )
-        self.assertEqual(run[:2], ["/py/default", "/tools/kit/lyricstool.py"])
-        self.assertEqual(run[4], "/Music/Album")
+        self.assertEqual(run[:2], ["/py/default", script])
+        self.assertEqual(run[4], str(self.item))
         self.assertEqual(
             sync,
-            ["/py/sync", "/tools/kit/lyricstool.py", "sync", "--album", "/Music/Album"],
+            ["/py/sync", script, "sync", "--album", str(self.item)],
         )
 
     def test_a_missing_role_is_named(self) -> None:

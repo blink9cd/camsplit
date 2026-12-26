@@ -231,7 +231,7 @@ class LiveZombieTests(unittest.TestCase):
 
     def test_a_zombie_reads_zero_and_no_group(self) -> None:
         bound = boundedrun_memory.memory_bound(1, "darwin")
-        assert bound is not None
+        assert bound is not None and bound.reader is not None
         child = subprocess.Popen(["/usr/bin/true"], start_new_session=True)
         try:
             deadline = time.monotonic() + _LIVE_TIMEOUT

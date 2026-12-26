@@ -67,14 +67,16 @@ def _probe_argv(read: Callable[..., object], path: Path) -> list[str]:
 
 
 def _first_run_argv(call: Callable[[], object]) -> list[str]:
-    """The first argv `call()` hands cs_proc.run, which stops it there."""
+    """The first argv `call()` hands cs_proc.run or run_bounded, which stops it there."""
     with (
         mock.patch.object(cs_proc, "run", side_effect=_Stop) as ran,
+        mock.patch.object(cs_proc, "run_bounded", side_effect=_Stop) as ran_bounded,
         mock.patch.object(cs_proc, "require_tool", side_effect=lambda name: name),
         contextlib.suppress(_Stop),
     ):
         call()
-    return list(ran.call_args.args[0])
+    hit = ran_bounded if ran_bounded.called else ran
+    return list(hit.call_args.args[0])
 
 
 class InputArgsTests(unittest.TestCase):

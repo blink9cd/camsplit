@@ -244,9 +244,11 @@ class RecordFileTest(unittest.TestCase):
         with mock.patch.object(cd_record, "MAX_RECORD_BYTES", 50):
             self.assertIsNone(cd_record._parsed(self.dock / "run-05" / "record.json"))
         (self.dock / "run-05" / "record.json").unlink()
-        # Non-regular record.json (directory).
+        # Non-regular record.json (directory, and non-regular fd via fstat).
         (self.dock / "run-06").mkdir()
         (self.dock / "run-06" / "record.json").mkdir()
+        with mock.patch.object(cd_record.stat, "S_ISREG", return_value=False):
+            self.assertIsNone(cd_record._parsed(self.dock / "run-01" / "record.json"))
         latest = cd_record.latest_record(self.work, self.tape)
         assert latest is not None
         self.assertEqual(latest["split_run"], "good")

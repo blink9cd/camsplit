@@ -181,6 +181,8 @@ public struct ResolvedHomebrewRuntime: Equatable, Sendable {
 public enum HomebrewRuntime {
   /// Default Homebrew installation roots searched in order (Apple Silicon, then Intel).
   public static let defaultRoots: [String] = ["/opt/homebrew", "/usr/local"]
+  /// Default Homebrew binary directories appended to child `PATH` when absent.
+  public static let defaultHomebrewBins: [String] = defaultRoots.map { "\($0)/bin" }
   /// Fallback system `PATH` used when the inherited environment provides no `PATH`.
   public static let defaultSystemPath = "/usr/bin:/bin:/usr/sbin:/sbin"
 
@@ -245,13 +247,53 @@ public enum HomebrewRuntime {
   /// Prepend `<prefix>/bin` and `homebrewBin` ahead of `inherited` (or `defaultSystemPath`),
   /// dropping empty entries and duplicates while preserving order.
   public static func buildPath(prefix: String, homebrewBin: String, inherited: String?) -> String {
-    let inheritedEntries =
-      (inherited ?? "").split(separator: ":").map(String.init).filter { !$0.isEmpty }
-    let baseEntries =
-      inheritedEntries.isEmpty
+    deduplicatedPath(["\(prefix)/bin", homebrewBin] + basePathEntries(from: inherited))
+  }
+
+  /// Append missing Homebrew bin directories after `inherited` (or `defaultSystemPath`),
+  /// keeping only absolute paths without ASCII control characters and deduplicating in order.
+  ///
+  /// Appending keeps SIP-protected system directories ahead of user-writable Homebrew
+  /// directories when a tray app starts from Finder or Spotlight with the minimal GUI `PATH`,
+  /// while preserving an explicit LaunchAgent or shell `PATH` order when Homebrew is already set.
+  public static func childPath(inherited: String?) -> String {
+    deduplicatedPath(basePathEntries(from: inherited) + defaultHomebrewBins)
+  }
+
+  /// Build sorted `"KEY=VALUE"` entries for `posix_spawn` with `PATH` augmented via
+  /// `childPath(inherited:)`, dropping malformed keys or values containing NUL bytes or raw
+  /// `=` bytes in keys.
+  public static func childEnvironment(from inherited: [String: String]) -> [String] {
+    var merged = inherited
+    merged["PATH"] = childPath(inherited: inherited["PATH"])
+    var entries: [String] = []
+    for (key, value) in merged.sorted(by: { $0.key < $1.key }) {
+      guard !key.isEmpty,
+        !key.utf8.contains(0x3D),
+        !key.utf8.contains(0x00),
+        !value.utf8.contains(0x00)
+      else {
+        continue
+      }
+      entries.append("\(key)=\(value)")
+    }
+    return entries
+  }
+
+  private static func basePathEntries(from inherited: String?) -> [String] {
+    let inheritedEntries = (inherited ?? "").unicodeScalars
+      .split(separator: ":")
+      .map { String(String.UnicodeScalarView($0)) }
+      .filter { entry in
+        entry.hasPrefix("/")
+          && !entry.unicodeScalars.contains { $0.value <= 0x1F || $0.value == 0x7F }
+      }
+    return inheritedEntries.isEmpty
       ? defaultSystemPath.split(separator: ":").map(String.init)
       : inheritedEntries
-    let raw = ["\(prefix)/bin", homebrewBin] + baseEntries
+  }
+
+  private static func deduplicatedPath(_ raw: [String]) -> String {
     var seen: Set<String> = []
     var result: [String] = []
     for entry in raw where seen.insert(entry).inserted {

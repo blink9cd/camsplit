@@ -27,12 +27,14 @@ public struct Announcement: Sendable {
   }
 
   /// The announcement of the finished job *jobID*, or nil when the history does not list
-  /// it (it is not finished, or is older than the rows read).
+  /// it (it is not finished, or is older than the rows read). Grouped secondary actions
+  /// and file-picker actions are excluded so notifications stay focused on primary actions.
   public static func make(jobID: String, status: StatusDocument) -> Announcement? {
     guard let detail = RunDetails.detail(jobID: jobID, in: status), let record = detail.record
     else { return nil }
+    let buttons = detail.offered.filter { $0.group == nil && $0.pickFile == nil }
     return Announcement(
-      jobID: jobID, title: detail.row.title, body: record.summary, actions: detail.offered)
+      jobID: jobID, title: detail.row.title, body: record.summary, actions: buttons)
   }
 
   /// The identifier of the button for action *name*.
@@ -70,7 +72,7 @@ public enum NotificationReply: Equatable, Sendable {
       let info = detail.offered.first(where: { $0.name == name })
     else { return .open(jobID: jobID) }
     let intent = Intent.action(info, item: detail.item)
-    return detail.confirmation(for: intent) == nil
+    return (detail.confirmation(for: intent) == nil && info.pickFile == nil)
       ? .perform(intent) : .confirm(jobID: jobID, intent)
   }
 }

@@ -22,6 +22,9 @@ import pak_web  # noqa: E402 - on sys.path once _pak_fixtures is imported
 from app_bundle import Refused  # noqa: E402
 
 
+_POSIX_INSTALL = "install_app requires POSIX private folders"
+
+
 class WebCopyTest(unittest.TestCase):
     """The bundle's ``web/`` folder is the whitelist, copied without following a link."""
 
@@ -40,6 +43,7 @@ class WebCopyTest(unittest.TestCase):
             self.install()
         return str(caught.exception)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_the_web_copy_holds_only_the_whitelisted_entries(self) -> None:
         web = self.install() / "Contents" / "Resources" / "web"
         names = {path.relative_to(web).as_posix() for path in web.rglob("*")}
@@ -48,6 +52,7 @@ class WebCopyTest(unittest.TestCase):
             {"index.html", "app.js", "lib", "lib/tests", "lib/tests/kept.js"},
         )
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_no_development_file_ships(self) -> None:
         web = self.install() / "Contents" / "Resources" / "web"
         for name in (
@@ -79,6 +84,7 @@ class WebCopyTest(unittest.TestCase):
             )
         self.assertIn("link", str(caught.exception))
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_link_made_after_the_check_is_copied_as_a_link(self) -> None:
         manifest = self.kit.manifest()
         root, home = manifest.web_root, str(self.kit.base.home)

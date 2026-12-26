@@ -177,3 +177,12 @@ private func calloutStatus(clearing cleared: String = "[]") throws -> StatusDocu
   #expect(
     try #require(RunDetails.detail(jobID: newestRun, in: history)).callouts(loaded: nil).isEmpty)
 }
+
+@Test func runErrorsBecomeReviewCalloutsWithNoAction() {
+  #expect(Callouts.forRunErrors([]).isEmpty)
+  #expect(
+    Callouts.forRunErrors(["tags: disk full", "art: timeout"]) == [
+      ShownCallout(tone: .review, text: "tags: disk full", action: nil),
+      ShownCallout(tone: .review, text: "art: timeout", action: nil),
+    ])
+}

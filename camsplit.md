@@ -5,6 +5,7 @@ using no network: the one connection it makes is to an Ollama server it starts i
 commands are `synth`, which writes the synthetic test tapes every stage is checked
 against; `analyze`, which finds every recording boundary on a tape and writes the plan to
 cut it by, with a review page; `replan`, which decides again from a run's saved signals;
+`reclock`, which re-runs stamp location and clock reading on a tape's saved signals;
 `cut`, which encodes one clip per recording a plan names; `split`, which runs `analyze`
 and then `cut` on each tape; `evaluate`, which scores a plan against your own hand-made
 split of the same tape, a reviewed boundary list for it, or both; `categorize`, which
@@ -140,6 +141,7 @@ python camsplit.py synth --out demo.mp4
 python camsplit.py analyze --input area/inputs/tape.mp4
 python camsplit.py analyze --input-dir tapes/1998 --recursive
 python camsplit.py replan --signals area/work/tape/run-01/signals.json --work area/work
+python camsplit.py reclock --input area/inputs/tape.mp4 --signals area/work/tape/run-01/signals.json --work area/work
 python camsplit.py cut --input area/inputs/tape.mp4 --plan area/work/tape/run-01/plan.json
 python camsplit.py split --input area/inputs/tape.mp4
 python camsplit.py split --input-dir tapes/1998 --recursive
@@ -175,6 +177,8 @@ positional arguments:
                 beside it
     keep        copy chosen work outputs into a destination folder and retire
                 the work area
+    reclock     re-run stamp location and clock reading on a tape's saved
+                signals.json
 
 options:
   -h, --help    show this help message and exit
@@ -662,6 +666,17 @@ Prerequisites: none beyond Python; replan reads only the signals.json an
 analyze run wrote, never the tape. The plan goes to a new WORK/<slug>/run-NN
 folder, with no report.html: the report's thumbnails need the tape.
 ```
+
+## reclock
+
+`reclock` re-runs only the stamp-location and clock-reading stages on `--input` using an
+existing `--signals` file, preserving the saved `junk`, `cuts`, `frames`, `duration`, and
+`step` signals without re-running picture or audio extraction (`src/cs_reclock.py`). It
+checks that `--input` matches the saved tape fingerprint before and after the run, writes a
+new `signals.json` (with `reclocked_from` in its `settings`) and `plan.json` into the next
+free `WORK/<slug>/run-NN` folder, and keeps only the clock log in `.scratch` unless
+`--keep-clock-scratch` is given. It accepts `--input`, `--signals`, `--work`,
+`--keep-clock-scratch`, and the same decision threshold options as `replan`.
 
 ## Signals file
 
@@ -1246,9 +1261,14 @@ folder is cut to the part below it.
 | `--clips-dir DIR` | required | A folder of clips cut from one tape; repeat it for each tape. |
 | `--plan FILE` | `plan.json` in the clips folder's parent | The plan the clips were cut from. |
 | `--splits FILE` | found beside the plan | The splits file naming each clip's span. |
+| `--use-latest-signals` | off | Read `signals.json` from the highest-numbered sibling `run-NN` folder beside the plan's run folder instead of the plan's own `signals.json`. |
+| `--date-overrides FILE` | none | JSON file mapping clip file names to verified dates (`{"day": "YYYY-MM-DD", "time": "HH:MM"}`, `time` optional) or `{"undated": true}`, overriding the stamp vote. |
 | `--work DIR` | the nearest ancestor named `work` | The folder `categorized` is made in. |
 | `--min-confidence SHARE` | 0.8 | The share of a clip's stamp readings its date needs to be trusted, above 0 and at most 1. |
 | `--link` | off | Hard-link each clip instead of copying it. One volume only, and never edit a linked clip in place, since that edits the original. |
+| `--resume` | off | Carry over clips that already passed in an earlier matching run (`categorize.json` or `progress.jsonl`) instead of re-running OCR, scene captions, and transcription. |
+| `--clean-names` | off | Name output clips cleanly from date, short scene or title summary, and compact tape tag (`YYYY-MM-DD - <summary> (<tag> cNN).mp4` for dated clips, `<tag> cNN - <summary>.mp4` for undated). When scene captions and title text are unavailable (for example without Ollama or with `--no-scene`), falls back to the clean date and compact tag without a summary. |
+| `--separate-notes` | off | Write each clip's `.txt` sidecar into a mirrored `notes/` folder (`notes/by_year/...` and `notes/undated/...`) instead of beside the video file. `--resume` reads prior sidecars from either location. |
 | `--transcript`, `--no-transcript` | `auto` | Without either, the transcript is made when `whisper-cli` and both model files are installed, and otherwise each text record says `not made (<what is missing and where it goes>)` and the run goes on. `--transcript` requires it: a missing program or model exits 2 before any clip is read. `--no-transcript` makes none, so `whisper-cli` and its models are not needed. Given together, they are a usage error. |
 | `--whisper-model FILE` | `ggml-large-v3-turbo.bin` in the models folder | The Whisper model file. |
 | `--vad-model FILE` | `ggml-silero-v6.2.0.bin` in the models folder | The voice activity model. |
@@ -2185,8 +2205,53 @@ skip writing the marker.
   `cs_clean_record.py` writes `clean.json`; and `cs_clean_cli.py` holds the command's
   parser and its runner. `cs_names.py`, which both share, cuts folder paths out of a
   failure reason and escapes control characters in what is printed.
-  `cs_stage_commands.py` adds `compare`'s and `clean`'s parsers, so `camsplit.py`
-  makes one call for both.
+  `cs_stage_commands.py` adds `compare`'s, `clean`'s, `keep`'s, and `reclock`'s parsers,
+  so `camsplit.py` makes one call for all four.
+  The remaining `src/` modules group by responsibility:
+  - Workspace, discovery, and options: `cs_area.py` enforces the `inputs` and `work`
+    layout; `cs_discover.py` walks `--input-dir` folders recursively for tapes;
+    `cs_scratch.py` handles scratch work-area routing, `.scratch-caches`, and
+    `.scratch-done` markers; `cs_resume.py` detects completed `analyze` and `split` runs
+    for `--resume`; `cs_options.py` defines decision and junk thresholds shared by
+    `analyze`, `replan`, `reclock`, and `split`; and `cs_progress.py` emits
+    `--progress-lines` output.
+  - Signal extraction and stamp reading: `cs_frames.py` decodes low-resolution frame
+    features; `cs_audio.py` measures per-window loudness and spectral flatness;
+    `cs_audio_step.py` computes log-STFT audio spectral step across candidate cuts;
+    `cs_hold.py` measures picture hold per frame; `cs_motion_flow.py` measures
+    flow-compensated motion residuals; `cs_pair_rule.py` implements the `pairs` cut rule;
+    `cs_junk.py` classifies snow, blue, black, gray, unstable, and content frames;
+    `cs_bits.py` packs small pictures eight pixels per byte; `cs_locate.py` locates the
+    burned-in date stamp from persistent bright strokes; `cs_bootstrap.py` labels stamp
+    cells from OCR; `cs_glyphs.py` and `cs_glyphs_verify.py` decode fixed-pitch glyphs
+    and verify template purity; `cs_stamp.py` parses OCR date and clock text;
+    `cs_clock.py` reads the stamp at `READ_FPS`; and `cs_clock_fallback.py` provides
+    direct-OCR fallback for unreadable stretches.
+  - Boundary rules, plans, and validation: `cs_ticks.py` evaluates clock trust and
+    clock-breaking spans; `cs_days.py` evaluates trusted days and plausible-year
+    filtering; `cs_marks.py` emits stamp `clock` and `date` boundaries; `cs_prune.py`
+    applies snow-reading and junk pruning; `cs_revert.py` drops reverted stamp changes;
+    `cs_misread.py` drops single-glyph clock misreads; `cs_flash.py` drops held flashes;
+    `cs_motion.py` drops motion-explained cuts; `cs_hold_gate.py` applies the gap, cut,
+    and date picture-hold boundary gates; `cs_snap.py` snaps `date` boundaries to the
+    strongest change; `cs_clips.py` trims and numbers content spans into clips;
+    `cs_json_check.py` provides shared strict JSON validators; `cs_plan_check.py`
+    validates `plan.json` fields; and `cs_plan.py` reads and writes `plan.json` with
+    bounded regular-file reads.
+  - `categorize` helpers and local captions: `cs_categorize_types.py` holds frozen
+    records between stages; `cs_categorize_tools.py` locates required programs and
+    applies the transcript rule; `cs_categorize_resume.py` manages per-clip
+    `progress.jsonl` checkpointing and `--resume` reuse; `cs_categorize_overrides.py`
+    validates `--date-overrides` JSON files; `cs_categorize_names.py` builds clean clip
+    names (`--clean-names`) and mirrored `notes/` sidecar paths (`--separate-notes`);
+    `cs_ollama_server.py` manages the private
+    loopback Ollama server; `cs_ollama_api.py` sends loopback-only caption requests; and
+    `cs_scene.py` masks frames, prompts the vision model, and cleans the caption.
+  - `keep`, `reclock`, and interactive review: `cs_keep.py` and `cs_keep_cli.py` copy
+    chosen outputs out of `--work` without overwriting and write `.scratch-done`;
+    `cs_reclock.py` and `cs_reclock_cli.py` re-run stamp location and clock reading on
+    saved signals; and `cs_review.py` and `cs_review_edits.py` validate and apply
+    boundary edits, clip rebuilds, and atomic plan/report saves.
   `cs_publish.py` publishes every output file and never overwrites one: the bytes are
   finished and synced under a temporary name, then hard-linked to the final name, which
   fails rather than replace a file already there. On a volume without hard links

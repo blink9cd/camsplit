@@ -116,6 +116,9 @@ public enum ToolSettingsWriteError: Error, LocalizedError, Equatable, Sendable {
 public enum ToolSettingsFile {
   /// The file's name in the state folder.
   public static let fileName = "tool-settings.json"
+  /// Message shown when `tool-settings.json` cannot be read, directing to in-app recovery.
+  public static let unreadableMessage =
+    "The tool settings file could not be read. Reset Settings to start fresh."
   /// The largest file read or written; a bigger one is not one the app wrote.
   public static let maxBytes = 64 * 1024
   /// The file's one schema.
@@ -193,6 +196,13 @@ public enum ToolSettingsFile {
     stateDir.appending(path: fileName, directoryHint: .notDirectory)
   }
 
+  /// Sibling backup file name used when moving an unreadable settings file aside.
+  public static func backupFileName(
+    fileName: String = fileName, stamp: String, suffix: String
+  ) -> String {
+    "\(fileName).corrupt-\(stamp)-\(suffix)"
+  }
+
   /// *json* with every scalar past ASCII written as its UTF-16 `\u` escapes, as the kit
   /// writes it. Such a scalar only ever stands inside a JSON string, where the escape
   /// means the same text.
@@ -244,7 +254,7 @@ public enum ToolSettingsFile {
   }
 
   /// The index after the closing quote of the JSON string starting at *openQuote*.
-  private static func skipString(_ bytes: [UInt8], from openQuote: Int) -> Int {
+  static func skipString(_ bytes: [UInt8], from openQuote: Int) -> Int {
     var index = openQuote + 1
     while index < bytes.count {
       if bytes[index] == UInt8(ascii: "\\") {
@@ -258,12 +268,12 @@ public enum ToolSettingsFile {
   }
 
   /// Whether *byte* is JSON whitespace (space, tab, LF, CR).
-  private static func isJSONSpace(_ byte: UInt8) -> Bool {
+  static func isJSONSpace(_ byte: UInt8) -> Bool {
     byte == 0x20 || byte == 0x09 || byte == 0x0A || byte == 0x0D
   }
 
   /// Whether the JSON token at *start* consists solely of ASCII digits.
-  private static func isIntegerToken(_ bytes: [UInt8], from start: Int) -> Bool {
+  static func isIntegerToken(_ bytes: [UInt8], from start: Int) -> Bool {
     var index = start
     while index < bytes.count {
       let byte = bytes[index]

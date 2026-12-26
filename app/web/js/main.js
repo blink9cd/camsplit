@@ -1,54 +1,24 @@
 import { createBridge } from "./bridge.js";
+import { collectElements, requireEl } from "./elements.js";
 import { renderDoctorRows, renderReviewView } from "./render.js";
 import {
   buildEditPayload,
+  collectOptionalPaths,
   createReviewState,
   hasPendingEdits,
   parseCrf,
+  parseTimestamp,
+  stageManualCut,
   summarizeDoctorChecks,
 } from "./review_model.js";
+import {
+  applyLoopbackControls,
+  bindPathPickers,
+  createStageRunners,
+  focusSettingField,
+} from "./stages.js";
 
-/**
- * Require a DOM element by id.
- * @param {string} id
- * @returns {HTMLElement}
- */
-function requireEl(id) {
-  const el = document.getElementById(id);
-  if (!el) {
-    throw new Error(`Missing required element #${id}`);
-  }
-  return el;
-}
-
-const els = {
-  summary: requireEl("run-summary"),
-  banner: requireEl("status-banner"),
-  doctorPanel: requireEl("doctor-panel"),
-  doctorList: requireEl("doctor-list"),
-  doctorFixBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-doctor-fix-models")),
-  doctorRecheckBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-doctor-recheck")),
-  openRunBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-open-run")),
-  doctorBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-doctor")),
-  setupModelsBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-setup-models")),
-  cancelBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-cancel")),
-  closeReviewBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-close-review")),
-  pickTapeBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-pick-tape")),
-  cutBar: requireEl("cut-bar"),
-  clipsSection: requireEl("clips-section"),
-  clipsBody: requireEl("clips-tbody"),
-  boundariesSection: requireEl("boundaries-section"),
-  boundariesList: requireEl("boundaries-list"),
-  rejectedSection: requireEl("rejected-section"),
-  rejectedList: requireEl("rejected-list"),
-  applyEditsBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-apply-edits")),
-  cutBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-cut")),
-  revealBtn: /** @type {HTMLButtonElement} */ (requireEl("btn-reveal-clips")),
-  tapeInput: /** @type {HTMLInputElement} */ (requireEl("tape-path")),
-  crfInput: /** @type {HTMLInputElement} */ (requireEl("crf-input")),
-  presetSelect: /** @type {HTMLSelectElement} */ (requireEl("preset-select")),
-  bitrateInput: /** @type {HTMLInputElement} */ (requireEl("bitrate-input")),
-};
+const els = collectElements();
 
 /** @type {ReturnType<typeof createReviewState> | null} */
 let reviewState = null;
@@ -56,22 +26,22 @@ let reviewState = null;
 let lastClipsDir = null;
 let isBusy = false;
 
-/**
- * Read a `<meta name="...">` content attribute if present.
- * @param {string} name
- * @returns {string | null}
- */
+/** @param {string} name @returns {string | null} */
 function metaContent(name) {
   const el = document.querySelector(`meta[name="${name}"]`);
   return el ? el.getAttribute("content") : null;
 }
 
 const reviewToken = metaContent("camsplit-review-token");
+const isLoopbackBrowser =
+  Boolean(reviewToken) &&
+  !(
+    /** @type {any} */ (window).webkit &&
+    /** @type {any} */ (window).webkit.messageHandlers &&
+    /** @type {any} */ (window).webkit.messageHandlers.pageApp
+  );
 
-/**
- * Post one request message to the PageAppLive WKWebView handler or the Dock loopback server.
- * @param {{id: string, action: string, request: Record<string, any>}} message
- */
+/** @param {{id: string, action: string, request: Record<string, any>}} message */
 function postToHost(message) {
   const win = /** @type {any} */ (window);
   const handler = win.webkit && win.webkit.messageHandlers && win.webkit.messageHandlers.pageApp;
@@ -84,10 +54,7 @@ function postToHost(message) {
   }
   void fetch("/api/action", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Review-Token": reviewToken,
-    },
+    headers: { "Content-Type": "application/json", "X-Review-Token": reviewToken },
     body: JSON.stringify(message),
   })
     .then(async (resp) => {
@@ -103,19 +70,11 @@ function postToHost(message) {
           reply && reply.error && typeof reply.error.detail === "string"
             ? reply.error.detail
             : `HTTP ${resp.status}`;
-        bridge.receive({
-          id: message.id,
-          ok: false,
-          error: { kind: "native", detail },
-        });
+        bridge.receive({ id: message.id, ok: false, error: { kind: "native", detail } });
       }
     })
     .catch((err) => {
-      bridge.receive({
-        id: message.id,
-        ok: false,
-        error: { kind: "native", detail: String(err) },
-      });
+      bridge.receive({ id: message.id, ok: false, error: { kind: "native", detail: String(err) } });
     });
 }
 
@@ -127,28 +86,37 @@ const bridge = createBridge(postToHost, (msg) => {
   } else if (msg.event === "menu" && msg.item === "open-recent" && typeof msg.path === "string") {
     void loadRun(msg.path);
   } else if (msg.event === "recent-missing" && typeof msg.path === "string") {
-    showBanner(`Recent folder is no longer available: ${msg.path}`, true);
+    showBanner(
+      `Recent folder moved or is unavailable: ${msg.path}. Use Open Run Folder to locate it.`,
+      true,
+    );
   }
 });
 
 /** @type {any} */ (window).pageApp = { receive: bridge.receive };
 
-/**
- * Display a status or error message in the top banner.
- * @param {string} text
- * @param {boolean} [isError]
- */
+/** @param {string} text @param {boolean} [isError] */
 function showBanner(text, isError = false) {
-  els.banner.textContent = text;
+  if (els.bannerText) {
+    els.bannerText.textContent = text;
+  } else {
+    els.banner.textContent = text;
+  }
   els.banner.classList.toggle("error", isError);
   els.banner.classList.remove("hidden");
 }
 
-/**
- * Toggle busy state across all action controls and show Cancel for cancelable runs.
- * @param {boolean} busy
- * @param {boolean} [cancelable]
- */
+function clearBanner() {
+  if (els.bannerText) {
+    els.bannerText.textContent = "";
+  } else {
+    els.banner.textContent = "";
+  }
+  els.banner.classList.remove("error");
+  els.banner.classList.add("hidden");
+}
+
+/** @param {boolean} busy @param {boolean} [cancelable] */
 function setBusy(busy, cancelable = false) {
   isBusy = busy;
   for (const btn of [
@@ -159,11 +127,19 @@ function setBusy(busy, cancelable = false) {
     els.doctorRecheckBtn,
     els.pickTapeBtn,
     els.cutBtn,
+    els.cleanClipsBtn,
+    els.categorizeClipsBtn,
+    els.replanRunBtn,
+    els.compareVideoBtn,
+    els.compareAudioBtn,
+    els.keepOutputsBtn,
   ]) {
-    btn.disabled = busy;
+    if (btn) {
+      btn.disabled = busy;
+    }
   }
   els.applyEditsBtn.disabled = busy || !hasPendingEdits(reviewState);
-  els.cancelBtn.classList.toggle("hidden", !(busy && cancelable));
+  els.cancelBtn.classList.toggle("hidden", isLoopbackBrowser || !(busy && cancelable));
 }
 
 function renderReview() {
@@ -172,10 +148,7 @@ function renderReview() {
   }
 }
 
-/**
- * Load one run folder via the backend.
- * @param {string} runDir
- */
+/** @param {string} runDir */
 async function loadRun(runDir) {
   if (isBusy) {
     return;
@@ -217,24 +190,31 @@ async function pickAndLoadRun() {
   }
 }
 
-/**
- * Save pending boundary edits atomically; returns true when clean/saved.
- * @returns {Promise<boolean>}
- */
+/** @returns {Promise<{ ok: boolean, warnings: string[] }>} */
 async function saveEdits() {
   if (!reviewState || !hasPendingEdits(reviewState)) {
-    return true;
+    return { ok: true, warnings: [] };
   }
   showBanner("Saving plan.json atomically…");
   const reply = await bridge.call("update-plan", buildEditPayload(reviewState));
   if (reply.exit !== 0) {
     showBanner(reply.report || "Failed to update plan.", true);
-    return false;
+    return { ok: false, warnings: [] };
   }
   reviewState = createReviewState(reply.result);
   renderReview();
-  showBanner(`Updated plan (${reply.result.clips.length} clips).`);
-  return true;
+  const warnings = Array.isArray(reply.warnings)
+    ? reply.warnings.filter((w) => typeof w === "string" && w.length > 0)
+    : [];
+  if (warnings.length > 0) {
+    showBanner(
+      `Updated plan (${reply.result.clips.length} clips). Warning: ${warnings.join("; ")}`,
+      true,
+    );
+  } else {
+    showBanner(`Updated plan (${reply.result.clips.length} clips).`);
+  }
+  return { ok: true, warnings };
 }
 
 async function runSaveEdits() {
@@ -266,55 +246,86 @@ async function runCut() {
     return;
   }
   setBusy(true, true);
+  let warnSuffix = "";
   try {
     const saved = await saveEdits();
-    if (!saved) {
+    if (!saved.ok) {
       return;
     }
-    showBanner("Cutting clips…");
+    const hasWarnings = saved.warnings.length > 0;
+    warnSuffix = hasWarnings ? ` Warning: ${saved.warnings.join("; ")}` : "";
+    showBanner(`Cutting clips…${warnSuffix}`, hasWarnings);
+    const cleanMode = els.cleanModeSelect ? els.cleanModeSelect.value : "off";
+    const doCategorize = Boolean(els.categorizeToggle && els.categorizeToggle.checked);
     const reply = await bridge.call("cut-plan", {
       run_dir: reviewState.runDir,
       tape,
       crf,
       preset: els.presetSelect.value,
       audio_bitrate: els.bitrateInput.value.trim(),
+      ...collectOptionalPaths(els, !isLoopbackBrowser),
+      ...(cleanMode !== "off" ? { clean_mode: cleanMode } : {}),
+      ...(doCategorize ? { categorize: true } : {}),
     });
     if (reply.exit !== 0) {
-      showBanner(reply.report || "Cut failed.", true);
+      showBanner(`${reply.report || "Cut failed."}${warnSuffix}`, true);
       return;
     }
-    lastClipsDir = reply.result.clips_dir;
-    els.revealBtn.classList.remove("hidden");
-    showBanner(`Cut ${reply.result.clip_count} clips into ${lastClipsDir}.`);
+    lastClipsDir = reply.result.output_dir || reply.result.clips_dir;
+    if (!isLoopbackBrowser) {
+      els.revealBtn.classList.remove("hidden");
+    }
+    showBanner(
+      `Cut ${reply.result.clip_count} clips into ${lastClipsDir}.${warnSuffix}`,
+      hasWarnings,
+    );
   } catch (err) {
-    showBanner(`Cut stopped or failed: ${/** @type {Error} */ (err).message}`, true);
+    showBanner(
+      `Cut stopped or failed: ${/** @type {Error} */ (err).message}${warnSuffix}`,
+      true,
+    );
   } finally {
     setBusy(false);
   }
 }
 
-async function runDoctor() {
+/** @param {{ preserveBanner?: boolean }} [opts] */
+async function runDoctor(opts = {}) {
   if (isBusy) {
     return;
   }
   els.doctorPanel.classList.remove("hidden");
   els.doctorList.replaceChildren();
   setBusy(true);
-  showBanner("Running preflight diagnostics…");
+  if (!opts.preserveBanner) {
+    showBanner("Running preflight diagnostics…");
+  }
   try {
-    const reply = await bridge.call("doctor", {});
+    const req = isLoopbackBrowser ? {} : collectOptionalPaths(els, true);
+    const reply = await bridge.call("doctor", req);
     const checks = (reply.result && reply.result.checks) || [];
     const summary = summarizeDoctorChecks(checks);
     els.doctorFixBtn.classList.toggle("hidden", !summary.hasSetupModelsFix);
-    renderDoctorRows(els.doctorList, checks, () => {
-      void runSetupModels();
-    });
-    showBanner(
-      `Preflight: ${summary.ok} ok, ${summary.warn} warnings, ${summary.fail} failures.`,
-      summary.fail > 0,
+    renderDoctorRows(
+      els.doctorList,
+      checks,
+      () => {
+        void runSetupModels();
+      },
+      (key) => {
+        focusSettingField(els, key);
+      },
     );
+    if (!opts.preserveBanner) {
+      showBanner(
+        `Preflight: ${summary.ok} ok, ${summary.warn} warnings, ${summary.fail} failures.`,
+        summary.fail > 0,
+      );
+    }
   } catch (err) {
-    showBanner(`Preflight failed: ${/** @type {Error} */ (err).message}`, true);
+    if (!opts.preserveBanner) {
+      showBanner(`Preflight failed: ${/** @type {Error} */ (err).message}`, true);
+    }
   } finally {
     setBusy(false);
   }
@@ -327,38 +338,78 @@ async function runSetupModels() {
   setBusy(true, true);
   showBanner("Setting up local models (downloading and verifying)…");
   let refreshDoctor = false;
+  let preserveBanner = false;
   try {
-    const reply = await bridge.call("setup-models", {});
+    const req = isLoopbackBrowser ? {} : collectOptionalPaths(els, false);
+    const reply = await bridge.call("setup-models", req);
     refreshDoctor = !els.doctorPanel.classList.contains("hidden");
     if (reply.exit !== 0) {
+      preserveBanner = true;
       showBanner(reply.report || "Model setup had failures.", true);
     } else {
-      showBanner(
-        `Models ready: ${reply.result.ready} ready, ${reply.result.failed} failed.`,
-      );
+      showBanner(`Models ready: ${reply.result.ready} ready, ${reply.result.failed} failed.`);
     }
   } catch (err) {
+    preserveBanner = true;
     showBanner(`Model setup stopped or failed: ${/** @type {Error} */ (err).message}`, true);
   } finally {
     setBusy(false);
   }
   if (refreshDoctor) {
-    await runDoctor();
+    await runDoctor({ preserveBanner });
   }
 }
 
-els.openRunBtn.addEventListener("click", () => {
-  void pickAndLoadRun();
+const stages = createStageRunners({
+  els,
+  bridge,
+  getState: () => reviewState,
+  isBusy: () => isBusy,
+  setBusy,
+  showBanner,
+  loadRun,
+  isLoopback: isLoopbackBrowser,
 });
+
+if (els.bannerDismissBtn) {
+  els.bannerDismissBtn.addEventListener("click", clearBanner);
+}
+if (els.addCutBtn && els.manualCutInput) {
+  const cutInput = els.manualCutInput;
+  els.addCutBtn.addEventListener("click", () => {
+    if (!reviewState) {
+      return;
+    }
+    const val = parseTimestamp(cutInput.value);
+    if (val === null) {
+      showBanner("Enter cut time as seconds or HH:MM:SS.mmm.", true);
+      return;
+    }
+    stageManualCut(reviewState, val);
+    cutInput.value = "";
+    renderReview();
+  });
+}
+els.openRunBtn.addEventListener("click", () => void pickAndLoadRun());
 els.pickTapeBtn.addEventListener("click", async () => {
   if (isBusy) {
     return;
   }
   setBusy(true);
   try {
-    const picked = await bridge.call("choose-file", {});
-    if (picked && typeof picked.path === "string" && picked.path) {
-      els.tapeInput.value = picked.path;
+    const action = isLoopbackBrowser ? "choose-tape" : "choose-file";
+    const picked = await bridge.call(action, {});
+    const path =
+      picked && typeof picked.path === "string"
+        ? picked.path
+        : picked && picked.result && typeof picked.result.path === "string"
+          ? picked.result.path
+          : "";
+    if (path) {
+      els.tapeInput.value = path;
+      showBanner(`Selected tape: ${path}`);
+    } else if (picked && picked.exit && picked.exit !== 0 && picked.report) {
+      showBanner(picked.report.trim(), true);
     }
   } catch (err) {
     showBanner(`Could not choose tape: ${/** @type {Error} */ (err).message}`, true);
@@ -366,12 +417,26 @@ els.pickTapeBtn.addEventListener("click", async () => {
     setBusy(false);
   }
 });
-els.applyEditsBtn.addEventListener("click", () => {
-  void runSaveEdits();
-});
-els.cutBtn.addEventListener("click", () => {
-  void runCut();
-});
+els.applyEditsBtn.addEventListener("click", () => void runSaveEdits());
+els.cutBtn.addEventListener("click", () => void runCut());
+if (els.cleanClipsBtn) {
+  els.cleanClipsBtn.addEventListener("click", () => void stages.runClean());
+}
+if (els.categorizeClipsBtn) {
+  els.categorizeClipsBtn.addEventListener("click", () => void stages.runCategorize());
+}
+if (els.replanRunBtn) {
+  els.replanRunBtn.addEventListener("click", () => void stages.runReplan());
+}
+if (els.compareVideoBtn) {
+  els.compareVideoBtn.addEventListener("click", () => void stages.runCompare(false));
+}
+if (els.compareAudioBtn) {
+  els.compareAudioBtn.addEventListener("click", () => void stages.runCompare(true));
+}
+if (els.keepOutputsBtn) {
+  els.keepOutputsBtn.addEventListener("click", () => void stages.runKeep());
+}
 els.cancelBtn.addEventListener("click", async () => {
   try {
     await bridge.call("cancel", {});
@@ -389,43 +454,21 @@ els.revealBtn.addEventListener("click", async () => {
     showBanner(`Could not reveal clips: ${/** @type {Error} */ (err).message}`, true);
   }
 });
-els.doctorBtn.addEventListener("click", () => {
-  void runDoctor();
-});
-els.doctorRecheckBtn.addEventListener("click", () => {
-  void runDoctor();
-});
-els.doctorFixBtn.addEventListener("click", () => {
-  void runSetupModels();
-});
+els.doctorBtn.addEventListener("click", () => void runDoctor());
+els.doctorRecheckBtn.addEventListener("click", () => void runDoctor());
+els.doctorFixBtn.addEventListener("click", () => void runSetupModels());
 requireEl("btn-doctor-close").addEventListener("click", () => {
   els.doctorPanel.classList.add("hidden");
 });
-els.setupModelsBtn.addEventListener("click", () => {
-  void runSetupModels();
-});
-
-const isLoopbackBrowser =
-  Boolean(reviewToken) &&
-  !(
-    /** @type {any} */ (window).webkit &&
-    /** @type {any} */ (window).webkit.messageHandlers &&
-    /** @type {any} */ (window).webkit.messageHandlers.pageApp
-  );
-
-if (isLoopbackBrowser && reviewToken) {
-  for (const btn of [els.openRunBtn, els.pickTapeBtn, els.cancelBtn, els.revealBtn]) {
-    btn.classList.add("hidden");
-  }
-  els.tapeInput.readOnly = true;
-  els.closeReviewBtn.classList.remove("hidden");
+els.setupModelsBtn.addEventListener("click", () => void runSetupModels());
+if (!isLoopbackBrowser) {
+  bindPathPickers(els, bridge, showBanner);
+} else if (reviewToken) {
+  applyLoopbackControls(els, metaContent("camsplit-review-keep-dest"));
   els.closeReviewBtn.addEventListener("click", async () => {
     setBusy(true);
     try {
-      await fetch("/api/close", {
-        method: "POST",
-        headers: { "X-Review-Token": reviewToken },
-      });
+      await fetch("/api/close", { method: "POST", headers: { "X-Review-Token": reviewToken } });
       showBanner("Review server stopped. You can close this tab.");
       els.closeReviewBtn.disabled = true;
     } catch (err) {

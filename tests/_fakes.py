@@ -18,6 +18,7 @@ _SRC = Path(__file__).resolve().parents[1] / "src"
 if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
+import cs_proc  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_scratch  # noqa: E402 - import follows the sys.path bootstrap above
 
 #: rwxr-xr-x: the user who wrote a fake may rewrite it, and anyone may run it.
@@ -106,8 +107,10 @@ class FakeToolsCase(unittest.TestCase):
         self.bin.mkdir()
         self.scratch = self.tmp / "run-01" / ".scratch" / "clock"
         self.enterContext(mock.patch.dict(os.environ, {"PATH": str(self.bin)}))
-        # Isolate from the host's /etc/fstab so tests never route default work to the host.
+        # Isolate from the host's /etc/fstab and standard install folders.
         self.enterContext(mock.patch.object(cs_scratch, "LIVE_FSTAB", None))
+        self.enterContext(mock.patch.object(cs_proc, "STANDARD_TOOL_DIRS", ()))
+        self.enterContext(mock.patch.object(cs_proc, "OLLAMA_APP_DIRS", ()))
         patch_windows_memory_limit(self)
 
     def _fake(self, name: str, body: str) -> Path:

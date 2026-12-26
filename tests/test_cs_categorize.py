@@ -155,6 +155,27 @@ class SortTests(OrchestratorCase):
             self.record(outcome)["settings"]["this_year"], date.today().year
         )
 
+    def test_implausible_years_filtered_when_plausible_exist_and_flagged_otherwise(
+        self,
+    ) -> None:
+        # Clip 1 (0..10s): 4 implausible 2032 readings + 3 plausible 1992 readings -> 1992 wins.
+        # Clip 2 (11.5..30s): only implausible 2032 readings -> undated with IMPLAUSIBLE.
+        readings = [
+            *fx.dated(date(2032, 12, 3), 10, 0, 1.0, 2.0, 3.0, 4.0),
+            *fx.dated(date(1992, 12, 3), 10, 15, 5.0, 6.0, 7.0),
+            *fx.dated(date(2032, 12, 3), 11, 0, 12.0, 13.0, 14.0),
+        ]
+        mixed = self.add_tape("mixed", readings)
+        outcome = self.run_on(mixed.clips)
+        first, second = outcome.records
+        self.assertEqual(first.flags, ())
+        self.assertEqual(
+            str(first.destination),
+            "by_year/1992/1992-12-03_1015_mixed_clip01.mp4",
+        )
+        self.assertEqual(second.flags, (Flag.IMPLAUSIBLE,))
+        self.assertEqual(str(second.destination), "undated/mixed_clip02.mp4")
+
 
 class FailureTests(OrchestratorCase):
     def test_a_clip_no_splits_row_names_is_reported_and_fails(self) -> None:
@@ -313,6 +334,7 @@ class RecordTests(OrchestratorCase):
              "whisper_model": str(self.model), "vad_model": str(self.vad),
              "language": "en", "scene": "auto", "caption_model": "qwen2.5vl:3b",
              "ollama_models": str(cs_categorize_record.default_ollama_models()),
+             "clean_names": False, "separate_notes": False,
              "this_year": fx.THIS_YEAR},
         )  # fmt: skip
         [tape] = doc["inputs"]

@@ -87,7 +87,7 @@ import stat
 import sys
 import tomllib
 from collections.abc import Callable, Container, Iterable, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 # nested_checkout owns the authoritative ".git" checkout-root test so upward walks
 # stop at the enclosing repository root instead of adopting parent configs.
@@ -161,11 +161,29 @@ def _require_string_list(
     return raw
 
 
-def _tool_table(data: object, table: str) -> dict[str, object]:
+def _tool_table_optional(
+    data: object, table: str, *, pyproject: Path = Path(_PYPROJECT_NAME)
+) -> dict[str, object] | None:
+    """The ``[tool.<table>]`` sub-table of *data*, ``None`` when absent, or ConfigError."""
+    if not isinstance(data, dict) or _TOOL_KEY not in data:
+        return None
+    tool = data[_TOOL_KEY]
+    if not isinstance(tool, dict):
+        raise ConfigError(f"[{_TOOL_KEY}] in {pyproject} must be a table")
+    if table not in tool:
+        return None
+    found = tool[table]
+    if not isinstance(found, dict):
+        raise ConfigError(f"[{_TOOL_KEY}.{table}] in {pyproject} must be a table")
+    return found
+
+
+def _tool_table(
+    data: object, table: str, *, pyproject: Path = Path(_PYPROJECT_NAME)
+) -> dict[str, object]:
     """The ``[tool.<table>]`` sub-table of parsed *data*, or ``{}`` when absent."""
-    tool = data.get(_TOOL_KEY) if isinstance(data, dict) else None
-    found = tool.get(table) if isinstance(tool, dict) else None
-    return found if isinstance(found, dict) else {}
+    found = _tool_table_optional(data, table, pyproject=pyproject)
+    return {} if found is None else found
 
 
 def _resolve_safe(path: Path) -> Path:
@@ -195,7 +213,7 @@ def _resolved_list(
         resolved_base = _resolve_safe(base)
         for entry in entries:
             pos = len(resolved) + 1
-            if Path(entry).is_absolute():
+            if PurePosixPath(entry).is_absolute() or PureWindowsPath(entry).anchor:
                 raise ConfigError(
                     f"{prefix} (number {pos}) that must be relative to the pyproject directory"
                 )
@@ -249,23 +267,12 @@ def _shown(pyproject: Path, start: Path, *, is_file: IsFileFn) -> Path:
 
 
 def _parse(pyproject: Path, read_text: ReadTextFn, *, shown: Path) -> object:
-    """Parse *pyproject*, converting every read/decode failure into a ConfigError.
-
-    ``UnicodeDecodeError`` is caught alongside the TOML and OS errors because a
-    non-UTF-8 pyproject is unreadable config, not absent config, and must land on
-    the same stop-the-gate path rather than escaping as a bare exception. So must a
-    document nested too deeply to parse, which arrives as ``RecursionError``. The
-    message names the file as *shown* (see :func:`_shown`), never its absolute path.
-    """
+    """Parse *pyproject*, converting read, decode, and recursion errors to ConfigError."""
     try:
         return tomllib.loads(read_text(pyproject))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError, OSError) as exc:
         raise ConfigError(f"cannot read or parse {shown}: {_reason(exc)}") from exc
     except RecursionError as exc:
-        # Caught by name: the parser is recursive, and a document nested past the
-        # interpreter's depth limit raises this INSTEAD of its own decode error. Its
-        # text ("maximum recursion depth exceeded") describes the interpreter, not the
-        # file, so the message states the cause in the file's terms.
         raise ConfigError(
             f"cannot read or parse {shown}: it nests deeper than the parser can follow"
         ) from exc
@@ -284,11 +291,11 @@ def _reason(exc: Exception) -> str:
 
 def _is_world_writable(directory: Path) -> bool:
     """True on POSIX when *directory* is world-writable (e.g. ``/tmp``)."""
-    if os.name != "posix":
+    if os.name != "posix":  # pragma: only-on win32
         return False
-    try:
+    try:  # pragma: only-on posix
         return bool(os.stat(directory).st_mode & stat.S_IWOTH)
-    except OSError:
+    except OSError:  # pragma: only-on posix
         return False
 
 
@@ -323,13 +330,14 @@ def nearest(start: Path, *, is_file: IsFileFn, stop: Path | None = None) -> Path
                 return pyproject
         return None
     here = _resolved_target(start)
+    real_fs = is_file is default_is_file
     for candidate in (here, *here.parents):
-        if _is_world_writable(candidate):
+        if real_fs and _is_world_writable(candidate):
             return None
         pyproject = candidate / _PYPROJECT_NAME
         if is_file(pyproject):
             return pyproject
-        if nested_checkout.is_nested_checkout(candidate):
+        if real_fs and nested_checkout.is_nested_checkout(candidate):
             return None
     return None
 
@@ -384,7 +392,40 @@ def read_tool_table(
         return None
     shown = _shown(pyproject, start, is_file=is_file)
     data = _parse(pyproject, read_text, shown=shown)
-    return pyproject, _tool_table(data, table)
+    return pyproject, _tool_table(data, table, pyproject=shown)
+
+
+def read_path_lists_if_present(
+    start: Path,
+    *,
+    table: str,
+    keys: Sequence[str],
+    is_file: IsFileFn,
+    read_text: ReadTextFn,
+    stop: Path | None = None,
+    allow_outside_base: bool = False,
+) -> dict[str, list[Path]] | None:
+    """Like :func:`read_path_lists`, returning ``None`` when ``[tool.<table>]`` is absent."""
+    pyproject = nearest(start, is_file=is_file, stop=stop)
+    if pyproject is None:
+        return None
+    shown = _shown(pyproject, start, is_file=is_file)
+    values = _tool_table_optional(
+        _parse(pyproject, read_text, shown=shown), table, pyproject=shown
+    )
+    if values is None:
+        return None
+    return {
+        key: _resolved_list(
+            values,
+            key,
+            base=pyproject.parent,
+            pyproject=shown,
+            table=table,
+            allow_outside_base=allow_outside_base,
+        )
+        for key in keys
+    }
 
 
 # fuzz-target
@@ -411,47 +452,21 @@ def read_path_lists(
     directly instead of guarding each lookup. A malformed/unreadable file, a value
     that is not a list of strings, an absolute or escaping entry, or an entry that
     cannot be resolved as a path (it holds a NUL, say) raises :class:`ConfigError`.
-
-    Built on :func:`read_tool_table` rather than repeating its walk, so the two
-    entry points cannot drift over where config comes from. That drift would fail
-    silently, since a walk that stopped somewhere else would still return a
-    perfectly well-formed answer.
     """
-    found = read_tool_table(
-        start, table=table, is_file=is_file, read_text=read_text, stop=stop
+    found = read_path_lists_if_present(
+        start,
+        table=table,
+        keys=keys,
+        is_file=is_file,
+        read_text=read_text,
+        stop=stop,
+        allow_outside_base=allow_outside_base,
     )
-    if found is None:
-        return {key: [] for key in keys}
-    pyproject, values = found
-    # The file as a diagnostic names it: the key validator's message must not carry
-    # the absolute path either (see _shown).
-    shown = _shown(pyproject, start, is_file=is_file)
-    return {
-        key: _resolved_list(
-            values,
-            key,
-            base=pyproject.parent,
-            pyproject=shown,
-            table=table,
-            allow_outside_base=allow_outside_base,
-        )
-        for key in keys
-    }
+    return {key: [] for key in keys} if found is None else found
 
 
-# ---------------------------------------------------------------------------
-# What a resolved entry means: a subtree, and one that can rot.
-# ---------------------------------------------------------------------------
 def is_under(path: Path, roots: Sequence[Path]) -> bool:
-    """True when *path* resolves to one of *roots* or sits beneath one.
-
-    The subtree rule behind every exclude/prune list: naming a directory excludes
-    everything below it, not just the directory itself. *roots* are expected to be
-    already resolved (as :func:`read_path_lists` returns them); *path* is resolved
-    here so a caller can pass the un-normalized path it is holding mid-walk. Returns
-    ``False`` when *path* cannot be resolved (for example, a symlink loop on Python
-    before 3.13, an ``OSError``, or a NUL byte).
-    """
+    """True when *path* resolves to one of *roots* or sits beneath one, else ``False``."""
     try:
         resolved = _resolve_safe(path)
     except _UNRESOLVABLE:

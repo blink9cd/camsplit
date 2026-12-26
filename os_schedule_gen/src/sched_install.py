@@ -14,46 +14,31 @@ from __future__ import annotations
 
 import argparse
 import os
-import shlex
-import shutil
 import subprocess
 import sys
-import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import os_schedule_gen as sa
+import sched_hosts
+from sched_escape import refuse_bad_name
+from sched_hosts import CommandResult
 from sched_render import Files
 
-#: Per-command subprocess timeout in seconds for OS scheduler registration commands.
-_CMD_TIMEOUT_SECONDS = 30
 #: Mode used when creating missing destination or log directories.
 _DIR_MODE = 0o700
 #: Flags for opening destination directories on POSIX without following symlinks.
 _DIR_OPEN_FLAGS = (
     os.O_RDONLY | getattr(os, "O_DIRECTORY", 0) | getattr(os, "O_NOFOLLOW", 0)
 )
+#: Absolute path to macOS launchctl so PATH does not hijack registration commands.
+_LAUNCHCTL = "/bin/launchctl"
 #: Staging folder under home for Task Scheduler XML files during --install/--uninstall.
 _TASK_STAGE_DIR = ".os_schedule_gen"
 #: Exit codes matching sched_cli.
 _EXIT_OK, _EXIT_EXISTS, _EXIT_BAD_INPUT = 0, 1, 2
-
-_BACKEND_TO_TARGET: Dict[str, str] = {
-    sa.BACKEND_LAUNCHD: "launchd",
-    sa.BACKEND_SYSTEMD: "systemd",
-    sa.BACKEND_TASK_SCHEDULER: "task-xml",
-    sa.BACKEND_CRON_EMIT: "cron",
-}
-
-
-@dataclass(frozen=True)
-class CommandResult:
-    """Captured outcome of one OS scheduler command."""
-
-    returncode: int
-    stdout: str = ""
-    stderr: str = ""
 
 
 @dataclass(frozen=True)
@@ -61,7 +46,8 @@ class PlanCommand:
     """One OS scheduler command in an install or uninstall plan."""
 
     argv: Tuple[str, ...]
-    ignore_failure: bool = False
+    tolerate_not_found: bool = False
+    wait_absent: Optional[Tuple[str, ...]] = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +60,8 @@ class InstallHost:
     environ: Dict[str, str]
     has_systemd: bool
     run_cmd: Callable[[List[str]], CommandResult]
+    sleep: Callable[[float], None] = time.sleep
+    clock: Callable[[], float] = time.monotonic
 
 
 @dataclass(frozen=True)
@@ -96,38 +84,17 @@ class UninstallPlan:
     post_commands: Tuple[PlanCommand, ...]
 
 
-def _run_subprocess(
-    argv: List[str],
-) -> CommandResult:  # pragma: no cover - live host seam
-    """Execute *argv* directly with a bounded timeout and file sinks."""
-    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
-        completed = subprocess.run(  # reliability: ignore[RL005] file sinks, no pipe
-            argv,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=err,
-            check=False,
-            timeout=_CMD_TIMEOUT_SECONDS,
-        )
-        out.seek(0)
-        err.seek(0)
-        return CommandResult(
-            completed.returncode,
-            out.read().decode("utf-8", errors="replace"),
-            err.read().decode("utf-8", errors="replace"),
-        )
-
-
 def default_host() -> InstallHost:  # pragma: no cover - live host seam
     """Build an :class:`InstallHost` bound to the current machine."""
     uid = os.getuid() if hasattr(os, "getuid") else 0
+    environ = dict(os.environ)
     return InstallHost(
         platform=sys.platform,
         home=Path.home(),
         uid=uid,
-        environ=dict(os.environ),
-        has_systemd=shutil.which("systemctl") is not None,
-        run_cmd=_run_subprocess,
+        environ=environ,
+        has_systemd=sched_hosts.has_systemd_user_manager(environ),
+        run_cmd=sched_hosts.run_subprocess,
     )
 
 
@@ -135,21 +102,9 @@ def resolve_install_target(
     requested: Optional[Sequence[str]], host: InstallHost
 ) -> Tuple[Optional[str], Optional[str]]:
     """Return ``(target, None)`` or ``(None, error_message)`` for install/uninstall."""
-    if requested:
-        unique = list(dict.fromkeys(requested))
-        if len(unique) > 1:
-            return None, "--install/--uninstall supports one --target at a time"
-        target = unique[0]
-    else:
-        backend = sa.select_backend(host.platform, has_systemd=host.has_systemd)
-        target = _BACKEND_TO_TARGET[backend]
-    if target == "cron":
-        return (
-            None,
-            "cron is emit-only; use --stdout or --output-dir and paste the line "
-            "into crontab -e",
-        )
-    return target, None
+    return sched_hosts.resolve_install_target(
+        requested, host.platform, has_systemd=host.has_systemd
+    )
 
 
 def build_install_plan(
@@ -162,6 +117,7 @@ def build_install_plan(
     force: bool,
 ) -> InstallPlan:
     """Build the install plan (directories, files, registration commands) for *target*."""
+    refuse_bad_name(name, what="name")
     if target == "launchd":
         plist_path = sa.launchd_plist_path(host.home, name)
         dirs: List[Path] = [plist_path.parent]
@@ -169,14 +125,16 @@ def build_install_plan(
             dirs.append(Path(log_dir))
         cmds: List[PlanCommand] = []
         if force:
+            service_target = f"gui/{host.uid}/{name}"
             cmds.append(
                 PlanCommand(
-                    ("launchctl", "bootout", f"gui/{host.uid}/{name}"),
-                    ignore_failure=True,
+                    (_LAUNCHCTL, "bootout", service_target),
+                    tolerate_not_found=True,
+                    wait_absent=(_LAUNCHCTL, "print", service_target),
                 )
             )
         cmds.append(
-            PlanCommand(("launchctl", "bootstrap", f"gui/{host.uid}", str(plist_path)))
+            PlanCommand((_LAUNCHCTL, "bootstrap", f"gui/{host.uid}", str(plist_path)))
         )
         return InstallPlan(
             target=target,
@@ -200,15 +158,9 @@ def build_install_plan(
     stage_dir = host.home / _TASK_STAGE_DIR
     xml_path = stage_dir / rendered[0][0]
     create_argv: Tuple[str, ...] = (
-        "schtasks",
-        "/Create",
-        "/TN",
-        f"\\{name}",
-        "/XML",
-        str(xml_path),
-    )
-    if force:
-        create_argv = (*create_argv, "/F")
+        "schtasks", "/Create", "/TN", f"\\{name}", "/XML", str(xml_path),
+        *(("/F",) if force else ()),
+    )  # fmt: skip
     return InstallPlan(
         target=target,
         directories=(stage_dir,),
@@ -219,34 +171,31 @@ def build_install_plan(
 
 def build_uninstall_plan(target: str, name: str, host: InstallHost) -> UninstallPlan:
     """Build the symmetric uninstall plan for *target* and *name*."""
+    refuse_bad_name(name, what="name")
     if target == "launchd":
-        plist_path = sa.launchd_plist_path(host.home, name)
+        cmd = PlanCommand(
+            (_LAUNCHCTL, "bootout", f"gui/{host.uid}/{name}"), tolerate_not_found=True
+        )
         return UninstallPlan(
-            target=target,
-            pre_commands=(
-                PlanCommand(("launchctl", "bootout", f"gui/{host.uid}/{name}")),
-            ),
-            files=(plist_path,),
-            post_commands=(),
+            target, (cmd,), (sa.launchd_plist_path(host.home, name),), ()
         )
     if target == "systemd":
         unit_dir = sa.systemd_unit_dir(host.home, host.environ)
-        return UninstallPlan(
-            target=target,
-            pre_commands=(
-                PlanCommand(
-                    ("systemctl", "--user", "disable", "--now", f"{name}.timer")
-                ),
-            ),
-            files=(unit_dir / f"{name}.service", unit_dir / f"{name}.timer"),
-            post_commands=(PlanCommand(("systemctl", "--user", "daemon-reload")),),
+        disable = PlanCommand(
+            ("systemctl", "--user", "disable", "--now", f"{name}.timer"),
+            tolerate_not_found=True,
         )
-    xml_path = host.home / _TASK_STAGE_DIR / f"{name}.xml"
+        return UninstallPlan(
+            target,
+            (disable,),
+            (unit_dir / f"{name}.service", unit_dir / f"{name}.timer"),
+            (PlanCommand(("systemctl", "--user", "daemon-reload")),),
+        )
+    delete = PlanCommand(
+        ("schtasks", "/Delete", "/TN", f"\\{name}", "/F"), tolerate_not_found=True
+    )
     return UninstallPlan(
-        target=target,
-        pre_commands=(PlanCommand(("schtasks", "/Delete", "/TN", f"\\{name}", "/F")),),
-        files=(xml_path,),
-        post_commands=(),
+        target, (delete,), (host.home / _TASK_STAGE_DIR / f"{name}.xml",), ()
     )
 
 
@@ -259,7 +208,10 @@ def format_install_plan(plan: InstallPlan) -> str:
         "Files to write:",
         *[f"  {path}" for path, _data in plan.files],
         "Commands to run:",
-        *[f"  {shlex.join(cmd.argv)}" for cmd in plan.commands],
+        *[
+            f"  {sched_hosts.format_command_argv(cmd.argv, plan.target)}"
+            for cmd in plan.commands
+        ],
     ]
     return "\n".join(lines) + "\n"
 
@@ -272,7 +224,10 @@ def format_uninstall_plan(plan: UninstallPlan) -> str:
         "Files to remove:",
         *[f"  {path}" for path in plan.files],
         "Commands to run:",
-        *[f"  {shlex.join(cmd.argv)}" for cmd in all_cmds],
+        *[
+            f"  {sched_hosts.format_command_argv(cmd.argv, plan.target)}"
+            for cmd in all_cmds
+        ],
     ]
     return "\n".join(lines) + "\n"
 
@@ -299,27 +254,81 @@ def _run_commands(
     commands: Sequence[PlanCommand],
     host: InstallHost,
     refuse_fn: Callable[[str], int],
+    *,
+    target: str,
 ) -> Optional[int]:
     """Run each command in *commands*; return exit code on failure or None on success."""
     for cmd in commands:
-        joined = shlex.join(cmd.argv)
+        joined = sched_hosts.format_command_argv(cmd.argv, target)
         try:
             result = host.run_cmd(list(cmd.argv))
         except (OSError, subprocess.TimeoutExpired) as exc:
             return refuse_fn(f"could not run {joined}: {exc}")
-        if result.returncode != 0 and not cmd.ignore_failure:
+        tolerated = cmd.tolerate_not_found and sched_hosts.is_not_found_exit(
+            target, result.returncode, result.stderr
+        )
+        if result.returncode != 0 and not tolerated:
             detail = result.stderr.strip() or f"exit code {result.returncode}"
             return refuse_fn(f"command failed ({joined}): {detail}")
         print(joined, file=sys.stdout)
+        if result.returncode == 0 and cmd.wait_absent is not None:
+            wait_err = sched_hosts.wait_until_absent(
+                cmd.wait_absent,
+                host.run_cmd,
+                sleep=host.sleep,
+                clock=host.clock,
+                target=target,
+            )
+            if wait_err is not None:
+                return refuse_fn(wait_err)
     return None
 
 
-def _report_exists(paths: Sequence[Path], prog: str) -> int:
+def _report_exists(paths: Sequence[Path], prog: str, *, wrote_any: bool = False) -> int:
     """Print collision errors matching ``sched_cli`` and return ``_EXIT_EXISTS``."""
     for path in paths:
         print(f"{prog}: {path} already exists", file=sys.stderr)
-    print(f"{prog}: nothing was written; pass --force to overwrite", file=sys.stderr)
+    note = (
+        "stopped after writing earlier file(s); pass --force to overwrite"
+        if wrote_any
+        else "nothing was written; pass --force to overwrite"
+    )
+    print(f"{prog}: {note}", file=sys.stderr)
     return _EXIT_EXISTS
+
+
+def _open_parent_fds(
+    paths: Sequence[Path],
+    dir_fds: Dict[Path, Optional[int]],
+    refuse_fn: Callable[[str], int],
+    *,
+    existing_only: bool = False,
+) -> Optional[int]:
+    """Open missing parent directory handles into *dir_fds*; return exit code on error."""
+    for path in paths:
+        if path.parent in dir_fds or (existing_only and not path.parent.exists()):
+            continue
+        try:
+            dir_fds[path.parent] = _open_dir_nofollow(path.parent)
+        except OSError as exc:
+            return refuse_fn(f"could not open {path.parent}: {exc}")
+    return None
+
+
+def _check_existing(
+    paths: Sequence[Path],
+    dir_fds: Dict[Path, Optional[int]],
+    *,
+    force: bool,
+    prog: str,
+) -> Optional[int]:
+    """Return exit 1 when any file in *paths* already exists in *dir_fds* and not *force*."""
+    existing = [
+        path
+        for path in paths
+        if path.parent in dir_fds and _exists_in_dir(path, dir_fds[path.parent])
+    ]
+    return _report_exists(existing, prog) if existing and not force else None
 
 
 def execute_install(
@@ -335,40 +344,52 @@ def execute_install(
     for directory in plan.directories:
         if directory.is_symlink() or (directory.exists() and not directory.is_dir()):
             return refuse_fn(f"destination exists and is not a directory: {directory}")
-    for directory in plan.directories:
-        try:
-            directory.mkdir(mode=_DIR_MODE, parents=True, exist_ok=True)
-        except OSError as exc:
-            return refuse_fn(f"could not create {directory}: {exc}")
+    file_paths = [path for path, _data in plan.files]
     dir_fds: Dict[Path, Optional[int]] = {}
+    wrote_any = False
+    created: List[Path] = []
     try:
-        for path, _data in plan.files:
-            if path.parent not in dir_fds:
-                try:
-                    dir_fds[path.parent] = _open_dir_nofollow(path.parent)
-                except OSError as exc:
-                    return refuse_fn(f"could not open {path.parent}: {exc}")
-        existing = [
-            path
-            for path, _data in plan.files
-            if _exists_in_dir(path, dir_fds[path.parent])
-        ]
-        if existing and not force:
-            return _report_exists(existing, prog)
+        err = _open_parent_fds(file_paths, dir_fds, refuse_fn, existing_only=True)
+        if err is not None:
+            return err
+        exists_err = _check_existing(file_paths, dir_fds, force=force, prog=prog)
+        if exists_err is not None:
+            return exists_err
+        for directory in plan.directories:
+            try:
+                directory.mkdir(mode=_DIR_MODE, parents=True, exist_ok=True)
+            except OSError as exc:
+                return refuse_fn(f"could not create {directory}: {exc}")
+        newly_opened = [path for path in file_paths if path.parent not in dir_fds]
+        err = _open_parent_fds(newly_opened, dir_fds, refuse_fn)
+        if err is not None:
+            return err
+        if (
+            _check_existing(newly_opened, dir_fds, force=force, prog=prog) is not None
+        ):  # pragma: no cover - TOCTOU race right after mkdir
+            return _EXIT_EXISTS
         for path, data in plan.files:
             try:
                 write_fn(path, data, force=force, dir_fd=dir_fds[path.parent])
             except FileExistsError:
-                return _report_exists([path], prog)
+                sched_hosts.rollback_created_files(created, _open_dir_nofollow)
+                return _report_exists([path], prog, wrote_any=wrote_any)
             except OSError as exc:
+                sched_hosts.rollback_created_files(created, _open_dir_nofollow)
                 return refuse_fn(f"could not write {path}: {exc}")
+            wrote_any = True
+            if not force:
+                created.append(path)
             print(path, file=sys.stdout)
     finally:
         for fd in dir_fds.values():
             if fd is not None:  # pragma: no branch - POSIX always opens an int fd
                 os.close(fd)
-    failed = _run_commands(plan.commands, host, refuse_fn)
-    return failed if failed is not None else _EXIT_OK
+    failed = _run_commands(plan.commands, host, refuse_fn, target=plan.target)
+    if failed is not None:
+        sched_hosts.rollback_created_files(created, _open_dir_nofollow)
+        return failed
+    return _EXIT_OK
 
 
 def execute_uninstall(
@@ -381,7 +402,7 @@ def execute_uninstall(
     for path in plan.files:
         if path.parent.is_symlink():
             return refuse_fn(f"refusing symlinked directory: {path.parent}")
-    failed = _run_commands(plan.pre_commands, host, refuse_fn)
+    failed = _run_commands(plan.pre_commands, host, refuse_fn, target=plan.target)
     if failed is not None:
         return failed
     for path in plan.files:
@@ -404,7 +425,7 @@ def execute_uninstall(
             if dir_fd is not None:  # pragma: no branch - POSIX always opens an int fd
                 os.close(dir_fd)
         print(path, file=sys.stdout)
-    failed_post = _run_commands(plan.post_commands, host, refuse_fn)
+    failed_post = _run_commands(plan.post_commands, host, refuse_fn, target=plan.target)
     return failed_post if failed_post is not None else _EXIT_OK
 
 

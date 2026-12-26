@@ -24,11 +24,11 @@ import _app_fixtures as fx  # noqa: E402 - puts src/ and shared libs on sys.path
 import app_bundle  # noqa: E402 - on sys.path once _app_fixtures is imported
 import sa_notarize  # noqa: E402 - on sys.path once _app_fixtures is imported
 
-_SCRIPT = "invented_tool/invented_tool.py"
-_PROFILE = "inv-prof"
+_SCRIPT, _PROFILE = "invented_tool/invented_tool.py", "inv-prof"
 _SUBMISSION_ID = "11111111-2222-3333-4444-555555555555"
 _SUBMIT_BYTES = b"PK\x03\x04submit-payload"
 _RELEASE_BYTES = b"PK\x03\x04stapled-release-payload"
+_DITTO, _XCRUN, _SPCTL = "/usr/bin/ditto", "/usr/bin/xcrun", "/usr/sbin/spctl"
 
 
 class _FakeNotaryTools:
@@ -54,7 +54,7 @@ class _FakeNotaryTools:
         self.raise_on: dict[str, BaseException] = {}
 
     def _step_key(self, argv: Sequence[str]) -> str:
-        if argv[0] == "xcrun" and len(argv) >= 3:
+        if argv[0] == _XCRUN and len(argv) >= 3:
             return f"xcrun {argv[1]} {argv[2]}"
         return argv[0]
 
@@ -67,7 +67,7 @@ class _FakeNotaryTools:
         key = self._step_key(args)
         if key in self.raise_on:
             raise self.raise_on[key]
-        if args[0] == "ditto":
+        if args[0] == _DITTO:
             return self._ditto(args)
         if key == "xcrun notarytool submit":
             return fx.done(
@@ -77,7 +77,7 @@ class _FakeNotaryTools:
             return fx.done(args, self.staple_rc, err=self.staple_err)
         if key == "xcrun stapler validate":
             return fx.done(args, self.validate_rc, err=self.validate_err)
-        if args[0] == "spctl":
+        if args[0] == _SPCTL:
             return fx.done(args, self.spctl_rc, err=self.spctl_err)
         raise AssertionError(f"unexpected tool call: {args!r}")
 
@@ -99,10 +99,20 @@ class _FakeNotaryTools:
         return fx.done(args, 0)
 
 
+def _plain_folder(folder: Path) -> None:
+    """`make_private` without the mode, which Windows does not have."""
+    folder.mkdir(parents=True, exist_ok=True)
+
+
 class NotarizeCase(unittest.TestCase):
     """Shared temporary bundle, output folder, and scripted host for notarization tests."""
 
     def setUp(self) -> None:
+        # Only the private folder needs POSIX; every step around it is checked everywhere.
+        if sys.platform == "win32":
+            stand_in = mock.patch.object(sa_notarize, "make_private", _plain_folder)
+            stand_in.start()
+            self.addCleanup(stand_in.stop)
         self.kit = fx.make_host_kit(
             self, script=_SCRIPT, product=fx.InventedSpec().executable
         )
@@ -152,13 +162,13 @@ class HappyPathTest(NotarizeCase):
         bundle_str = str(self.bundle.resolve())
         self.assertEqual(
             self.fake.calls[0][:5],
-            ["ditto", "-c", "-k", "--keepParent", bundle_str],
+            [_DITTO, "-c", "-k", "--keepParent", bundle_str],
         )
         submit_zip = self.fake.calls[0][5]
         self.assertEqual(
             self.fake.calls[1],
             [
-                "xcrun",
+                _XCRUN,
                 "notarytool",
                 "submit",
                 submit_zip,
@@ -169,16 +179,16 @@ class HappyPathTest(NotarizeCase):
                 "json",
             ],
         )
-        self.assertEqual(self.fake.calls[2], ["xcrun", "stapler", "staple", bundle_str])
+        self.assertEqual(self.fake.calls[2], [_XCRUN, "stapler", "staple", bundle_str])
         self.assertEqual(
-            self.fake.calls[3], ["xcrun", "stapler", "validate", bundle_str]
+            self.fake.calls[3], [_XCRUN, "stapler", "validate", bundle_str]
         )
         self.assertEqual(
-            self.fake.calls[4], ["spctl", "-a", "-vv", "-t", "exec", bundle_str]
+            self.fake.calls[4], [_SPCTL, "-a", "-vv", "-t", "exec", bundle_str]
         )
         self.assertEqual(
             self.fake.calls[5][:5],
-            ["ditto", "-c", "-k", "--keepParent", bundle_str],
+            [_DITTO, "-c", "-k", "--keepParent", bundle_str],
         )
         self.assertEqual(
             self.fake.timeouts,
@@ -247,7 +257,7 @@ class RefusalTest(NotarizeCase):
                     self.assertNotIn(profile, str(caught.exception))
         self.assertEqual(self.fake.calls, [])
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_symlink_bundle_is_refused(self) -> None:
         real = self.out_dir / "Real.app"
         real.mkdir()
@@ -287,7 +297,7 @@ class RefusalTest(NotarizeCase):
                 self.run_notarize(out_zip=bad)
         self.assertEqual(self.fake.calls, [])
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_out_zip_as_symlink_is_refused(self) -> None:
         real = self.out_dir / "real.zip"
         real.write_bytes(b"zip")
@@ -428,8 +438,8 @@ class FailureAndRedactionTest(NotarizeCase):
 
         self.fake.raise_on.clear()
         self.fake.ditto_count = 0
-        self.fake.raise_on["spctl"] = FileNotFoundError("spctl")
-        with self.assertRaisesRegex(app_bundle.BuildFailed, "could not run spctl"):
+        self.fake.raise_on[_SPCTL] = FileNotFoundError("spctl")
+        with self.assertRaisesRegex(app_bundle.BuildFailed, f"could not run {_SPCTL}"):
             sa_notarize.notarize_bundle(
                 self.host, self.bundle, keychain_profile=_PROFILE, out_zip=self.out_zip
             )
@@ -475,7 +485,7 @@ class FailureAndRedactionTest(NotarizeCase):
         def run_ws(
             argv: Sequence[str], *, cwd: Path, timeout: float
         ) -> subprocess.CompletedProcess[str]:
-            if argv[0] == "spctl":
+            if argv[0] == _SPCTL:
                 return fx.done(argv, 3, out="stdout-diagnostic-detail\n", err="   \n")
             return fake2.run(argv, cwd=cwd, timeout=timeout)
 

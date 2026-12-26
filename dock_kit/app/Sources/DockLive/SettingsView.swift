@@ -21,11 +21,13 @@ struct SettingsView: View {
   let model: StatusModel
   /// The days field's text while it is edited; the model's days otherwise.
   @State private var daysText = ""
+  @State private var confirmingReset = false
   @FocusState private var daysFocused: Bool
 
   var body: some View {
     let current = model.preferences ?? AppPreferences()
-    let needsWide = !model.toolSpecs.isEmpty || !model.secretSpecs.isEmpty
+    let needsWide =
+      !model.toolSpecs.isEmpty || !model.secretSpecs.isEmpty || !model.tomlSwitchSpecs.isEmpty
     Form {
       Toggle("Remove checked runs automatically", isOn: autoRemove)
         .disabled(model.preferences == nil)
@@ -44,6 +46,20 @@ struct SettingsView: View {
       .disabled(!current.autoRemove)
       .padding(.leading, Self.indent)
       .disabled(model.preferences == nil)
+      if model.toolSettingsUnreadable && !model.toolSpecs.isEmpty {
+        Section {
+          VStack(alignment: .leading, spacing: 6) {
+            Label(
+              ToolSettingsFile.unreadableMessage, systemImage: "exclamationmark.triangle.fill"
+            )
+            .font(.callout)
+            .foregroundStyle(.orange)
+            .accessibilityIdentifier("tool-settings.unreadable")
+            Button("Reset Settings\u{2026}") { confirmingReset = true }
+              .accessibilityIdentifier("tool-settings.reset-unreadable")
+          }
+        }
+      }
       // Nothing for an app declaring no tool settings, whose window stays as it was.
       let groups = SettingCheck.groups(model.toolSpecs)
       let open = SettingForm.expandedGroups(
@@ -52,6 +68,9 @@ struct SettingsView: View {
         ToolSettingsGroup(
           model: model, title: group.title, specs: group.specs,
           startsExpanded: open.contains(group.title))
+      }
+      if !model.tomlSwitchSpecs.isEmpty {
+        TomlSwitchesGroup(model: model)
       }
       if !model.secretSpecs.isEmpty {
         SecretsSettingsGroup(model: model)
@@ -65,6 +84,16 @@ struct SettingsView: View {
       if !isFocused { commitDays() }
     }
     .onDisappear(perform: commitDays)
+    .confirmationDialog(
+      "Reset tool settings?", isPresented: $confirmingReset, titleVisibility: .visible
+    ) {
+      Button("Reset Settings", role: .destructive) { model.resetToolSettings() }
+      Button("Cancel", role: .cancel) {}
+    } message: {
+      Text(
+        "The unreadable \(ToolSettingsFile.fileName) will be moved aside as a backup and "
+          + "replaced with empty defaults.")
+    }
   }
 
   /// Keep the field's text as the days when it is a whole number (clamped), then show the

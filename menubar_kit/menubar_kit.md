@@ -25,7 +25,7 @@ never a folder above the root. Every module takes an
 | `mk_layout` | `BASE_KEYS`, `OPTIONAL_KEYS`, `LayoutError`, `Paths`, `Layout`, `load_layout` |
 | `mk_libs` | `library_dirs`, `install` |
 | `mk_bundle` | `BundleOptions`, `DEFAULT_OPTIONS`, `HOMEBREW_RUNTIME_RESOURCE`, `ResourcesFor`, `build_bundle`, `run_build`, `info_plist`, `scratch_path`, `read_identity`, `validate_homebrew_runtime` |
-| `mk_agent` | `AppInstall`, `install_app`, `switch_on`, `uninstall_app`, `confirm_running`, `agent_plist` |
+| `mk_agent` | `AppInstall`, `PATH_VALUE`, `build_agent_path`, `install_app`, `switch_on`, `uninstall_app`, `confirm_running`, `agent_plist` |
 | `mk_retire` | `MAX_PLIST_BYTES`, `check_retired_names`, `retire_bundles` |
 | `mk_switch` | `EXIT_CANNOT`, `switch_agent`, `switch_own`, `report_unbuilt`, `report_failure` |
 | `mk_status` | `SIGNER_MISMATCH`, `process_judgment`, `check_switch`, `check_agent`, `check_app`; re-exports `status_report`'s `Reason`, `StatusReport`, `Row`, `off_report`, `report_json`, `format_lines` and its constants |
@@ -235,8 +235,8 @@ Pure types, tested to 100% region coverage by `swift_gate`:
 - `BarSpeech.describe(app:state:phrase:)` and `CountPhrase(singular:plural:)`: the bar
   label's spoken words. With a count, `<App>: <count> <phrase>`, where only a bare `1`
   takes the singular (`99+` is plural) and the dot never changes it; with none, by the dot:
-  `<App>: all clear`, `something needs a look`, `something cannot be judged`,
-  `something failed`, `something was found`, or `something is waiting`. Each tray passes its
+  `<App>: all clear`, `alert`, `status unknown`,
+  `failed`, `to triage`, or `waiting`. Each tray passes its
   own phrase.
   `BarSpeech.words(for:)` gives the dot's words alone, without the prefix, for a tray that
   speaks its own line first.
@@ -369,6 +369,12 @@ only draw (`[tool.swift_gate] exclude`):
   Dock icon appears and returns to `.accessory` on close, watches the file via `FileWatch` to
   auto-reload on atomic rewrites while preserving scroll position and checked CSS radio tabs,
   and shows a missing-page placeholder (`MenuWords.noPageYet`) until the file appears.
+- `StandaloneMenuWindowController` and `EnvironmentValues.inStandaloneWindow`: hosts any
+  tray's `MenuView` inside a regular, resizable `NSWindow` when the user reopens an
+  already-running menu-bar app from Spotlight or `~/Applications`. When `inStandaloneWindow`
+  is true, `menuBarWindow()` renders a scrollable standalone layout without top-anchored
+  popover frame fitting or overriding `closeMenu`, so every tray control stays reachable even
+  when the menu-bar icon is hidden.
 - `MenuActions`: `open(_:)` routes local `.html` and `.htm` files through `MenuActions.presenter`
   (defaulting to `PageWindowController.shared`) and non-HTML files through
   `MenuActions.externalOpener` (defaulting to `LiveHostSeams.openExternal`, which calls

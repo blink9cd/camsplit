@@ -466,6 +466,6 @@ def copy_regular_nofollow(src: Path, dest: Path) -> Path:
         raise
     with os.fdopen(src_fd, "rb") as reader, os.fdopen(dst_fd, "wb") as writer:
         if sys.platform != "win32":  # pragma: no branch - win32 has no fchmod on 3.11
-            os.fchmod(dst_fd, mode)
+            os.fchmod(dst_fd, mode)  # pragma: only-on posix
         shutil.copyfileobj(reader, writer)
     return dest

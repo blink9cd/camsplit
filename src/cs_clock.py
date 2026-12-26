@@ -25,8 +25,10 @@ import numpy as np
 
 import cs_bits
 import cs_bootstrap
+import cs_clock_fallback
 import cs_frames
 import cs_glyphs
+import cs_glyphs_verify
 import cs_locate
 import cs_proc
 from cs_errors import ProcessError, UsageError
@@ -111,7 +113,11 @@ def on_screen_flags(grays: Sequence[np.ndarray]) -> list[bool]:
     steady = share >= cs_locate.STEADY_MIN
     if not steady.any():
         steady = share >= cs_locate.RECUR_MIN
-    return [cs_glyphs.on_screen(s, steady) for s in packed]
+    if not steady.any():
+        steady = cs_clock_fallback.window_steady(packed, min_share=cs_locate.STEADY_MIN)
+    return [
+        cs_glyphs.on_screen(s, steady, max_lag=cs_glyphs.ALIGN_MAX_LAG) for s in packed
+    ]
 
 
 def _counted_strokes(
@@ -214,28 +220,6 @@ def _readings(
     )
 
 
-def _ocr_reads(
-    ocr: Ocr,
-    grays: Sequence[np.ndarray],
-    spans: Sequence[tuple[int, int]],
-    level: float,
-) -> list[tuple[str, ...]]:
-    """OCR of every line of each crop, read in one call, grouped back per crop.
-
-    Each line's picture is made as the OCR reads it, so the pictures (each three times
-    the crop's size) are never all held at once.
-    """
-    n = len(spans)
-    images = cs_bits.Lazy(
-        len(grays) * n,
-        lambda k: cs_bootstrap.ocr_image(
-            cs_glyphs.row_blend(grays[k // n]), spans[k % n], level
-        ),
-    )
-    texts = ocr(images)
-    return [tuple(texts[k * n : (k + 1) * n]) for k in range(len(grays))]
-
-
 @dataclass(frozen=True)
 class _Bootstrap:
     """What the OCR reads of the sampled on-screen crops give the reader.
@@ -269,7 +253,9 @@ def _bootstrap(
         crop_cells(m, lag, layout) for m, lag in zip(masks, layout.lags, strict=True)
     ]
     sample = cs_bootstrap.sample_indices(len(on))
-    reads = _ocr_reads(ocr, [grays[on[k]] for k in sample], layout.spans, level)
+    reads = cs_clock_fallback.ocr_reads(
+        ocr, [grays[on[k]] for k in sample], layout.spans, level
+    )
     order = tape_order(text for read in reads for text in read)
     kinds = cs_bootstrap.line_kinds(reads, len(layout.spans), order)
     labeled = cs_bootstrap.bootstrap_set(
@@ -299,20 +285,25 @@ def _train_and_decode(
     the retraining: the next round would see the same decode again.
     """
     found = boot.labeled
+    boot_model = cs_glyphs.train(found.cells, found.labels, found.positions)
+    missing = {ch for ch in found.labels if ch != cs_glyphs.BLANK} - set(
+        boot_model.labels
+    )
     pins = {
         (boot.sample[k], line): text
-        for (k, line), text in cs_bootstrap.pinned_lines(found).items()
+        for (k, line), text in cs_bootstrap.pinned_lines(found, missing).items()
     }
+    untrained = set(cs_bootstrap.untrained(found.labels)) | missing
     # Counts only: the characters themselves are a fragment of stamp text.
     log += [
-        f"untrained characters: {len(cs_bootstrap.untrained(found.labels))}",
+        f"untrained characters: {len(untrained)}",
         f"lines kept as tesseract read them: {len(pins)}",
     ]
-    model = cs_glyphs.train(found.cells, found.labels, found.positions)
+    model = boot_model
     decoded = _decode(boot, model, pins)
     rounds = 0
     while rounds < RETRAIN_ROUNDS:
-        better = _retrained(boot, times, decoded, model)
+        better = _retrained(boot, times, decoded, model, boot_model)
         if better is None:
             break
         model = better
@@ -344,18 +335,11 @@ def _retrained(
     times: Sequence[float],
     decoded: list[list[str | None]],
     model: cs_glyphs.GlyphModel,
+    boot_model: cs_glyphs.GlyphModel,
 ) -> cs_glyphs.GlyphModel | None:
-    """A model trained on the neighbor-confirmed lines, or None to keep `model`.
-
-    None when no line agrees, or when the new model lacks a template for a character
-    `model` has: too few confirmed lines hold it (cs_bootstrap.untrained), or none does,
-    and its lines would decode as a lookalike.
-    """
+    """A bootstrap-anchored model from neighbor-confirmed lines, or None to keep `model`."""
     again = cs_bootstrap.retrain_set(times, boot.cells, decoded, boot.kinds, boot.order)
-    if not again.labels:
-        return None
-    new = cs_glyphs.train(again.cells, again.labels, again.positions)
-    return None if set(model.labels) - set(new.labels) else new
+    return cs_glyphs_verify.retrain_anchored(boot.labeled, again, model, boot_model)
 
 
 def _kinds_text(kinds: Sequence[LineKind | None]) -> str:
@@ -372,7 +356,13 @@ def _blank(
 
 
 def _read_bootstrapped(
-    times: Sequence[float], boot: _Bootstrap, log: list[str]
+    times: Sequence[float],
+    grays: Sequence[np.ndarray],
+    layout: Layout,
+    level: float,
+    ocr: Ocr,
+    boot: _Bootstrap,
+    log: list[str],
 ) -> tuple[ClockReading, ...]:
     """The readings by templates, or by the OCR reads when too few labels train them."""
     log += [
@@ -386,6 +376,13 @@ def _read_bootstrapped(
         read = {boot.on[k]: r for k, r in zip(boot.sample, boot.reads, strict=True)}
         return _readings(times, read, boot.kinds, boot.order)
     decoded, order = _train_and_decode(boot, [times[i] for i in boot.on], log)
+    sampled = cs_clock_fallback.fill_unreadable(
+        decoded, boot.on, grays, layout.spans, level, boot.kinds, order, ocr,
+        skip=boot.sample,
+        existing_reads=dict(zip(boot.sample, boot.reads, strict=True)),
+    )  # fmt: skip
+    if sampled:
+        log.append(f"unreadable fallback reads: {sampled}")
     return _readings(times, dict(zip(boot.on, decoded, strict=True)), boot.kinds, order)
 
 
@@ -408,7 +405,7 @@ def read_crops(
     if layout is None:
         return _blank(times, log, "no text line in the stamp")
     boot = _bootstrap(on, grays, masks, layout, ocr, level)
-    readings = _read_bootstrapped(times, boot, log)
+    readings = _read_bootstrapped(times, grays, layout, level, ocr, boot, log)
     return readings, "\n".join(log)
 
 
@@ -423,8 +420,10 @@ def read_clock(
     tesseract = cs_proc.require_tool("tesseract")
     scratch.mkdir(parents=True, exist_ok=True)
     times, grays = _stream_crops(path, facts, box)
-    timeout = max(READ_TIMEOUT_MIN_S, facts.duration)
-    ocr = partial(_tesseract, tesseract, scratch, timeout)
+    timeout = cs_proc.cap_timeout(max(READ_TIMEOUT_MIN_S, facts.duration))
+    ocr = cs_clock_fallback.ScratchOcr(
+        scratch, lambda folder, images: _tesseract(tesseract, folder, timeout, images)
+    )
     readings, log = read_crops(times, grays, box.level, ocr)
     with open(scratch / LOG_NAME, "x", encoding="utf-8", newline="\n") as f:
         f.write(log + "\n")
@@ -435,9 +434,11 @@ def _stream_crops(
     path: Path, facts: ProbeFacts, box: StampBox
 ) -> tuple[list[float], list[np.ndarray]]:
     """The box at READ_FPS and source resolution, gray: each crop's t and picture."""
-    timeout = max(
-        cs_frames.MIN_STREAM_TIMEOUT_S,
-        facts.duration * cs_frames.STREAM_TIMEOUT_PER_SECOND,
+    timeout = cs_proc.cap_timeout(
+        max(
+            cs_frames.MIN_STREAM_TIMEOUT_S,
+            facts.duration * cs_frames.STREAM_TIMEOUT_PER_SECOND,
+        )
     )
     times: list[float] = []
     grays: list[np.ndarray] = []

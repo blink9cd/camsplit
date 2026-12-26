@@ -40,9 +40,11 @@ _SURROGATE = re.compile("[\ud800-\udfff]")
 _SPELLINGS_KEPT = 16
 # The `[name @ 0x...] ` context prefixes ffmpeg puts before a log line, one or more.
 _LOG_CONTEXT = re.compile(r"(?:\[[^\]]*\]\s*)+")
-# Path separators recognized in tool output: POSIX `/` always, plus `os.sep` on Windows.
+# Path separators recognized in tool output: POSIX `/` always, plus `os.sep` and its
+# JSON-escaped `\\` form on Windows.
 _SEPS = frozenset(("/", os.sep))
-_SEP_RE = "[" + "".join(re.escape(s) for s in sorted(_SEPS)) + "]"
+_SEP_ALTS = {"\\": (r"\\\\", r"\\", "/"), "/": ("/",)}[os.sep]
+_SEP_RE = "(?:" + "|".join(_SEP_ALTS) + ")"
 
 
 def _escape(found: re.Match[str]) -> str:
@@ -118,13 +120,19 @@ def error_text(exc: BaseException) -> str:
     return text
 
 
-def machine_folders() -> tuple[Path, Path]:
-    """The temporary folder and the home folder, which no shipped record may name.
+def machine_folders() -> tuple[Path, ...]:
+    """The temporary folder and the home folder (raw and resolved), which no record may name.
 
     Every scratch folder sits under the first, and the clips, the models and a program
-    installed per user commonly sit under the second.
+    installed per user commonly sit under the second. Including `.resolve()` covers
+    symlinked roots such as macOS `/var` -> `/private/var`.
     """
-    return Path(tempfile.gettempdir()), Path.home()
+    seen: list[Path] = []
+    for base in (Path(tempfile.gettempdir()), Path.home()):
+        for candidate in (base, base.resolve()):
+            if candidate not in seen:
+                seen.append(candidate)
+    return tuple(seen)
 
 
 def hide_machine(text: str, folders: Sequence[Path] = ()) -> str:
@@ -167,6 +175,7 @@ def _spellings(folders: Sequence[Path]) -> frozenset[str]:
             posix = folder.as_posix()
             if posix != raw:  # pragma: no cover - Windows spells paths with backslashes
                 named.append(posix)
+                named.append(raw.replace("\\", "\\\\"))
     return _spelled(tuple(named))
 
 

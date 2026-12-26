@@ -9,13 +9,16 @@ tape before anything is cut.
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import math
+import os
+import stat
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import get_args
+from typing import Final, get_args
 
 import cs_plan_check as chk
 from cs_clips import CLIP_FLAGS
@@ -37,6 +40,10 @@ SCHEMA_VERSION = 1
 HEAD_HASH_BYTES = 16 * 1024 * 1024
 # The read size while hashing, so a large head is never held in memory at once.
 _READ_CHUNK = 1024 * 1024
+#: Maximum plan.json byte size read from disk (16 MiB).
+MAX_PLAN_BYTES: Final = 16 * 1024 * 1024
+#: Chunk size for bounded file reads.
+_BOUNDED_CHUNK_BYTES: Final = 64 * 1024
 # Text to the Literal it names, so a checked lookup yields the Literal type itself.
 _KINDS: dict[str, BoundaryKind] = {k: k for k in get_args(BoundaryKind)}
 _CONFIDENCES: dict[str, Confidence] = {c: c for c in get_args(Confidence)}
@@ -231,11 +238,63 @@ def _clip_doc(clip: PlanClip) -> _Doc:
     }
 
 
-def load_plan(path: Path) -> Plan:
-    """Read and validate the plan at `path`; raise InputError naming any bad field."""
+def read_regular_bytes(path: Path, *, max_bytes: int) -> bytes:
+    """Read a regular, non-symlinked file at *path* up to *max_bytes* bytes.
+
+    Refuses symlinks, Windows reparse points, and non-regular files via ``lstat`` up
+    front, opens with ``O_NOFOLLOW`` and ``O_NONBLOCK`` where available, verifies the open
+    descriptor is a regular file via ``fstat`` (and matches ``lstat`` identity when
+    ``O_NOFOLLOW`` is absent), and refuses files larger than *max_bytes*.
+    """
+    linfo = os.lstat(path)
+    reparse = bool(
+        getattr(linfo, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+    if stat.S_ISLNK(linfo.st_mode) or reparse:
+        raise OSError(errno.ELOOP, "symbolic link not followed", str(path))
+    if not stat.S_ISREG(linfo.st_mode):
+        raise OSError(errno.EINVAL, "not a regular file", str(path))
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    flags = (
+        os.O_RDONLY
+        | no_follow
+        | getattr(os, "O_NONBLOCK", 0)
+        | getattr(os, "O_NOCTTY", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    fd = os.open(path, flags)
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise OSError(errno.EINVAL, "not a regular file", str(path))
+        if not no_follow and (
+            linfo.st_ino == 0
+            or info.st_ino == 0
+            or (linfo.st_dev, linfo.st_ino) != (info.st_dev, info.st_ino)
+        ):
+            raise OSError(errno.ELOOP, "file changed during open", str(path))
+        chunks: list[bytes] = []
+        remaining = max_bytes + 1
+        while remaining > 0:
+            chunk = os.read(fd, min(_BOUNDED_CHUNK_BYTES, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+    finally:
+        os.close(fd)
+    data = b"".join(chunks)
+    if len(data) > max_bytes:
+        raise ValueError(f"{path.name} exceeds {max_bytes} bytes")
+    return data
+
+
+def load_plan(path: Path) -> Plan:
+    """Read and validate the plan at `path` with O_NOFOLLOW and a byte cap."""
+    try:
+        text = read_regular_bytes(path, max_bytes=MAX_PLAN_BYTES).decode("utf-8")
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise InputError(f"cannot read plan {path}: {exc}") from exc
     return plan_from_text(text)
 

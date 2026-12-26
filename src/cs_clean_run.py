@@ -31,6 +31,7 @@ import cs_area
 import cs_clean
 import cs_compare
 import cs_compare_parts
+import cs_names
 import cs_probe
 import cs_proc
 from cs_clean import CleanSettings, Deinterlace
@@ -189,9 +190,16 @@ def _encode(
 
 def os_error_reason(exc: OSError) -> str:
     """An OSError as `<file name>: <what went wrong>`, the folder left out; else its words."""
-    if not isinstance(exc.filename, str) or exc.strerror is None:
-        return str(exc)
-    return f"{Path(exc.filename).name}: {exc.strerror}"
+    raw_name = exc.filename
+    if isinstance(raw_name, bytes):
+        name: str | None = raw_name.decode("utf-8", "surrogateescape")
+    elif isinstance(raw_name, str):
+        name = raw_name
+    else:
+        name = None
+    if name is None or exc.strerror is None:
+        return cs_names.error_text(exc)
+    return f"{Path(name).name}: {exc.strerror}"
 
 
 def _failed(job: _Job, clip: Path, seen: _Progress, message: str) -> ClipResult:

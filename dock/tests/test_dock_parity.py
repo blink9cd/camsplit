@@ -147,8 +147,7 @@ class CoverageTest(unittest.TestCase):
         for setting in settings():
             with self.subTest(setting=setting["key"]):
                 self.assertLessEqual(
-                    named_options(setting)
-                    - {cd_route.WORK_OPTION, cd_route.CLEAN_OPTION},
+                    named_options(setting) - cd_route.DOCK_OPTIONS,
                     known,
                 )
 
@@ -170,7 +169,7 @@ class CoverageTest(unittest.TestCase):
             {o for a in settable(parser) for o in a.option_strings}
             for parser in commands().values()
         )
-        self.assertEqual(split & categorize, set())
+        self.assertEqual((split & categorize) - cd_route.SHARED_FLAGS, set())
 
     def test_the_work_setting_names_work(self) -> None:
         [work] = [setting for setting in settings() if setting["key"] == "work"]
@@ -226,7 +225,12 @@ class DefaultsTest(unittest.TestCase):
                 pattern = re.compile(owner(option)["pattern"])
                 refused = REFUSED_TEXT[option]
                 with self.subTest(option=option):
-                    self.assertIsNotNone(pattern.fullmatch(str(action.default)))
+                    if action.type is Path and sys.platform == "win32":
+                        # camsplit.dock.json validates macOS POSIX paths ('/.+'), while
+                        # camsplit's parser default on Windows is a drive-letter path.
+                        self.assertTrue(action.default.is_absolute())
+                    else:
+                        self.assertIsNotNone(pattern.fullmatch(str(action.default)))
                     self.assertIsNone(pattern.fullmatch(refused))
                     if action.type is not Path:
                         assert callable(action.type)  # narrows: each rule is a callable

@@ -1,32 +1,18 @@
 """The `categorize` run: vote each clip's date, copy it into a dated or undated folder.
 
-It validates everything before any write: the clips folders and the inputs beside each
-plan, the work folder, the settings, and the programs and models (when the transcript's
-program or a model is not installed and the transcript was not required, the transcript
-is skipped and its reason recorded); and that the output is not inside an input folder;
-then it starts the scene caption's private server, unless the caption is off, and only
-then fingerprints every input, so a refused server refuses before the clips are read. It
-acts clip by clip, in tape order: the copy (or hard link) is published into a new
-`categorized/run-NN` folder, each clip's title lines, scene caption, and transcript are
-read, and the text record is published beside the copy; the server is stopped when the
-clips are done, on every way out. A clip fails alone, and the run goes on, when its copy
-or text record fails, no splits row names it, a read fails, or a read's scratch folder
-cannot be removed; in the last two cases its copy and text record are kept. It then
-confirms every input, records the run in `categorize.json` noting any input that
-changed, and raises for one that did; an error that stops the run early still has the
-inputs confirmed.
-
-Nothing is overwritten: every file is created exclusively. Each read gets a fresh, empty
-temporary folder outside the work area, removed on every way out of the read. The
-programs must be on PATH; the reads and the scene service are seams a test replaces.
-Placing one clip, its copy or link, its text record and its scratch folders, is
-`cs_categorize_place`'s.
+Validates everything before any write (clips folders, plan inputs, work folder, settings,
+tools/models, and output separation), starts the scene service unless off, and then
+fingerprints every input. Acts clip by clip in tape order, publishing each copy (or hard
+link) and six-line text record into a new `categorized/run-NN` folder; a single clip's
+failure does not stop the run. Stops the scene service on every exit, confirms all inputs
+against their fingerprints, writes `categorize.json`, and raises if any input changed.
+Nothing is overwritten; each read gets an isolated scratch folder.
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import date
@@ -35,6 +21,9 @@ from typing import Protocol
 
 import cs_area
 import cs_categorize_inputs
+import cs_categorize_names
+import cs_categorize_overrides
+import cs_categorize_resume
 import cs_clip_txt
 import cs_names
 import cs_plan
@@ -44,7 +33,7 @@ import cs_scratch
 import cs_titles
 import cs_transcribe
 import cs_vote
-from cs_categorize_place import copy_clip, in_scratch, link_clip, publish_text, taken
+from cs_categorize_place import in_scratch, place_clip, publish_text, taken
 from cs_categorize_record import ClipRecord, Settings, record_doc, tape_doc, tape_files
 from cs_categorize_tools import SceneJob, Tools, require_tools, scene_service
 from cs_categorize_types import (
@@ -78,6 +67,9 @@ class Request:
     splits: Path | None = None
     work: Path | None = None
     settings: Settings = field(default_factory=Settings)
+    resume: bool = False
+    use_latest_signals: bool = False
+    date_overrides: Path | None = None
 
 
 class TitleReader(Protocol):
@@ -87,7 +79,6 @@ class TitleReader(Protocol):
         self, source: ClipSource, *, ffmpeg: str, tesseract: str, scratch: Path
     ) -> TitleRead:
         """The title lines read from the clip's frames."""
-        ...
 
 
 class Transcriber(Protocol):
@@ -98,7 +89,6 @@ class Transcriber(Protocol):
         model: Path, vad_model: Path, language: str, scratch: Path,
     ) -> Transcript:  # fmt: skip
         """The clip's transcript."""
-        ...
 
 
 class Describer(Protocol):
@@ -109,7 +99,6 @@ class Describer(Protocol):
         hidden: Sequence[Path] = (),
     ) -> Scene:  # fmt: skip
         """The clip's scene caption, its reason naming no folder of `hidden`."""
-        ...
 
 
 class SceneOpener(Protocol):
@@ -117,7 +106,6 @@ class SceneOpener(Protocol):
 
     def __call__(self, settings: Settings) -> AbstractContextManager[SceneJob]:
         """The run's caption service, held open while the run's clips are read."""
-        ...
 
 
 @dataclass(frozen=True)
@@ -160,6 +148,9 @@ class _Job:
     seams: Seams
     report: Report
     tick: cs_progress.Announce
+    prior: Mapping[Path, cs_categorize_resume.PriorClip] = field(default_factory=dict)
+    prints: Mapping[Path, cs_area.InputPrint] = field(default_factory=dict)
+    overrides: Mapping[str, cs_categorize_overrides.DateOverride] = field(default_factory=dict)  # fmt: skip
 
 
 # --- validate -------------------------------------------------------------------------
@@ -180,7 +171,10 @@ def _load_tapes(request: Request) -> list[TapeInputs]:
     """Each clips folder's inputs; UsageError for two folders of one tape."""
     tapes = [
         cs_categorize_inputs.load_tape_inputs(
-            folder, plan=request.plan, splits=request.splits
+            folder,
+            plan=request.plan,
+            splits=request.splits,
+            use_latest_signals=request.use_latest_signals,
         )
         for folder in request.clips_dirs
     ]
@@ -294,15 +288,9 @@ def _transcribe(job: _Job, source: ClipSource) -> tuple[Transcript, str | None]:
 
 
 def _read_failures(
-    title: TitleRead,
-    scene: Scene,
-    transcript: Transcript,
-    cleanups: Sequence[str | None],
-) -> str | None:
-    """Why a clip's reads failed or left a scratch folder behind, or None.
-
-    No title or no speech is no failure.
-    """
+    title: TitleRead, scene: Scene, transcript: Transcript, cleanups: Sequence[str | None]
+) -> str | None:  # fmt: skip
+    """Why a clip's reads failed or left a scratch folder behind, or None."""
     reasons = []
     if title.status == "failed":
         reasons.append(f"title not read: {title.detail}")
@@ -325,22 +313,29 @@ def _sort_clip(
     transcript: Transcript | None = None
     reason: str | None = None
     try:
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        (link_clip if job.settings.link else copy_clip)(source.path, dest)
-        title, title_cleanup = _read_title(job, source)
-        scene, scene_cleanup = _describe(job, source)
-        transcript, speech_cleanup = _transcribe(job, source)
-        publish_text(
-            dest, cs_clip_txt.render(source, vote, placement, title, transcript, scene)
+        if not job.settings.clean_names:
+            place_clip(source.path, dest, link=job.settings.link)
+        reused = cs_categorize_resume.reuse_clip(job.prior, source, vote, placement)
+        if reused is not None:
+            title, scene, transcript, text = reused
+        else:
+            title, tc = _read_title(job, source)
+            scene, sc = _describe(job, source)
+            transcript, spc = _transcribe(job, source)
+            text = cs_clip_txt.render(source, vote, placement, title, transcript, scene)
+            reason = _read_failures(title, scene, transcript, (tc, sc, spc))
+        if job.settings.clean_names:
+            placement = cs_categorize_names.clean_placement(
+                source, vote, flags, scene, title
+            )
+            dest = job.run_dir.joinpath(*placement.relpath.parts)
+            place_clip(source.path, dest, link=job.settings.link)
+        txt = cs_categorize_names.sidecar_path(
+            job.run_dir, placement.relpath, separate_notes=job.settings.separate_notes
         )
-        # The copy and its text are kept: a failed read fails the clip, not its files.
-        cleanups = (title_cleanup, scene_cleanup, speech_cleanup)
-        reason = _read_failures(title, scene, transcript, cleanups)
+        publish_text(dest, text, txt_path=txt)
     except (CamsplitError, OSError) as exc:
-        # The error names the clip and its copy in full; each keeps only its path
-        # within its folder, as a failed read's reason does.
-        text = cs_names.error_text(exc)
-        reason = cs_names.hide_machine(text, _hidden(job, source))
+        reason = cs_names.hide_machine(cs_names.error_text(exc), _hidden(job, source))
     return ClipRecord(
         source.path, source, placement.relpath, vote, flags, title, transcript, reason,
         scene,
@@ -358,18 +353,21 @@ def _sort_tape(job: _Job, tape: TapeInputs, this_year: int) -> list[ClipRecord]:
     Each record is handed to the job's report as soon as its clip is done, and the
     job's tick is called before each clip, an unmatched one too.
     """
-    votes = [cs_vote.vote(tape.readings, c.start, c.end) for c in tape.clips]
+    raw_votes = [cs_vote.vote(tape.readings, c.start, c.end, this_year=this_year) for c in tape.clips]  # fmt: skip
+    votes = cs_categorize_overrides.apply_vote_overrides(tape.clips, raw_votes, job.overrides)  # fmt: skip
     records: list[ClipRecord] = []
     for i, clip in enumerate(tape.clips):
         job.tick()
-        flags = cs_vote.flags_for(
+        flags = cs_categorize_overrides.flags_for_clip(
             votes, i, min_confidence=job.settings.min_confidence, this_year=this_year
         )
         records.append(_sort_clip(job, clip, votes[i], flags))
+        cs_categorize_resume.append_clip(job.run_dir, records[-1], source_print=job.prints.get(clip.path))  # fmt: skip
         job.report(records[-1])
     for path in tape.unmatched:
         job.tick()
         records.append(_unmatched(path))
+        cs_categorize_resume.append_clip(job.run_dir, records[-1])
         job.report(records[-1])
     return records
 
@@ -377,12 +375,19 @@ def _sort_tape(job: _Job, tape: TapeInputs, this_year: int) -> list[ClipRecord]:
 # --- the run --------------------------------------------------------------------------
 
 
-def _validate(request: Request) -> tuple[list[TapeInputs], Path, Tools]:
+def _validate(
+    request: Request,
+) -> tuple[list[TapeInputs], Path, Tools, dict[str, cs_categorize_overrides.DateOverride]]:  # fmt: skip
     """Every check before any write and before the scene service starts.
 
-    Returns the tapes, the work folder, and the programs.
+    Returns the tapes, the work folder, the programs, and any loaded date overrides.
     """
     _check_settings(request)
+    overrides = (
+        cs_categorize_overrides.load_overrides(request.date_overrides)
+        if request.date_overrides is not None
+        else {}
+    )
     for folder in request.clips_dirs:
         cs_categorize_inputs.clip_files(folder)
     tapes = _load_tapes(request)
@@ -397,7 +402,7 @@ def _validate(request: Request) -> tuple[list[TapeInputs], Path, Tools]:
     cs_area.check_output_allowed(work / CATEGORIZED_DIR, [*files, *protected])
     if request.settings.link:
         _refuse_link_across_volumes(work, tapes)
-    return tapes, work, tools
+    return tapes, work, tools, overrides
 
 
 def _fingerprints(tapes: Sequence[TapeInputs]) -> dict[Path, cs_area.InputPrint]:
@@ -458,14 +463,10 @@ def _write_record(
 
 
 def categorize(
-    request: Request,
-    *,
-    tool_version: str,
-    this_year: int | None = None,
-    seams: Seams = Seams(),
-    report: Report = _ignore,
+    request: Request, *, tool_version: str, this_year: int | None = None,
+    seams: Seams = Seams(), report: Report = _ignore,
     on_clip: cs_progress.OnClip | None = None,
-) -> Outcome:
+) -> Outcome:  # fmt: skip
     """Sort every clip of `request` into a new run folder; return it and each clip's record.
 
     Raises before any write for a usage error, a missing program or model, or one
@@ -476,7 +477,7 @@ def categorize(
     `this_year` is the latest plausible year, by default this one. `on_clip` hears each
     clip's number, counted across tapes, and the run's total, before the clip starts.
     """
-    tapes, work, tools = _validate(request)
+    tapes, work, tools, overrides = _validate(request)
     total = sum(len(t.clips) + len(t.unmatched) for t in tapes)
     tick = cs_progress.clip_counter(on_clip, total)
     year = date.today().year if this_year is None else this_year
@@ -485,11 +486,14 @@ def categorize(
     # written, so a server that cannot be stopped never costs the run its record.
     with seams.open_scene(request.settings) as scene:
         prints = _fingerprints(tapes)
+        prior = cs_categorize_resume.load_reusable(work / CATEGORIZED_DIR, request.settings, source_prints=prints, transcript_ready=tools.transcript_skip is None, scene_ready=scene.skip is None) if request.resume else {}  # fmt: skip
         run_dir = cs_area.new_run_dir(work / CATEGORIZED_DIR)
-        job = _Job(run_dir, request.settings, tools, scene, seams, report, tick)
+        cs_categorize_resume.append_meta(run_dir, request.settings)
+        job = _Job(run_dir, request.settings, tools, scene, seams, report, tick, prior, prints, overrides)  # fmt: skip
         records = _act(job, tapes, year, prints)
         changed = _changed_inputs(prints)
         inputs = [tape_doc(tape, prints, changed) for tape in tapes]
         doc = record_doc(tool_version, request.settings, year, inputs, records)
         _write_record(run_dir / RECORD_NAME, doc, changed)
+        cs_categorize_resume.clear_progress(run_dir)
     return Outcome(run_dir, tuple(records))

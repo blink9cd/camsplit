@@ -90,6 +90,56 @@ private func secretSettings(
 }
 
 @MainActor
+@Test func openSecretSheetRecoversFromLoosePermissionsAndLeafSymlinks() async throws {
+  let scratch = try LiveScratch()
+  let panels = FakePanels()
+  let settings = try secretSettings()
+  let (bridge, received) = liveBridge(
+    settings, scratch: scratch, panels: panels, secretsHome: scratch.folder)
+
+  // Save a token, loosen its permissions, then tighten via the sheet's Fix Permissions action.
+  panels.secretResult = .save("initial-secret")
+  bridge.handle(message("p-1", "open-secret-sheet", ["id": "tmdb-token"]))
+  let filePath = scratch.folder.appendingPathComponent(".config/example/tmdb.env").path
+  #expect(chmod(filePath, 0o644) == 0)
+  panels.secretResult = .fixPermissions
+  bridge.handle(message("p-2", "open-secret-sheet", ["id": "tmdb-token"]))
+  #expect(panels.askedSecrets.last?.modeOK == false)
+  #expect(panels.askedSecrets.last?.symlinked == false)
+  let tightened = bodyOf(received.reply("p-2"))
+  #expect(tightened["configured"] as? Bool == true)
+  #expect(tightened["mode_ok"] as? Bool == true)
+
+  // Replace file with a leaf symlink; sheet opens in symlink recovery mode.
+  let victim = scratch.folder.appendingPathComponent("victim.txt")
+  try Data("keep\n".utf8).write(to: victim)
+  try FileManager.default.removeItem(atPath: filePath)
+  try FileManager.default.createSymbolicLink(
+    at: URL(filePath: filePath), withDestinationURL: victim)
+  panels.secretResult = .save("replacement-secret")
+  bridge.handle(message("p-3", "open-secret-sheet", ["id": "tmdb-token"]))
+  #expect(panels.askedSecrets.last?.symlinked == true)
+  let replaced = bodyOf(received.reply("p-3"))
+  #expect(replaced["configured"] as? Bool == true)
+  #expect(replaced["mode_ok"] as? Bool == true)
+  #expect(try String(contentsOf: victim, encoding: .utf8) == "keep\n")
+  for text in received.texts {
+    #expect(!text.contains("replacement-secret"))
+  }
+
+  // Leaf symlink can also be removed directly from the sheet.
+  try FileManager.default.removeItem(atPath: filePath)
+  try FileManager.default.createSymbolicLink(
+    at: URL(filePath: filePath), withDestinationURL: victim)
+  panels.secretResult = .removeSymlink
+  bridge.handle(message("p-4", "open-secret-sheet", ["id": "tmdb-token"]))
+  let unlinked = bodyOf(received.reply("p-4"))
+  #expect(unlinked["configured"] as? Bool == false)
+  #expect(unlinked["mode_ok"] as? Bool == false)
+  #expect(try String(contentsOf: victim, encoding: .utf8) == "keep\n")
+}
+
+@MainActor
 @Test func doctorMenuItemShownOnlyWhenDoctorActionDeclared() throws {
   let withoutDoctor = MenuBuilder(
     appName: "Example Page", items: [], doctorAction: nil,

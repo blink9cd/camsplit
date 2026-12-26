@@ -9,89 +9,52 @@ never sees a half-written file and no link target outside the run folder is touc
 from __future__ import annotations
 
 import base64
-import errno
 import json
 import math
 import os
 import re
-import stat
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Final
 
 import cs_clips
 import cs_cut
 import cs_days
+import cs_decide
 import cs_plan
 import cs_report
+import cs_review_edits
 from cs_errors import InputError, UsageError
 from cs_plan import Plan, PlanClip
-from cs_types import Boundary, Rejected
+from cs_types import Boundary
 
 #: Maximum thumbnail byte size read into a data URI for the review page (4 MiB).
 MAX_THUMB_BYTES: Final = 4 * 1024 * 1024
 #: Maximum plan.json byte size read from disk (16 MiB).
-MAX_PLAN_BYTES: Final = 16 * 1024 * 1024
-#: Chunk size for bounded file reads.
-_READ_CHUNK_BYTES: Final = 64 * 1024
+MAX_PLAN_BYTES: Final = cs_plan.MAX_PLAN_BYTES
 #: Default short-clip threshold (seconds) when plan.settings omits ``short_clip``.
 DEFAULT_SHORT_CLIP_S: Final = 2.0
+#: Default edge-trim cap (seconds) when plan.settings omits ``edge_cap``.
+DEFAULT_EDGE_CAP_S: Final = cs_decide.DecideConfig.edge_cap_s
 #: Reason prefix attached when a boundary is toggled off to rejected.
-TOGGLED_OFF_PREFIX: Final = "toggled off: "
+TOGGLED_OFF_PREFIX: Final = cs_review_edits.TOGGLED_OFF_PREFIX
 #: Reason prefix attached when a rejected candidate is promoted to a boundary.
-PROMOTED_PREFIX: Final = "promoted: "
+PROMOTED_PREFIX: Final = cs_review_edits.PROMOTED_PREFIX
 #: Matches a clips folder name created by ``cs_cut`` (``clips`` or ``clips-2``).
 _CLIPS_DIR_RE: Final = re.compile(rf"^{re.escape(cs_cut.CLIPS_STEM)}(?:-\d+)?$")
 
-
-def read_regular_bytes(path: Path, *, max_bytes: int) -> bytes:
-    """Read a regular, non-symlinked file at *path* up to *max_bytes* bytes.
-
-    Opens with ``O_NOFOLLOW`` and ``O_NONBLOCK`` where available, verifies the open
-    descriptor is a regular file via ``fstat``, and refuses files larger than *max_bytes*.
-    """
-    flags = (
-        os.O_RDONLY
-        | getattr(os, "O_NOFOLLOW", 0)
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_NOCTTY", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
-    fd = os.open(path, flags)
-    try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise OSError(errno.EINVAL, "not a regular file", str(path))
-        chunks: list[bytes] = []
-        remaining = max_bytes + 1
-        while remaining > 0:
-            chunk = os.read(fd, min(_READ_CHUNK_BYTES, remaining))
-            if not chunk:
-                break
-            chunks.append(chunk)
-            remaining -= len(chunk)
-    finally:
-        os.close(fd)
-    data = b"".join(chunks)
-    if len(data) > max_bytes:
-        raise ValueError(f"{path.name} exceeds {max_bytes} bytes")
-    return data
+read_regular_bytes = cs_plan.read_regular_bytes
 
 
 def load_plan_safe(plan_path: Path) -> Plan:
     """Read and validate *plan_path* using ``O_NOFOLLOW`` and a byte cap."""
-    try:
-        raw = read_regular_bytes(plan_path, max_bytes=MAX_PLAN_BYTES)
-        text = raw.decode("utf-8")
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        raise InputError(f"cannot read plan {plan_path}: {exc}") from exc
-    return cs_plan.plan_from_text(text)
+    return cs_plan.load_plan(plan_path)
 
 
-def _short_clip_threshold(plan: Plan) -> float:
-    """Short-clip threshold from *plan*'s settings, falling back to DEFAULT_SHORT_CLIP_S."""
-    raw = plan.settings.get("short_clip")
+def _setting_seconds(plan: Plan, key: str, default: float) -> float:
+    """Finite non-negative number from ``plan.settings[key]``, falling back to *default*."""
+    raw = plan.settings.get(key)
     if (
         isinstance(raw, (int, float))
         and not isinstance(raw, bool)
@@ -99,7 +62,7 @@ def _short_clip_threshold(plan: Plan) -> float:
         and raw >= 0
     ):
         return float(raw)
-    return DEFAULT_SHORT_CLIP_S
+    return default
 
 
 def _clip_metadata(
@@ -144,6 +107,28 @@ def _merge_clamped_gaps(
     return merged
 
 
+def _is_dropped_span(plan: Plan, lo: float, hi: float) -> bool:
+    """True when ``[lo, hi]`` holds one prior dropped span within the edge-trim cap."""
+    if not plan.dropped:
+        return False
+    if any(
+        min(hi, _round_time(c.end)) > max(lo, _round_time(c.start)) for c in plan.clips
+    ):
+        return False
+    edge_cap = _setting_seconds(plan, "edge_cap", DEFAULT_EDGE_CAP_S)
+    matches = [
+        (_round_time(d.start), _round_time(d.end))
+        for d in plan.dropped
+        if lo <= _round_time(d.start)
+        and _round_time(d.end) <= hi
+        and _round_time(d.end) > _round_time(d.start)
+    ]
+    if len(matches) != 1:
+        return False
+    d_start, d_end = matches[0]
+    return (d_start - lo) <= edge_cap and (hi - d_end) <= edge_cap
+
+
 def rebuild_clips_from_boundaries(
     plan: Plan, boundaries: Sequence[Boundary]
 ) -> tuple[PlanClip, ...]:
@@ -162,75 +147,24 @@ def rebuild_clips_from_boundaries(
             raw_gaps.append((boundary.start, boundary.end))
         else:
             points.append(boundary.start)
+    # Honor point/promoted boundaries that fall outside the existing clips' span.
+    if any(0.0 <= p < content_start for p in points):
+        content_start = 0.0
+    if any(content_end < p <= duration for p in points):
+        content_end = duration
     gaps = _merge_clamped_gaps(raw_gaps, content_start, content_end)
     spans = cs_clips.content_spans((content_start, content_end), gaps, points)
-    short_s = _short_clip_threshold(plan)
+    short_s = _setting_seconds(plan, "short_clip", DEFAULT_SHORT_CLIP_S)
     rebuilt: list[PlanClip] = []
     for start, end in spans:
         lo = _round_time(max(0.0, start))
         hi = _round_time(min(duration, end))
-        if hi <= lo:
+        if hi <= lo or _is_dropped_span(plan, lo, hi):
             continue
         flags = (cs_clips.SHORT_FLAG,) if (hi - lo) < short_s else ()
         head, tail, stamp = _clip_metadata(plan.clips, lo, hi)
         rebuilt.append(PlanClip(len(rebuilt) + 1, lo, hi, flags, stamp, head, tail))
     return tuple(rebuilt)
-
-
-def _validate_indices(indices: Sequence[int], limit: int, label: str) -> set[int]:
-    """Return validated unique indices in ``[0, limit)``; raise InputError otherwise."""
-    seen: set[int] = set()
-    for idx in indices:
-        if idx < 0 or idx >= limit:
-            bounds = "no items available" if limit == 0 else f"0..{limit - 1}"
-            raise InputError(f"{label} index {idx} out of range ({bounds})")
-        seen.add(idx)
-    return seen
-
-
-def _plan_edit_items(
-    plan: Plan,
-    *,
-    delete_indices: Sequence[int] = (),
-    toggle_indices: Sequence[int] = (),
-    promote_indices: Sequence[int] = (),
-) -> tuple[list[tuple[Boundary, str]], list[tuple[Rejected, str]]]:
-    """Compute sorted ``(Boundary, old_stem)`` and ``(Rejected, old_stem)`` lists."""
-    deleted = _validate_indices(delete_indices, len(plan.boundaries), "delete")
-    toggled = _validate_indices(toggle_indices, len(plan.boundaries), "toggle")
-    promoted = _validate_indices(promote_indices, len(plan.rejected), "promote")
-    if deleted & toggled:
-        raise InputError("cannot both delete and toggle the same boundary index")
-
-    new_boundaries: list[tuple[Boundary, str]] = []
-    new_rejected: list[tuple[Rejected, str]] = []
-
-    for i, boundary in enumerate(plan.boundaries):
-        old_stem = f"b{i + 1:02d}"
-        if i in deleted:
-            continue
-        if i in toggled:
-            midpoint = _round_time((boundary.start + boundary.end) / 2.0)
-            reason = f"{TOGGLED_OFF_PREFIX}{boundary.reason}"
-            new_rejected.append((Rejected(midpoint, reason), old_stem))
-            continue
-        new_boundaries.append((boundary, old_stem))
-
-    for i, candidate in enumerate(plan.rejected):
-        old_stem = f"r{i + 1:02d}"
-        if i in promoted:
-            reason = candidate.reason.removeprefix(TOGGLED_OFF_PREFIX)
-            if not reason.startswith(PROMOTED_PREFIX):
-                reason = f"{PROMOTED_PREFIX}{reason}"
-            new_boundaries.append(
-                (Boundary(candidate.t, candidate.t, "cut", "medium", reason), old_stem)
-            )
-            continue
-        new_rejected.append((candidate, old_stem))
-
-    new_boundaries.sort(key=lambda item: (item[0].start, item[0].end))
-    new_rejected.sort(key=lambda item: item[0].t)
-    return new_boundaries, new_rejected
 
 
 def apply_boundary_edits(
@@ -239,17 +173,23 @@ def apply_boundary_edits(
     delete_indices: Sequence[int] = (),
     toggle_indices: Sequence[int] = (),
     promote_indices: Sequence[int] = (),
+    add_cuts: Sequence[float] = (),
+    boundary_edits: Sequence[Mapping[str, object]] = (),
+    clip_trims: Sequence[Mapping[str, object]] = (),
 ) -> Plan:
-    """Return a new Plan with boundary deletions, toggles, and promotions applied."""
-    new_boundaries, new_rejected = _plan_edit_items(
+    """Return a new Plan with boundary edits, manual cuts, and clip trims applied."""
+    new_boundaries, new_rejected = cs_review_edits.plan_edit_items(
         plan,
         delete_indices=delete_indices,
         toggle_indices=toggle_indices,
         promote_indices=promote_indices,
+        add_cuts=add_cuts,
+        boundary_edits=boundary_edits,
     )
     sorted_boundaries = tuple(b for b, _stem in new_boundaries)
     sorted_rejected = tuple(r for r, _stem in new_rejected)
     clips = rebuild_clips_from_boundaries(plan, sorted_boundaries)
+    clips = cs_review_edits.apply_clip_trims(clips, clip_trims)
     return Plan(
         tape=plan.tape,
         slug=plan.slug,
@@ -280,6 +220,22 @@ def _atomic_write_bytes(target: Path, payload: bytes, *, prefix: str) -> None:
         raise
 
 
+def _restore_thumbs(
+    thumbs_dir: Path, written: Sequence[str], backups: dict[str, bytes | None]
+) -> None:
+    """Best-effort rollback of thumbnails written before an error occurred."""
+    for name in reversed(written):
+        target = thumbs_dir / name
+        previous = backups[name]
+        try:
+            if previous is None:
+                target.unlink(missing_ok=True)
+            else:
+                _atomic_write_bytes(target, previous, prefix=".thumb-rollback-")
+        except OSError:  # pragma: no cover - best-effort rollback after disk failure
+            continue
+
+
 def remap_thumbnails_atomic(
     run_dir: Path,
     old_plan: Plan,
@@ -288,22 +244,27 @@ def remap_thumbnails_atomic(
     delete_indices: Sequence[int] = (),
     toggle_indices: Sequence[int] = (),
     promote_indices: Sequence[int] = (),
+    add_cuts: Sequence[float] = (),
+    boundary_edits: Sequence[Mapping[str, object]] = (),
 ) -> None:
     """Atomically remap positional ``bNN`` / ``rNN`` thumbnail files to match *new_plan*."""
     thumbs_dir = run_dir / cs_report.THUMBS_DIR
     if not thumbs_dir.is_dir() or thumbs_dir.is_symlink():
         return
-    new_boundaries, new_rejected = _plan_edit_items(
+    new_boundaries, new_rejected = cs_review_edits.plan_edit_items(
         old_plan,
         delete_indices=delete_indices,
         toggle_indices=toggle_indices,
         promote_indices=promote_indices,
+        add_cuts=add_cuts,
+        boundary_edits=boundary_edits,
     )
     # Read all source bytes into memory first so swaps/shifts never clobber an unread source.
     desired: dict[str, bytes] = {}
     pairs: list[tuple[str, str]] = [
         (f"b{idx:02d}", old_stem)
         for idx, (_b, old_stem) in enumerate(new_boundaries, start=1)
+        if old_stem
     ] + [
         (f"r{idx:02d}", old_stem)
         for idx, (_r, old_stem) in enumerate(new_rejected, start=1)
@@ -317,8 +278,26 @@ def remap_thumbnails_atomic(
                 )
             except (OSError, ValueError):
                 continue
-    for filename, payload in desired.items():
-        _atomic_write_bytes(thumbs_dir / filename, payload, prefix=".thumb-")
+    # Fail before any write if a destination thumbnail is a symlink; snapshot originals for rollback.
+    backups: dict[str, bytes | None] = {}
+    for filename in desired:
+        target = thumbs_dir / filename
+        if target.is_symlink():
+            raise UsageError(f"{target} is a symlink; refusing to overwrite")
+        try:
+            backups[filename] = read_regular_bytes(target, max_bytes=MAX_THUMB_BYTES)
+        except FileNotFoundError:
+            backups[filename] = None
+        except ValueError as exc:
+            raise UsageError(f"{target}: {exc}") from exc
+    written: list[str] = []
+    try:
+        for filename, payload in desired.items():
+            _atomic_write_bytes(thumbs_dir / filename, payload, prefix=".thumb-")
+            written.append(filename)
+    except BaseException:
+        _restore_thumbs(thumbs_dir, written, backups)
+        raise
     # Remove any old positional boundary/rejected thumbnails no longer referenced.
     old_names = {
         f"b{i:02d}_{side}.jpg"
@@ -426,6 +405,8 @@ def load_review_state(run_dir: Path) -> dict[str, object]:
             "start_clock": cs_report.clock(d.start),
             "end_clock": cs_report.clock(d.end),
             "reason": d.reason,
+            "thumb_start": _read_thumb_data_uri(run_dir, f"d{i + 1:02d}_start"),
+            "thumb_end": _read_thumb_data_uri(run_dir, f"d{i + 1:02d}_end"),
         }
         for i, d in enumerate(plan.dropped)
     ]

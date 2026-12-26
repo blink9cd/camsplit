@@ -31,12 +31,15 @@ public struct TracksSpec: Decodable, Sendable, Equatable {
   public let changesField: String?
   /// The path, from the record's top, of the list of strings about the run as a whole.
   public let runNotesField: String?
+  /// The path, from the record's top, of the list of whole-step error strings.
+  public let runErrorsField: String?
 
   enum CodingKeys: String, CodingKey {
     case schema, list, name, outcome, unreached, details, outcomes, overrides, reasons, notes
     case lookIfNonempty = "look_if_nonempty"
     case changesField = "changes"
     case runNotesField = "run_notes"
+    case runErrorsField = "run_errors"
   }
 
   /// The `schema` object: `field` and `equals`.
@@ -63,6 +66,7 @@ public struct TracksSpec: Decodable, Sendable, Equatable {
     notes = try keyed.decodeIfPresent([String: String].self, forKey: .notes) ?? [:]
     changesField = try keyed.decodeIfPresent(String.self, forKey: .changesField)
     runNotesField = try keyed.decodeIfPresent(String.self, forKey: .runNotesField)
+    runErrorsField = try keyed.decodeIfPresent(String.self, forKey: .runErrorsField)
   }
 }
 

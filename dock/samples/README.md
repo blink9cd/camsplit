@@ -42,7 +42,24 @@ record: demo/dock/run-01/
 
 `show` reveals `$AREA/work/categorized/run-01/by_year` in Finder (the run folder itself
 when no clip was dated) and prints `shown 1`;
-`report` opens `$AREA/work/demo/run-01/report.html` and prints `opened 1`. A run with no
+`report` opens `$AREA/work/demo/run-01/report.html` and prints `opened 1`. To open the
+interactive boundary review page in the default browser on a local loopback server
+(press Ctrl-C or close the tab to stop it, printing `reviewed 1`):
+
+```bash
+"$PY" dock/dock.py review --item "$AREA/inputs/demo.mp4" --work "$AREA/work"
+```
+
+Run `doctor` (which takes no `--item` and checks packages, core binaries, optional models,
+and the work folder when `--work` is passed):
+
+```bash
+"$PY" dock/dock.py doctor --work "$AREA/work"
+```
+
+It prints one `[OK]`/`[WARN]`/`[FAIL]` line per check, closes with
+`doctor: <ok> ok · <warn> warn · <fail> fail` and a schema-1 `dock-record:` JSON line,
+and exits 0 when every required check passes (or 1 when one fails). A run with no
 work folder runs nothing:
 
 ```bash

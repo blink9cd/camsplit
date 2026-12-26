@@ -272,3 +272,84 @@ extension Result {
   #expect(decoded.running?.recordBase == nil)
   #expect(decoded.history[0].recordBase == nil)
 }
+
+@Test func actionPickFileAndGroupDecodeAndDefaultToNil() throws {
+  let withKeys = """
+    {"name": "choose", "label": "Choose cover", "confirm": null, "offer_when": null,
+     "pick_file": {"extensions": ["jpg", "png"], "prompt": "Choose cover image"},
+     "group": "Library", "group_symbol": "books.vertical"}
+    """
+  let action = try JSONDecoder().decode(ActionInfo.self, from: json(withKeys))
+  #expect(
+    action.pickFile == FilePickSpec(extensions: ["jpg", "png"], prompt: "Choose cover image"))
+  #expect(action.group == "Library")
+  #expect(action.groupSymbol == "books.vertical")
+
+  let bare = """
+    {"name": "run", "label": "Run", "confirm": null, "offer_when": null}
+    """
+  let plain = try JSONDecoder().decode(ActionInfo.self, from: json(bare))
+  #expect(plain.pickFile == nil)
+  #expect(plain.group == nil)
+  #expect(plain.groupSymbol == nil)
+
+  let tracksWithErrors = """
+    {"schema": {"field": "s", "equals": 1}, "list": "t", "name": "n", "outcome": "o",
+     "unreached": "u", "details": [], "look_if_nonempty": [], "outcomes": {},
+     "run_errors": "step_errors"}
+    """
+  let decodedTracks = try JSONDecoder().decode(TracksSpec.self, from: json(tracksWithErrors))
+  #expect(decodedTracks.runErrorsField == "step_errors")
+  #expect(try tracksFixture().runErrorsField == nil)
+}
+
+@Test func offerWithoutRecordDecodesAndDefaultsFalse() throws {
+  let enabled = """
+    {"name": "choose", "label": "Choose", "confirm": null, "offer_when": null,
+     "offer_without_record": true}
+    """
+  #expect(try JSONDecoder().decode(ActionInfo.self, from: json(enabled)).offerWithoutRecord)
+
+  let disabled = """
+    {"name": "undo", "label": "Undo", "confirm": null, "offer_when": null,
+     "offer_without_record": false}
+    """
+  #expect(!(try JSONDecoder().decode(ActionInfo.self, from: json(disabled)).offerWithoutRecord))
+
+  let nulled = """
+    {"name": "undo", "label": "Undo", "confirm": null, "offer_when": null,
+     "offer_without_record": null}
+    """
+  #expect(!(try JSONDecoder().decode(ActionInfo.self, from: json(nulled)).offerWithoutRecord))
+
+  let absent = """
+    {"name": "undo", "label": "Undo", "confirm": null, "offer_when": null}
+    """
+  #expect(!(try JSONDecoder().decode(ActionInfo.self, from: json(absent)).offerWithoutRecord))
+}
+
+@Test func filePickSpecInItemDecodesAndDefaultsFalse() throws {
+  let inItem = """
+    {"extensions": ["mp3"], "prompt": "Choose track", "in_item": true}
+    """
+  let decodedTrue = try JSONDecoder().decode(FilePickSpec.self, from: json(inItem))
+  #expect(decodedTrue == FilePickSpec(extensions: ["mp3"], prompt: "Choose track", inItem: true))
+  #expect(decodedTrue.inItem)
+
+  let explicitFalse = """
+    {"extensions": ["mp3"], "prompt": "Choose track", "in_item": false}
+    """
+  #expect(!(try JSONDecoder().decode(FilePickSpec.self, from: json(explicitFalse)).inItem))
+
+  let nulled = """
+    {"extensions": ["mp3"], "prompt": "Choose track", "in_item": null}
+    """
+  #expect(!(try JSONDecoder().decode(FilePickSpec.self, from: json(nulled)).inItem))
+
+  let omitted = """
+    {"extensions": ["jpg", "png"], "prompt": "Choose cover"}
+    """
+  let decodedDefault = try JSONDecoder().decode(FilePickSpec.self, from: json(omitted))
+  #expect(decodedDefault == FilePickSpec(extensions: ["jpg", "png"], prompt: "Choose cover"))
+  #expect(!decodedDefault.inItem)
+}

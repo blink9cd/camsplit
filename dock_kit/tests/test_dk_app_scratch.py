@@ -68,6 +68,7 @@ class ScratchInstallCase(unittest.TestCase):
         return self.kit.state / dk_app_scratch.SCRATCH_DIRNAME
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class BuildScratchTest(ScratchInstallCase):
     """The build runs in a private folder under the temporary root, gone afterward."""
 
@@ -100,6 +101,7 @@ class BuildScratchTest(ScratchInstallCase):
         self.assertFalse(os.path.lexists(self.old_cache()))
 
 
+@unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
 class OldCacheInstallTest(ScratchInstallCase):
     """Install removes the cache earlier installs kept in the state folder."""
 
@@ -148,6 +150,14 @@ class RemoveOldCacheTest(unittest.TestCase):
         self.assertFalse(os.path.lexists(self.cache))
         self.assertIn(_REMOVED_LINE, self.err.getvalue())
 
+    def test_a_link_is_unlinked_without_following(self) -> None:
+        target = _temporary_folder(self)
+        (target / "keep").write_text("x", encoding="utf-8", newline="\n")
+        os.symlink(target, self.cache, target_is_directory=True)
+        self.assertTrue(dk_app_scratch.remove_old_cache(self.state, self.err))
+        self.assertFalse(os.path.lexists(self.cache))
+        self.assertTrue((target / "keep").is_file())
+
     def test_a_folder_that_will_not_go_is_a_warning(self) -> None:
         self.cache.mkdir()
         failing = mock.patch.object(shutil, "rmtree", side_effect=PermissionError)
@@ -167,6 +177,9 @@ class BuildScratchFolderTest(unittest.TestCase):
         self.root = _temporary_folder(self)
         self.err = io.StringIO()
 
+    @unittest.skipIf(
+        sys.platform == "win32", "POSIX mode bits are not meaningful on NTFS"
+    )
     def test_it_is_private_while_open(self) -> None:
         with dk_app_scratch.build_scratch(
             "local.invented", self.root, err=self.err

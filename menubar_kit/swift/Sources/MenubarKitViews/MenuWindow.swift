@@ -17,12 +17,25 @@ private struct CloseMenuKey: EnvironmentKey {
   static let defaultValue: @MainActor @Sendable () -> Void = {}
 }
 
+/// The environment key behind `inStandaloneWindow`.
+private struct InStandaloneWindowKey: EnvironmentKey {
+  static let defaultValue = false
+}
+
 extension EnvironmentValues {
   /// Close the menu the view is drawn in. `menuBarWindow()` sets it; until then it does
   /// nothing, and a `MenuItem` that closes the menu leaves a window-style extra open.
   public var closeMenu: @MainActor @Sendable () -> Void {
     get { self[CloseMenuKey.self] }
     set { self[CloseMenuKey.self] = newValue }
+  }
+
+  /// True while the menu is hosted inside a standalone `NSWindow` (or SwiftUI `Window` scene)
+  /// rather than a `MenuBarExtra` popover. When true, `menuBarWindow()` renders a scrollable
+  /// layout without top-anchored frame fitting or overriding `closeMenu`.
+  public var inStandaloneWindow: Bool {
+    get { self[InStandaloneWindowKey.self] }
+    set { self[InStandaloneWindowKey.self] = newValue }
   }
 }
 
@@ -53,6 +66,7 @@ struct MenuBarWindow: ViewModifier {
   private static let top = "top"
 
   let width: CGFloat
+  @Environment(\.inStandaloneWindow) private var inStandaloneWindow
   /// The menu's own window, which every item closes before it acts.
   @State private var window = MenuWindowRef()
   /// The content's last measured height, in points; 0 until measured.
@@ -61,29 +75,37 @@ struct MenuBarWindow: ViewModifier {
   @State private var fit = MenuFit.unknown
 
   func body(content: Content) -> some View {
-    ScrollViewReader { scroller in
+    if inStandaloneWindow {
       ScrollView(.vertical) {
         content
-          // Its own height whatever the window offers, so the measure is the content's.
-          .fixedSize(horizontal: false, vertical: true)
-          .frame(maxWidth: .infinity, alignment: .top)
-          .onGeometryChange(for: CGFloat.self) { proxy in
-            proxy.size.height
-          } action: { height in
-            contentHeight = height
-          }
-          .id(Self.top)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(12)
       }
-      .scrollBounceBehavior(.basedOnSize)
-      // No track beside a menu that fits, even where the system always shows scroll bars.
-      .scrollIndicators(fit.scrolls(content: contentHeight) ? .automatic : .never)
-      .onAppear { scroller.scrollTo(Self.top, anchor: .top) }
+    } else {
+      ScrollViewReader { scroller in
+        ScrollView(.vertical) {
+          content
+            // Its own height whatever the window offers, so the measure is the content's.
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .top)
+            .onGeometryChange(for: CGFloat.self) { proxy in
+              proxy.size.height
+            } action: { height in
+              contentHeight = height
+            }
+            .id(Self.top)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        // No track beside a menu that fits, even where the system always shows scroll bars.
+        .scrollIndicators(fit.scrolls(content: contentHeight) ? .automatic : .never)
+        .onAppear { scroller.scrollTo(Self.top, anchor: .top) }
+      }
+      .frame(width: width, height: contentHeight > 0 ? menuHeight : nil, alignment: .top)
+      .onChange(of: menuHeight, initial: true) { window.fit(height: menuHeight) }
+      .background(MenuWindowReader(ref: window) { fit = MenuFit(screenHeight: $0) })
+      .environment(\.menuFit, fit)
+      .environment(\.closeMenu, { [window] in window.close() })
     }
-    .frame(width: width, height: contentHeight > 0 ? menuHeight : nil, alignment: .top)
-    .onChange(of: menuHeight, initial: true) { window.fit(height: menuHeight) }
-    .background(MenuWindowReader(ref: window) { fit = MenuFit(screenHeight: $0) })
-    .environment(\.menuFit, fit)
-    .environment(\.closeMenu, { [window] in window.close() })
   }
 
   /// The content's height, cut to the screen's.

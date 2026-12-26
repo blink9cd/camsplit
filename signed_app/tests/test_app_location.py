@@ -20,6 +20,8 @@ import app_bundle  # noqa: E402 - on sys.path once _app_fixtures is imported
 import app_host  # noqa: E402 - on sys.path once _app_fixtures is imported
 import app_location  # noqa: E402 - on sys.path once _app_fixtures is imported
 
+_POSIX_INSTALL = "a macOS app is installed only through POSIX private folders"
+
 #: The invented entry script, below the invented checkout.
 _SCRIPT = "invented_tool/invented_tool.py"
 #: The invented app's bundle identifier.
@@ -58,13 +60,20 @@ class RequireAppFolderTest(unittest.TestCase):
         self.data_dir.mkdir(mode=0o700)
         self.uid = self.data_dir.lstat().st_uid
 
+    @unittest.skipUnless(sys.platform == "win32", "a POSIX folder can be private")
+    def test_windows_refuses_every_folder(self) -> None:
+        folder = self.root / "Applications"
+        with self.assertRaisesRegex(app_bundle.Refused, "others can write"):
+            app_location.require_app_folder(folder, self.data_dir, self.uid)
+
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_a_missing_folder_is_made_and_returned(self) -> None:
         folder = self.root / "Applications"
         result = app_location.require_app_folder(folder, self.data_dir, self.uid)
         self.assertEqual(result, folder)
         self.assertTrue(folder.is_dir())
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_a_link_is_refused(self) -> None:
         target = self.root / "target"
         target.mkdir()
@@ -103,6 +112,7 @@ class RequireAppFolderTest(unittest.TestCase):
         self.assertIn("others can write", str(caught.exception))
         self.assertEqual(stat.S_IMODE(folder.stat().st_mode), 0o775)
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_another_volume_is_refused(self) -> None:
         folder = self.root / "Applications"
         folder.mkdir()
@@ -259,7 +269,7 @@ class AgentsNamingTest(unittest.TestCase):
         with self.assertRaises(PermissionError):
             app_location.agent_plists(locked)
 
-    @unittest.skipIf(sys.platform == "win32", "symlinks require elevated rights")
+    @unittest.skipUnless(fx.CAN_SYMLINK, fx.NO_SYMLINKS_REASON)
     def test_agents_naming_matches_symlinked_bundle_path(self) -> None:
         self.bundle.mkdir(parents=True)
         alias = self.kit.home / "data-link"

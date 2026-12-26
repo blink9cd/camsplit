@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import math
+import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -20,6 +22,9 @@ from cs_types import ProbeFacts
 # ffprobe reads only the container header and stream table, so even a long tape answers in
 # seconds; a minute leaves room for a slow disk without hanging on a stuck one.
 PROBE_TIMEOUT_S = 60.0
+#: Memory bound for one ffprobe invocation (container header/stream metadata only;
+#: measured ~19 MiB peak RSS on macOS; 1 GiB gives >50x headroom).
+PROBE_MEMORY_LIMIT = 1 << 30
 
 # The fields probe reads, and nothing more, so the JSON stays small.
 _SHOW_ENTRIES = "format=duration:stream=codec_type,width,height,r_frame_rate,duration"
@@ -74,10 +79,20 @@ def probe_argv(tool: str, path: Path, *, demuxer: str | None = None) -> list[str
     ]  # fmt: skip
 
 
+def run_probe(argv: Sequence[str], timeout: float) -> subprocess.CompletedProcess[str]:
+    """Run one ffprobe call under PROBE_MEMORY_LIMIT."""
+    # native-input: ffprobe probe
+    return cs_proc.run_bounded(argv, timeout, memory_limit=PROBE_MEMORY_LIMIT)
+
+
+#: Runners that invoke the real ffprobe binary on PATH.
+_REAL_RUNNERS: tuple[cs_proc.Runner, ...] = (cs_proc.run, run_probe)
+
+
 def probe(
     path: Path,
     *,
-    runner: cs_proc.Runner = cs_proc.run,
+    runner: cs_proc.Runner = run_probe,
     demuxer: str | None = None,
     ffprobe: str | None = None,
 ) -> ProbeFacts:
@@ -91,7 +106,7 @@ def probe(
     """
     if ffprobe is None:
         ffprobe = (
-            cs_proc.require_tool("ffprobe") if runner is cs_proc.run else "ffprobe"
+            cs_proc.require_tool("ffprobe") if runner in _REAL_RUNNERS else "ffprobe"
         )
     stdout = runner(probe_argv(ffprobe, path, demuxer=demuxer), PROBE_TIMEOUT_S).stdout
     try:
@@ -106,9 +121,12 @@ def _facts_from(doc: Any) -> ProbeFacts:
     video = next((s for s in streams if s["codec_type"] == "video"), None)
     if video is None:
         raise InputError("no video stream")
+    duration = float(doc["format"]["duration"])
+    if not math.isfinite(duration) or duration < 0:
+        raise InputError(f"invalid duration: {duration}")
     audio = [s for s in streams if s["codec_type"] == "audio"]
     return ProbeFacts(
-        duration=float(doc["format"]["duration"]),
+        duration=duration,
         fps=_parse_rate(video["r_frame_rate"]),
         width=int(video["width"]),
         height=int(video["height"]),
@@ -126,7 +144,7 @@ def _stream_duration(stream: dict[str, Any]) -> float | None:
         value = float(raw)
     except (TypeError, ValueError):
         return None
-    return value if math.isfinite(value) else None
+    return value if math.isfinite(value) and value >= 0 else None
 
 
 def _parse_rate(rate: str) -> float:

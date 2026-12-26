@@ -31,6 +31,9 @@ Box = tuple[int, int, int, int]  # x, y, w, h in source pixels
 LOCATE_SAMPLES = 30
 #: Each frame grab finishes well inside this.
 LOCATE_TIMEOUT_S = 30.0
+#: Memory bound for one single-frame grayscale grab (measured ~89 MiB peak RSS on macOS;
+#: 2 GiB gives >20x headroom).
+LOCATE_MEMORY_LIMIT = 2 << 30
 #: A stroke pixel is brighter than the mean of its (2r+1)-square neighborhood...
 STROKE_RADIUS = 4
 #: ...by more than this many gray levels.
@@ -39,6 +42,19 @@ STROKE_CONTRAST = 25
 EDGE_MARGIN = 16
 #: The share of sampled frames a pixel must be a stroke in to recur.
 RECUR_MIN = 0.3
+#: Contiguous sampled frames per window when locating a stamp present on only part of a tape.
+WINDOW_SIZE = 8
+#: The share of a WINDOW_SIZE-frame window a pixel must be a stroke in to recur locally.
+WINDOW_RECUR_MIN = 0.625
+#: Pixels immediately left of the strongest region checked for rare leading digits (e.g.
+#: the '1' in months 10-12 that appear in fewer than RECUR_MIN of sampled frames).
+LEFT_REACH_X = 36
+#: Minimum on-screen frames a left-strip pixel must light in so single-frame noise never
+#: widens the box.
+LEFT_MIN_VOTES = 2
+#: Minimum 8-connected stroke pixels needed in the left strip to expand the box,
+#: rejecting scattered background speckles.
+LEFT_MIN_PIXELS = 4
 #: Recurring pixels are grown this far down and up, and across, before regions are
 #: joined: across is wider because a stamp's words sit a cell or more apart.
 GROW_Y = 8
@@ -79,30 +95,46 @@ def persistence_box(
 
     Every frame votes once for each of its stroke pixels; a frame not `height` x
     `width` votes for none and is left out of the shares, as a missing grab is. Pixels
-    within EDGE_MARGIN of an edge are zeroed, and pixels voted for in at least RECUR_MIN
-    of the frames recur. Only the region holding the
-    most votes is the stamp, so a title or a logo recurring elsewhere
-    cannot stretch it. Its recurring pixels' bounds, padded by PAD_Y and PAD_X and
-    clamped to the frame, are the box. Never raises: the frames are any decoded video.
+    within EDGE_MARGIN of an edge are zeroed, and pixels recurring in at least RECUR_MIN
+    of all frames or WINDOW_RECUR_MIN of any contiguous WINDOW_SIZE-frame window qualify.
+    Only the region holding the most votes is the stamp, so a title or a logo recurring
+    elsewhere cannot stretch it. Lower-frequency strokes immediately to its left (such as
+    a rare leading '1' in months 10-12) widen the box without diluting the ink level. Its
+    bounds, padded by PAD_Y and PAD_X and clamped to the frame, are the box. Never raises:
+    the frames are any decoded video.
     """
     votes, strokes, usable = _votes(frames, width, height)
     if not usable:
         return None
     share = votes / len(usable)
-    recurring = share >= RECUR_MIN
+    recurring = (share >= RECUR_MIN) | _window_recurring(strokes, width, height)
     if not recurring.any():
         return None
     region = _strongest_region(recurring, votes)
     if region is None:
         return None
-    x, y, w, h = _padded_bounds(region, width, height)
+    expanded = _expand_left(region, strokes)
+    x, y, w, h = _padded_bounds(expanded, width, height)
     rows, cols = _slices((x, y, w, h))
     level = _level(
         np.stack([f[rows, cols] for f in usable]),
         np.stack([s[rows, cols] for s in strokes]),
         share[rows, cols],
+        region[rows, cols],
     )
     return StampBox(x, y, w, h, level)
+
+
+def _zero_edges(arr: np.ndarray) -> None:
+    """Zero pixels within EDGE_MARGIN of any frame border in place."""
+    height, width = arr.shape
+    for edge in (
+        (slice(0, EDGE_MARGIN), slice(None)),
+        (slice(height - EDGE_MARGIN, None), slice(None)),
+        (slice(None), slice(0, EDGE_MARGIN)),
+        (slice(None), slice(width - EDGE_MARGIN, None)),
+    ):
+        arr[edge] = 0
 
 
 def _votes(
@@ -114,17 +146,63 @@ def _votes(
     strokes = [stroke_map(f) for f in usable]
     for lit in strokes:
         votes += lit
-    for edge in (
-        (slice(0, EDGE_MARGIN), slice(None)),
-        (slice(height - EDGE_MARGIN, None), slice(None)),
-        (slice(None), slice(0, EDGE_MARGIN)),
-        (slice(None), slice(width - EDGE_MARGIN, None)),
-    ):
-        votes[edge] = 0
+    _zero_edges(votes)
     return votes, strokes, usable
 
 
-def _level(grays: np.ndarray, lit: np.ndarray, share: np.ndarray) -> float:
+def _window_recurring(
+    strokes: Sequence[np.ndarray], width: int, height: int
+) -> np.ndarray:
+    """Pixels clearing WINDOW_RECUR_MIN in any contiguous WINDOW_SIZE-frame window."""
+    recurring = np.zeros((height, width), dtype=bool)
+    if len(strokes) < WINDOW_SIZE:
+        return recurring
+    running = np.zeros((height, width), dtype=np.int32)
+    for i, lit in enumerate(strokes):
+        running += lit
+        if i >= WINDOW_SIZE:
+            running -= strokes[i - WINDOW_SIZE]
+        if i >= WINDOW_SIZE - 1:
+            recurring |= running / WINDOW_SIZE >= WINDOW_RECUR_MIN
+    _zero_edges(recurring)
+    return recurring
+
+
+def _expand_left(region: np.ndarray, strokes: Sequence[np.ndarray]) -> np.ndarray:
+    """Include lower-frequency recurring strokes immediately left of `region`.
+
+    When fewer than RECUR_MIN of sampled frames carry a 2-digit month, its leading '1'
+    misses the main threshold even though it recurs across multiple on-screen frames in
+    the same vertical band just left of the stamp. Votes are counted only on frames where
+    `region` is on screen, and only 8-connected components of at least LEFT_MIN_PIXELS
+    widen the box so scattered background speckles never expand it.
+    """
+    rows = np.flatnonzero(region.any(axis=1))
+    cols = np.flatnonzero(region.any(axis=0))
+    ry0, ry1 = int(rows[0]), int(rows[-1]) + 1
+    rx0 = int(cols[0])
+    x0 = max(EDGE_MARGIN, rx0 - LEFT_REACH_X)
+    strip_votes = np.zeros((ry1 - ry0, rx0 - x0), dtype=np.int32)
+    for frame in strokes:
+        if cs_glyphs.on_screen(frame, region):
+            strip_votes += frame[ry0:ry1, x0:rx0]
+    left = strip_votes >= LEFT_MIN_VOTES
+    if not left.any():
+        return region
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(
+        left.astype(np.uint8), connectivity=8
+    )
+    keep = np.flatnonzero(stats[1:, cv2.CC_STAT_AREA] >= LEFT_MIN_PIXELS) + 1
+    if keep.size == 0:
+        return region
+    expanded = region.copy()
+    expanded[ry0:ry1, x0:rx0] |= np.isin(labels, keep)
+    return expanded
+
+
+def _level(
+    grays: np.ndarray, lit: np.ndarray, share: np.ndarray, recurring: np.ndarray
+) -> float:
     """The stamp's level, measured over the frames that show the stamp.
 
     The reader's band was calibrated around the median gray of the box pixels
@@ -138,8 +216,8 @@ def _level(grays: np.ndarray, lit: np.ndarray, share: np.ndarray) -> float:
     stamp whose parts never show together has no such frame, and the gray of its
     recurring pixels in the frames each lit in measures it instead.
     """
-    steady = share >= STEADY_MIN
-    pixels = steady if steady.any() else share >= RECUR_MIN
+    steady = recurring & (share >= STEADY_MIN)
+    pixels = steady if steady.any() else recurring
     shown = np.array([cs_glyphs.on_screen(frame, pixels) for frame in lit])
     if not shown.any():
         return float(np.median(grays[lit & pixels[np.newaxis]]))
@@ -252,6 +330,16 @@ def sample_times(duration: float, count: int) -> list[float]:
     return [duration * (i + 0.5) / count for i in range(count)]
 
 
+def locate_argv(ffmpeg: str, path: Path, t: float, image: Path) -> list[str]:
+    """The ffmpeg call grabbing one grayscale frame at `t` into `image` without overwrite."""
+    return [
+        ffmpeg, "-v", "error", "-n", "-ss", f"{t:.3f}",
+        *cs_probe.input_args(path), "-i", cs_proc.ffmpeg_file(path),
+        "-frames:v", "1", "-pix_fmt", "gray",
+        cs_proc.ffmpeg_file(image),
+    ]  # fmt: skip
+
+
 def locate_stamp(path: Path, facts: ProbeFacts, scratch: Path) -> StampBox | None:
     """Find the stamp from LOCATE_SAMPLES full frames of `path`, or None when absent.
 
@@ -264,13 +352,12 @@ def locate_stamp(path: Path, facts: ProbeFacts, scratch: Path) -> StampBox | Non
     for n, t in enumerate(sample_times(facts.duration, LOCATE_SAMPLES), start=1):
         image = scratch / f"locate_{n:02d}.pgm"
         # -n: never overwrite an existing file; a name already present fails the grab.
-        cs_proc.run(
-            [ffmpeg, "-v", "error", "-n", "-ss", f"{t:.3f}",
-             *cs_probe.input_args(path), "-i", cs_proc.ffmpeg_file(path),
-             "-frames:v", "1", "-pix_fmt", "gray",
-             cs_proc.ffmpeg_file(image)],
+        # native-input: ffmpeg locate_stamp
+        cs_proc.run_bounded(
+            locate_argv(ffmpeg, path, t, image),
             LOCATE_TIMEOUT_S,
-        )  # fmt: skip
+            memory_limit=LOCATE_MEMORY_LIMIT,
+        )
         gray = _read_gray(image)
         if gray is not None:
             frames.append(gray)

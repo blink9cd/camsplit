@@ -101,7 +101,13 @@ class SplitStepTests(ProgressCase):
         """Run the split step on the case's tape; return every line, the cut's noted."""
         lines: list[str] = []
 
-        def cut(_tape: Path, plan: Path, _enc: cs_cut.EncodeSettings) -> Path:
+        def cut(
+            _tape: Path,
+            plan: Path,
+            _enc: cs_cut.EncodeSettings,
+            *,
+            on_clip: cs_progress.OnClip | None = None,
+        ) -> Path:
             lines.append("cut")
             return plan.parent / "clips"
 

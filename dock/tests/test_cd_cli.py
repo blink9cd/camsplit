@@ -151,10 +151,23 @@ class CliTest(dock_case.JobCase):
             "cd_setup_models.run_setup_models", return_value=(0, [])
         ) as setup_mock:
             code2, _out2, err2 = self.main(
-                "setup-models", "--caption-model", "qwen2.5vl:3b"
+                "setup-models",
+                "--caption-model",
+                "qwen2.5vl:3b",
+                "--whisper-model",
+                "/tmp/w.bin",
+                "--vad-model",
+                "/tmp/v.bin",
+                "--ollama-models",
+                str(self.work),
             )
             self.assertEqual((code2, err2), (0, ""))
             setup_mock.assert_called_once()
+            setup_kwargs = setup_mock.call_args.kwargs
+            self.assertEqual(setup_kwargs["whisper_model"], Path("/tmp/w.bin"))
+            self.assertEqual(setup_kwargs["vad_model"], Path("/tmp/v.bin"))
+            self.assertEqual(setup_kwargs["ollama_models"], self.work)
+            self.assertEqual(setup_kwargs["caption_model"], "qwen2.5vl:3b")
 
     def test_the_default_camsplit_is_the_projects_own(self) -> None:
         self.assertEqual(cd_cli.CAMSPLIT_PY, PROJECT / "camsplit.py")

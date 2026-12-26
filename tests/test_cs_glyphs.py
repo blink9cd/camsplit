@@ -72,6 +72,30 @@ class OnScreenTest(unittest.TestCase):
             cs_glyphs.on_screen(np.ones((2, 2), bool), np.zeros((2, 2), bool))
         )
 
+    def test_shift_tolerant_on_screen_accepts_horizontally_shifted_stamp(self) -> None:
+        text = ["JUN 14 1997"]
+        steady = fx.stroke_pixels(text)
+        for shift in (8, -8):
+            shifted = fx.stroke_pixels(text, shift=shift)
+            self.assertFalse(cs_glyphs.on_screen(shifted, steady))
+            self.assertTrue(
+                cs_glyphs.on_screen(shifted, steady, max_lag=cs_glyphs.ALIGN_MAX_LAG),
+                shift,
+            )
+
+    def test_shift_tolerant_on_screen_rejects_sparse_and_over_shifted_masks(
+        self,
+    ) -> None:
+        text = ["JUN 14 1997"]
+        steady = fx.stroke_pixels(text)
+        sparse = np.zeros_like(steady)
+        sparse[0, :3] = True
+        self.assertFalse(
+            cs_glyphs.on_screen(sparse, steady, max_lag=cs_glyphs.ALIGN_MAX_LAG)
+        )
+        far = fx.stroke_pixels(text, shift=10)
+        self.assertFalse(cs_glyphs.on_screen(far, steady, max_lag=4))
+
 
 class LineSpansTest(unittest.TestCase):
     @staticmethod

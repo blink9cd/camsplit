@@ -59,7 +59,13 @@ class OptionTableTest(unittest.TestCase):
 
     def test_no_option_belongs_to_both_commands(self) -> None:
         split, categorize = cd_route.command_tables(camsplit.build_parser())
-        self.assertFalse(set(split) & set(categorize))
+        self.assertEqual(set(split) & set(categorize), set(cd_route.SHARED_FLAGS))
+
+    def test_shared_resume_flag_routes_to_both_commands(self) -> None:
+        parser = camsplit.build_parser()
+        routed = cd_route.route(["--resume"], *cd_route.command_tables(parser))
+        self.assertEqual(routed.split, ["--resume"])
+        self.assertEqual(routed.categorize, ["--resume"])
 
 
 class RouteTest(unittest.TestCase):

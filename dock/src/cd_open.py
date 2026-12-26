@@ -109,7 +109,13 @@ def report(work: Path, tape: Path, opener: Opener = system_opener) -> int:
     return _open([OPEN_BIN, "--", str(real_target)], opener, "opened 1")
 
 
-def review(work: Path, tape: Path, opener: Opener = system_opener) -> int:
+def review(
+    work: Path,
+    tape: Path,
+    opener: Opener = system_opener,
+    *,
+    global_defaults: dict[str, str] | None = None,
+) -> int:
     """Pop out the interactive boundary review UI for *tape*'s last finished run."""
     record = cd_record.latest_record(work, tape)
     if record is None:
@@ -118,4 +124,10 @@ def review(work: Path, tape: Path, opener: Opener = system_opener) -> int:
     real_run = _resolve_inside(work, run_dir)
     if real_run is None or not _is_regular_file(real_run / "plan.json"):
         return _refuse(tape)
-    return cd_review_server.serve_review(real_run, tape, opener, open_bin=OPEN_BIN)
+    return cd_review_server.serve_review(
+        real_run,
+        tape,
+        opener,
+        open_bin=OPEN_BIN,
+        global_defaults=global_defaults,
+    )

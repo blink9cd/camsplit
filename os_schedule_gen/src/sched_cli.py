@@ -49,6 +49,7 @@ from sched_escape import (  # noqa: E402
     cli_input_refusal,
     is_valid_job_name,
     parse_env_pairs,
+    refuse_line_breaks,
 )
 from sched_render import TARGETS, Files, render_all, write_stdout  # noqa: E402, F401
 from sched_weekly import resolve_cli_schedule  # noqa: E402
@@ -287,18 +288,22 @@ def _write_all(
     files: "List[Tuple[Path, bytes]]", *, force: bool, dir_fd: Optional[int]
 ) -> int:
     """Write each file and print its path; exit 1 on race-exists, 2 on write error."""
+    wrote_any = False
     for path, data in files:
         try:
             _write_atomically(path, data, force=force, dir_fd=dir_fd)
         except FileExistsError:
             print(f"{_prog()}: {path} already exists", file=sys.stderr)
-            print(
-                f"{_prog()}: nothing was written; pass --force to overwrite",
-                file=sys.stderr,
+            note = (
+                "stopped after writing earlier file(s); pass --force to overwrite"
+                if wrote_any
+                else "nothing was written; pass --force to overwrite"
             )
+            print(f"{_prog()}: {note}", file=sys.stderr)
             return EXIT_EXISTS
         except OSError as exc:
             return _refuse(f"could not write {path}: {exc}")
+        wrote_any = True
         print(path, file=sys.stdout)
     return EXIT_WRITTEN
 
@@ -356,11 +361,17 @@ def run(
             refuse_fn=_refuse,
             prog=_prog(),
         )
-    if not args.stdout and (
-        args.output_dir.is_symlink()
-        or (args.output_dir.exists() and not args.output_dir.is_dir())
-    ):
-        return _refuse(f"--output-dir exists and is not a directory: {args.output_dir}")
+    if not args.stdout:
+        try:
+            refuse_line_breaks(output_dir=str(args.output_dir))
+        except ValueError as exc:
+            return _refuse(str(exc).replace("output_dir", "--output-dir", 1))
+        if args.output_dir.is_symlink() or (
+            args.output_dir.exists() and not args.output_dir.is_dir()
+        ):
+            return _refuse(
+                f"--output-dir exists and is not a directory: {args.output_dir}"
+            )
     rendered = _validate_and_render(args, today=today)
     if isinstance(rendered, int):
         return rendered

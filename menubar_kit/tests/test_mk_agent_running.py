@@ -18,6 +18,9 @@ import mk_agent  # noqa: E402 - on sys.path once _mk_fixtures is imported
 from test_mk_agent import AgentCase  # noqa: E402 - the shared base, a sibling module
 
 
+_POSIX_INSTALL = "install_app requires POSIX private folders"
+
+
 class RunningConfirmTest(AgentCase):
     """install polls for a running app after the load, with escalating waits."""
 
@@ -89,6 +92,7 @@ class LaunchConstraintTest(AgentCase):
                 self.assertEqual(self.install(), 0)
                 self.assertNotIn("WARNING", self.kit.err.getvalue())
 
+    @unittest.skipIf(sys.platform == "win32", _POSIX_INSTALL)
     def test_explicit_identity_installs_without_signing_config(self) -> None:
         self.kit.paths.signing_config.unlink()
         code = mk_agent.install_app(

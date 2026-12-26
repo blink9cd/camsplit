@@ -111,6 +111,31 @@ class LineKindsTest(unittest.TestCase):
         reads = [("3:41:07PM",), ("JUN 14 1997", "3:41:07PM")]
         self.assertEqual(cs_bootstrap.line_kinds(reads, 2, "mdy"), ("date", "time"))
 
+    def test_stray_extra_line_below_min_labels_is_ignored(self) -> None:
+        reads = [("3:41:07PM", "JUN 14 1997", "~")] * 8 + [
+            ("3:41:08PM", "JUN 14 1997", "JUN 14 1997"),
+            ("3:41:09PM", "JUN 14 1997", "JUN 14 1997"),
+        ]
+        self.assertEqual(
+            cs_bootstrap.line_kinds(reads, 3, "mdy"), ("time", "date", None)
+        )
+
+    def test_stray_different_kind_below_min_labels_is_ignored(self) -> None:
+        reads = [("JUN 14 1997", "~")] * 8 + [
+            ("JUN 14 1997", "3:41:07PM"),
+            ("JUN 14 1997", "3:41:08PM"),
+        ]
+        self.assertEqual(cs_bootstrap.line_kinds(reads, 2, "mdy"), ("date", None))
+
+    def test_duplicate_kind_keeps_only_the_strongest_line(self) -> None:
+        reads = [("JUN 14 1997", "~")] * 6 + [("JUN 14 1997", "JUN 15 1997")] * 4
+        self.assertEqual(cs_bootstrap.line_kinds(reads, 2, "mdy"), ("date", None))
+
+    def test_stray_parses_below_relative_floor_are_ignored(self) -> None:
+        # 1,000 parses on line 0 and 4 stray parses on line 1 (0.4% < 2%): line 1 ignored.
+        reads = [("JUN 14 1997", "~")] * 996 + [("JUN 14 1997", "3:41:07PM")] * 4
+        self.assertEqual(cs_bootstrap.line_kinds(reads, 2, "mdy"), ("date", None))
+
 
 class CellLabelsTest(unittest.TestCase):
     def setUp(self) -> None:

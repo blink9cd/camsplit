@@ -55,14 +55,16 @@ def menu_image(
     app = manifest.app
     if app is None or app.menu_icon is None:
         return None
-    try:
+    try:  # pragma: only-on posix
         return _draw_menu_image(app.menu_icon, entry, app_host)
-    except (ImportError, OSError, _MenuImageNotDrawn) as error:
+    except (ImportError, OSError, _MenuImageNotDrawn) as error:  # pragma: only-on posix
         print(NOT_DRAWN.format(reason=error), file=sys.stderr)
         return None
 
 
-def _draw_menu_image(svg: Path, entry: Path, app_host: HostFactory | None) -> bytes:
+def _draw_menu_image(  # pragma: only-on posix
+    svg: Path, entry: Path, app_host: HostFactory | None
+) -> bytes:
     """*svg* rendered ``MENU_IMAGE_PX`` square by signed_app's Inkscape step; the PNG.
 
     Imported here, so only this mode's drawing imports signed_app. The render goes
@@ -85,7 +87,7 @@ def _draw_menu_image(svg: Path, entry: Path, app_host: HostFactory | None) -> by
         return png.read_bytes()
 
 
-def refresh_services(run: dk_notify.Runner) -> None:
+def refresh_services(run: dk_notify.Runner) -> None:  # pragma: only-on posix
     """Ask macOS to re-read its Services, through the bounded runner; warn on failure.
 
     A refresh that fails, cannot run, or times out leaves the install in place: the

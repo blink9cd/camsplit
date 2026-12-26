@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 
 from dk_settings_values import (
     SettingsFileError,
+    check_value,
     check_values,
     read_values,
     settings_argv,
@@ -62,22 +63,35 @@ def job_settings(
 
     Reads *state*'s values file fresh. The reason is ``setting "<label>": <why>`` for
     the first declared setting whose value fails, or ``settings file: <why>`` for a file
-    that cannot be read as one.
+    that cannot be read as one. Global actions declaring ``requires_setting: false`` run
+    even when the settings file is corrupt or a setting fails validation, passing only
+    the individual settings that validate.
     """
     if not manifest.settings:
         return NO_SETTINGS
+    spec_action = manifest.actions.get(action)
+    exempt = spec_action is not None and not spec_action.requires_setting
     try:
         values = read_values(state)
     except SettingsFileError as error:
+        if exempt:
+            return NO_SETTINGS
         return f"settings file: {error}"
-    reason = check_values(manifest.settings, values, is_folder)
-    if reason is not None:
-        return reason
+    if exempt:
+        values = {
+            spec.key: values[spec.key]
+            for spec in manifest.settings
+            if spec.key in values
+            and check_value(spec, values.get(spec.key), is_folder) is None
+        }
+    else:
+        reason = check_values(manifest.settings, values, is_folder)
+        if reason is not None:
+            return reason
     argv = tuple(settings_argv(manifest.settings, values))
     rule = manifest.record_for(action)
     key = None if rule is None else rule.under_setting
     folder = None if key is None else values.get(key)
-    # Checked above: the manifest makes an `under_setting` folder required, so its value
-    # is an absolute path to a folder; the isinstance only narrows the type.
+    # Checked above (or filtered when exempt): folder is an existing absolute path.
     base = os.path.realpath(folder) if isinstance(folder, str) else None
     return JobSettings(argv, base)

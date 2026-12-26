@@ -32,12 +32,15 @@ public struct AppSettings: Decodable, Sendable {
   public let collapsedGroups: [String]
   /// The secrets the manifest declares, in declaration order; none when undeclared.
   public let secrets: [SecretSpec]
+  /// The TOML boolean switches the manifest declares, in declaration order; none when undeclared.
+  public let tomlSwitches: [TomlSwitchSpec]
 
   enum CodingKeys: String, CodingKey {
     case name, scheme, interpreter, entry, homebrew, accepts, path, secrets
     case displayName = "display_name"
     case toolSettings = "settings"
     case collapsedGroups = "collapsed_groups"
+    case tomlSwitches = "toml_switches"
   }
 
   /// `path`, `settings`, and `collapsed_groups` may be absent: the kit writes each only
@@ -82,6 +85,8 @@ public struct AppSettings: Decodable, Sendable {
     toolSettings = try keyed.decodeIfPresent([SettingSpec].self, forKey: .toolSettings) ?? []
     collapsedGroups = try keyed.decodeIfPresent([String].self, forKey: .collapsedGroups) ?? []
     secrets = try keyed.decodeIfPresent([SecretSpec].self, forKey: .secrets) ?? []
+    tomlSwitches =
+      try keyed.decodeIfPresent([TomlSwitchSpec].self, forKey: .tomlSwitches) ?? []
   }
 
   private init(
@@ -102,6 +107,7 @@ public struct AppSettings: Decodable, Sendable {
     toolSettings = other.toolSettings
     collapsedGroups = other.collapsedGroups
     secrets = other.secrets
+    tomlSwitches = other.tomlSwitches
   }
 
   /// Resolve portable Homebrew metadata if present; local settings return unchanged.

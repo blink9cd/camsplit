@@ -127,6 +127,8 @@ def read_json_bytes(path: Path, *, max_bytes: int = MAX_RECORD_BYTES) -> bytes:
     Opens with O_NOFOLLOW and O_NONBLOCK where available, verifies the open descriptor
     is a regular file via fstat, and refuses files larger than *max_bytes*.
     """
+    if path.is_symlink():
+        raise OSError(errno.ELOOP, "symbolic link not followed", str(path))
     flags = (
         os.O_RDONLY
         | getattr(os, "O_NOFOLLOW", 0)

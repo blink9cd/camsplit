@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import json
+import os
 import subprocess
 import tempfile
 import wave
@@ -127,7 +128,7 @@ def _check_target(out: Path, width: int, height: int) -> Path:
         raise UsageError(f"{out.parent} is not an existing folder; make it first")
     truth = out.with_suffix(".truth.json")
     for path in (out, truth):
-        if path.exists():
+        if os.path.lexists(path):
             raise UsageError(f"{path} already exists; camsplit never overwrites")
     if width < 2 or height < 2 or width % 2 or height % 2:
         raise UsageError(

@@ -285,14 +285,21 @@ class AgentPlistTest(AgentCase):
         self.assertEqual(plist["WorkingDirectory"], str(paths.data_dir))
         self.assertEqual(plist["StandardOutPath"], str(paths.out_log))
         self.assertEqual(plist["StandardErrorPath"], str(paths.err_log))
-        self.assertEqual(plist["EnvironmentVariables"], {"PATH": "/usr/bin:/bin"})
+        self.assertEqual(
+            plist["EnvironmentVariables"],
+            {
+                "PATH": (
+                    "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+                )
+            },
+        )
         self.assertTrue(paths.logs_dir.is_dir())
 
     def test_the_apps_environment_rides_beside_the_path(self) -> None:
         plist = self.plist(EXAMPLE_HOME="/invented/state")
         self.assertEqual(
             plist["EnvironmentVariables"],
-            {"PATH": "/usr/bin:/bin", "EXAMPLE_HOME": "/invented/state"},
+            {"PATH": mk_agent.PATH_VALUE, "EXAMPLE_HOME": "/invented/state"},
         )
 
     def test_agent_plist_is_built_from_the_layout_and_paths(self) -> None:
@@ -300,6 +307,50 @@ class AgentPlistTest(AgentCase):
             mk_agent.agent_plist(self.kit.layout, self.kit.paths, {})
         )
         self.assertEqual(document["Label"], self.kit.layout.launchd_label)
+        self.assertEqual(
+            document["EnvironmentVariables"], {"PATH": mk_agent.PATH_VALUE}
+        )
+
+    def test_extra_path_prepends_and_deduplicates_without_dropping_defaults(
+        self,
+    ) -> None:
+        extra = ("/opt/custom/bin", "/opt/homebrew/bin", "/opt/custom/bin")
+        spec = dataclasses.replace(self.spec(), extra_path=extra)
+        document = plistlib.loads(
+            mk_agent.agent_plist(
+                self.kit.layout,
+                self.kit.paths,
+                spec.environment,
+                extra_path=spec.extra_path,
+            )
+        )
+        self.assertEqual(
+            document["EnvironmentVariables"]["PATH"],
+            f"/opt/custom/bin:{mk_agent.PATH_VALUE}",
+        )
+
+    def test_extra_path_refuses_invalid_entries(self) -> None:
+        bad_entries = (
+            "", "relative/bin", "/opt/a:/opt/b", "/opt/a\nb", "/opt/a\rb",
+            "/opt/a\0b", "/opt/a\x01b", "/opt/a\x7fb", "/opt/a\u202eb", "/opt/a\ufffeb",
+        )  # fmt: skip
+        for bad in bad_entries:
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                dataclasses.replace(self.spec(), extra_path=(bad,))
+            with self.subTest(plist_bad=bad), self.assertRaises(ValueError):
+                mk_agent.agent_plist(
+                    self.kit.layout, self.kit.paths, {}, extra_path=(bad,)
+                )
+        for bare in ("/", b"/"):
+            with self.subTest(bare=bare), self.assertRaises(ValueError):
+                mk_agent.build_agent_path(bare)  # type: ignore[arg-type]
+            with self.subTest(plist_bare=bare), self.assertRaises(ValueError):
+                mk_agent.agent_plist(
+                    self.kit.layout,
+                    self.kit.paths,
+                    {},
+                    extra_path=bare,  # type: ignore[arg-type]
+                )
 
     def test_launchctl_is_called_by_absolute_path(self) -> None:
         calls: list[str] = []

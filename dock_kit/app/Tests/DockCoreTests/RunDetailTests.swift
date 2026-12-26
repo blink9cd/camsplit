@@ -211,3 +211,22 @@ func aRecordPathStaysInsideItsItem(record: String, expected: String?) {
   let root = try StatusDecode.decode(json(text)).get()
   #expect(RunDetails.detail(jobID: newestPaperLanterns, in: root)?.recordDir == "/")
 }
+
+@Test func filePickIntentCarriesFileIntoArgvAndConfirmation() throws {
+  let settings = try settingsFixture()
+  let done = try historyDetail(newestPaperLanterns)
+  let choose = ActionInfo(
+    name: "choose-cover", label: "Choose cover\u{2026}",
+    confirm: "Use {file_name} for {item_name}?", offerWhen: nil,
+    pickFile: FilePickSpec(extensions: ["jpg", "png"], prompt: "Choose cover"))
+  let intent = Intent.action(choose, item: done.item, file: "/tmp/front cover.jpg")
+  #expect(
+    intent.argv(settings)
+      == Commands.enqueue(
+        settings, action: "choose-cover", items: [URL(filePath: done.item)],
+        file: "/tmp/front cover.jpg"))
+  #expect(intent.title == "Choose cover\u{2026}")
+  #expect(intent.queuedItem == done.item)
+  #expect(intent.timeoutSeconds == nil)
+  #expect(done.confirmation(for: intent) == "Use front cover.jpg for Paper Lanterns?")
+}

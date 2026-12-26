@@ -79,23 +79,23 @@ class CheckModelsTests(unittest.TestCase):
         self.vad.write_bytes(b"v")
         cs_transcribe.check_models(self.model, self.vad)
 
-    def test_missing_model_names_file_option_and_folder(self) -> None:
+    def test_missing_model_names_file_and_settings(self) -> None:
         self.vad.write_bytes(b"v")
         with self.assertRaises(MissingToolError) as caught:
             cs_transcribe.check_models(self.model, self.vad)
         message = str(caught.exception)
         self.assertIn(str(self.model), message)
-        self.assertIn("--whisper-model", message)
-        self.assertIn(str(cs_transcribe.models_folder()), message)
+        self.assertIn("Whisper model", message)
+        self.assertIn("Setup models", message)
 
-    def test_missing_vad_model_names_its_option(self) -> None:
+    def test_missing_vad_model_names_its_label(self) -> None:
         self.model.write_bytes(b"m")
         with self.assertRaises(MissingToolError) as caught:
             cs_transcribe.check_models(self.model, self.vad)
         message = str(caught.exception)
         self.assertIn(str(self.vad), message)
-        self.assertIn("--vad-model", message)
-        self.assertNotIn("--whisper-model", message)
+        self.assertIn("voice-activity model", message)
+        self.assertNotIn("Whisper model", message)
 
     def test_a_folder_is_not_a_model(self) -> None:
         self.model.mkdir()
@@ -121,27 +121,25 @@ class MissingModelTests(unittest.TestCase):
         self.model.unlink()
         self.assertEqual(
             cs_transcribe.missing_model(self.model, self.vad),
-            "no Whisper model: model.bin was not found; link it into camsplit's "
-            "models folder, which categorize --help names, or name a copy with "
-            "--whisper-model",
+            "no Whisper model: model.bin was not found; run Setup models in Camsplit, "
+            "or choose the model file in Settings (Models)",
         )
 
-    def test_a_missing_vad_model_names_its_own_option(self) -> None:
+    def test_a_missing_vad_model_names_its_own_kind(self) -> None:
         self.vad.unlink()
         reason = cs_transcribe.missing_model(self.model, self.vad)
         self.assertEqual(
             reason,
-            "no voice activity model: vad.bin was not found; link it into camsplit's "
-            "models folder, which categorize --help names, or name a copy with "
-            "--vad-model",
+            "no voice activity model: vad.bin was not found; run Setup models in "
+            "Camsplit, or choose the model file in Settings (Models)",
         )
 
     def test_the_whisper_model_is_named_first(self) -> None:
         self.model.unlink()
         self.vad.unlink()
         reason = cs_transcribe.missing_model(self.model, self.vad)
-        self.assertIn("--whisper-model", reason or "")
-        self.assertNotIn("--vad-model", reason or "")
+        self.assertIn("Whisper model", reason or "")
+        self.assertNotIn("voice activity model", reason or "")
 
     def test_a_reason_names_no_folder(self) -> None:
         self.model.unlink()
@@ -151,7 +149,8 @@ class MissingModelTests(unittest.TestCase):
     def test_no_whisper_cli_says_what_is_missing(self) -> None:
         self.assertEqual(
             cs_transcribe.NO_WHISPER,
-            "Whisper is not installed: whisper-cli was not found on PATH",
+            "Whisper is not installed: whisper-cli was not found on PATH or standard "
+            "install folders",
         )
 
 

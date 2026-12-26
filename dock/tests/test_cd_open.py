@@ -197,7 +197,11 @@ class ReviewTest(OpenCase):
         with mock.patch("cd_review_server.serve_review", return_value=0) as serve:
             self.assertEqual(self.act(cd_open.review), (0, "", ""))
         serve.assert_called_once_with(
-            run_dir.resolve(), self.tape, self.opener, open_bin=cd_open.OPEN_BIN
+            run_dir.resolve(),
+            self.tape,
+            self.opener,
+            open_bin=cd_open.OPEN_BIN,
+            global_defaults=None,
         )
 
     def test_review_refuses_missing_record_missing_plan_and_outside_work(self) -> None:

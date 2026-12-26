@@ -66,6 +66,16 @@ class RetrainKeepsTrainedCharactersTest(unittest.TestCase):
         self.assertEqual(readings[5].day, date(1996, 6, 15))
         self.assertIn("reader: templates, retrain rounds: 0", log)
 
+    def test_a_retrain_that_drifts_from_bootstrap_templates_is_rejected(self) -> None:
+        texts = ["JUN 14 1997"] * 4 + ["JUN 15 1997"] * 4
+        with mock.patch("cs_glyphs_verify.templates_anchored", return_value=False):
+            readings, log = _read_dates(texts)
+        self.assertEqual(
+            [r.day for r in readings],
+            [date(1997, 6, 14)] * 4 + [date(1997, 6, 15)] * 4,
+        )
+        self.assertIn("reader: templates, retrain rounds: 0", log)
+
 
 #: A day-first tape in dotted dates. OCR misreads every 14.6.97, the only date that shows
 #: the day comes first, so the OCR reads alone give no order; the decoded lines do.

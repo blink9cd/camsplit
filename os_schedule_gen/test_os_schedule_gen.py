@@ -57,6 +57,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_hostile_args.py": 10,
     "test_hostile_values.py": 11,
     "test_install.py": 18,
+    "test_install_edge_cases.py": 12,
     "test_posix_units.py": 33,
     "test_samples.py": 2,
     "test_schedule_forms.py": 16,

@@ -29,6 +29,9 @@ from cs_errors import ProcessError
 SAMPLES = 8
 #: Seconds at a clip's start that get half the samples: titles are shot first.
 TITLE_WINDOW_S = 10.0
+#: Seconds left out at a clip's end when longer than two of them, so a seek never lands
+#: past the last video frame when the container or audio outlasts the video stream.
+TAIL_MARGIN_S = 0.5
 #: The letters a line needs to count as text rather than OCR speckle.
 MIN_LETTERS = 3
 #: The frames a line must recur in, after folding, to be kept.
@@ -73,17 +76,20 @@ def _on_step(t: float) -> float:
 def sample_times(duration: float) -> tuple[float, ...]:
     """The clip times to read, sorted: half in its first TITLE_WINDOW_S, half after.
 
-    A clip no longer than the window gets only the window's half; times that fall on the
-    same step are read once. Every time is before `duration`; none for an empty clip, or
-    for a NaN or infinite length, which no clip has.
+    A clip longer than two TAIL_MARGIN_S leaves that margin at its end so a seek never
+    lands past the last video frame. A clip whose usable end is no longer than the window
+    gets only the window's half; times that fall on the same step are read once. Every
+    time is before `duration`; none for an empty clip, or for a NaN or infinite length,
+    which no clip has.
     """
     if not (math.isfinite(duration) and duration > 0):
         return ()
-    head = min(TITLE_WINDOW_S, duration)
+    end = duration - TAIL_MARGIN_S if duration > 2 * TAIL_MARGIN_S else duration
+    head = min(TITLE_WINDOW_S, end)
     half = SAMPLES // 2
     times = evenly(0.0, head, half)
-    if duration > head:
-        times += evenly(head, duration - head, SAMPLES - half)
+    if end > head:
+        times += evenly(head, end - head, SAMPLES - half)
     return tuple(sorted({s for t in times if (s := _on_step(t)) < duration}))
 
 

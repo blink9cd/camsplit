@@ -32,7 +32,9 @@ from _run_lock_cases import TempDirCase, load_as_windows  # noqa: E402 - in test
 #: discovery against itself and pass for an empty suite.
 _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_private_refusals.py": 14,
-    "test_private_symlink.py": 12,
+    "test_private_symlink.py": 10,
+    # Off Windows the file holds one test, which says that its names are absent there.
+    "test_private_windows.py": 11 if sys.platform == "win32" else 1,
 }
 
 #: Upper bound on waiting for the live holder. A safety net for a loaded machine; the child

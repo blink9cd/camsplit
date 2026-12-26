@@ -148,7 +148,8 @@ class FolderTests(HistoryFileCase):
 
     def test_an_append_to_a_folder_raises_the_hosts_error(self) -> None:
         self.history.mkdir()
-        with self.assertRaises(IsADirectoryError):
+        expected = PermissionError if sys.platform == "win32" else IsADirectoryError
+        with self.assertRaises(expected):
             dk_history.append(self.state, record(1))
 
 

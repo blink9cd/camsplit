@@ -237,11 +237,16 @@ class PersistenceBoxTests(unittest.TestCase):
         self.assertIsNone(cs_locate.persistence_box([], FRAME_W, FRAME_H))
 
     def test_strokes_in_exactly_the_minimum_share_recur(self) -> None:
+        # Spread stamps evenly so local windows stay under WINDOW_RECUR_MIN and the
+        # global RECUR_MIN boundary is tested in isolation.
         shown = round(FRAMES * cs_locate.RECUR_MIN)
-        frames = _stamp_frames(WHITE, shown=shown)
-        self.assertIsNotNone(cs_locate.persistence_box(frames, FRAME_W, FRAME_H))
-        fewer = _stamp_frames(WHITE, shown=shown - 1)
-        self.assertIsNone(cs_locate.persistence_box(fewer, FRAME_W, FRAME_H))
+        for count, expect in ((shown, True), (shown - 1, False)):
+            picks = {i * FRAMES // count for i in range(count)}
+            frames = [_texture(i) for i in range(FRAMES)]
+            for i in picks:
+                _draw(frames[i], STAMP_TEXT, STAMP_ORIGIN, WHITE)
+            box = cs_locate.persistence_box(frames, FRAME_W, FRAME_H)
+            self.assertEqual(box is not None, expect)
 
     def test_a_stamp_under_the_steady_share_still_measures_its_ink(self) -> None:
         # Shown in 0.4 of frames: no pixel reaches STEADY_MIN, so the level falls back to
@@ -362,13 +367,13 @@ class PersistenceBoxTests(unittest.TestCase):
 
 @st.composite
 def _frame_sets(draw: st.DrawFn) -> tuple[list[np.ndarray], int, int]:
-    """Up to six frames of one size, each a copy of one base frame or its own noise."""
-    width = draw(st.integers(min_value=1, max_value=64))
-    height = draw(st.integers(min_value=1, max_value=64))
+    """Up to ten frames of one size, each a copy of one base frame or its own noise."""
+    width = draw(st.integers(min_value=1, max_value=48))
+    height = draw(st.integers(min_value=1, max_value=48))
     pixels = hnp.arrays(np.uint8, (height, width))
     base = draw(pixels)
     copies = st.one_of(st.just(base), pixels)
-    frames = draw(st.lists(copies, max_size=6))
+    frames = draw(st.lists(copies, max_size=10))
     return frames, width, height
 
 
@@ -460,12 +465,15 @@ class LocateStampTests(_fakes.FakeToolsCase):
         self.assertIsNone(cs_locate.locate_stamp(TAPE, FACTS, self.scratch))
 
     def test_every_grab_carries_its_timeout_and_no_ocr_runs(self) -> None:
-        def run(argv: list[str], timeout: float) -> subprocess.CompletedProcess[str]:
+        def run(
+            argv: list[str], timeout: float, *, memory_limit: int = 0
+        ) -> subprocess.CompletedProcess[str]:
+            del memory_limit
             Path(argv[-1].removeprefix("file:")).write_bytes(b"P5\n1 1\n255\n\x00")
             return subprocess.CompletedProcess(argv, 0, "", "")
 
         with (
-            mock.patch.object(cs_locate.cs_proc, "run", side_effect=run) as ran,
+            mock.patch.object(cs_locate.cs_proc, "run_bounded", side_effect=run) as ran,
             mock.patch.object(
                 cs_locate.cs_proc, "require_tool", side_effect=lambda name: name
             ) as required,

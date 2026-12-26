@@ -46,11 +46,18 @@ extension StatusModel {
     return TrackRecord.runNotes(record, spec: spec)
   }
 
-  /// What the selected run left to review. None until its record is read, so a line never
-  /// shows its fallback first and its own words after.
+  /// The selected run's whole-step error lines, none until its record is read.
+  var runErrors: [String] {
+    guard let record = selectedRecord, let spec = detail?.tracks else { return [] }
+    return TrackRecord.runErrors(record, spec: spec)
+  }
+
+  /// What the selected run left to review: whole-step errors from its record ahead of its
+  /// action's callouts. None until its record is read, so a line never shows its fallback
+  /// first and its own words after.
   var callouts: [ShownCallout] {
     guard let detail, loadedRecord == tracksRecord else { return [] }
-    return detail.callouts(loaded: selectedRecord)
+    return Callouts.forRunErrors(runErrors) + detail.callouts(loaded: selectedRecord)
   }
 
   /// The images the selected run's record names, or nil when it names none.
@@ -103,5 +110,6 @@ extension RunDetail {
   var usesRecord: Bool {
     let declaring = actions.first { $0.name == row.action }
     return tracks != nil || media != nil || declaring?.callouts.isEmpty == false
+      || usesGlobalRecord || (item.isEmpty && recordPath != nil)
   }
 }
