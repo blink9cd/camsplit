@@ -10,6 +10,8 @@ public enum SettingKind: String, Decodable, Sendable {
   case number
   /// An absolute folder path.
   case folder
+  /// A regular file path (leading `~` expanded).
+  case file
   /// One line of text, with an optional full-match pattern.
   case text
 }

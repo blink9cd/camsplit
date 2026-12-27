@@ -40,9 +40,11 @@ item, runs the tool's command on it, records the result and posts one notificati
   about a large drop. `src/dk_expand.py` expands a dropped folder into what it queues, and
   `src/dk_ask.py` shows the question.
 - `src/dk_history.py` appends and reads the run history.
-- `src/dk_notify.py` posts one macOS notification per finished item.
-- `src/dk_handoff.py` hands each finished or stranded job to the installed Dock app,
-  falling back to `dk_notify` when the app cannot take it.
+- `src/dk_notify.py` posts one macOS notification via `osascript` for runner-level errors
+  that have no job id (refused drops, unconfirmed large drops, and a stopped queue).
+- `src/dk_handoff.py` hands each finished or stranded job to the installed Dock app when
+  the app is allowed to post notifications, and stays silent otherwise (never falling back
+  to `osascript`).
 - `src/dk_app_open.py` opens the installed Dock app on the first job the Quick Action
   queued (`--via-app`).
 - `src/dk_quick_action.py` builds, installs and removes the Finder Quick Action.
@@ -274,8 +276,8 @@ notification cannot stop the queue. Phase 1 notifications carry no click action.
 ### Handing a result to the app
 
 When the Dock app is installed and may post notifications, the drainer hands it each
-finished or stranded job instead of posting its own, so the app's notification can open
-the run. Two files in the state folder decide it:
+finished or stranded job so the app's notification can open the run. Two files in the
+state folder decide it:
 
 | File | Written by | Holds |
 | --- | --- | --- |
@@ -289,8 +291,8 @@ the URL: the scheme must be an ASCII letter followed by up to 71 ASCII letters, 
 and hyphens, and the job id must match the spool's job id rule, so nothing from the
 item's name or path is ever in it.
 
-The drainer posts its own notification, as above, whenever the hand-off cannot happen
-or fails:
+The drainer stays silent (`none`) and never falls back to `osascript` whenever the
+hand-off cannot happen or fails:
 
 - `app.json` or `app-notifications.json` is missing, a link, over 64 KiB, not UTF-8 JSON,
   or not an object;
@@ -299,13 +301,13 @@ or fails:
   manifest's own, `<name>-dock`, and its `bundle` an absolute path to an existing folder
   whose name ends in `.app`, not a link, whose Info.plist names the manifest's own bundle
   id, `local.dockkit.<name>`; so a planted `app.json` naming another scheme, `https`
-  among them, never sends a result elsewhere or silences the drainer's own notification;
+  among them, never sends a result elsewhere;
 - the manifest has no `app` section;
 - `allowed` is anything but `true` (`1` and `"true"` do not count);
 - `open` exits nonzero, cannot start, or times out.
 
-Extra keys in either file are ignored. Neither failure is raised, so the queue goes on;
-when the fallback fails too, the item goes unannounced but keeps its history record.
+Extra keys in either file are ignored. A failure is never raised, so the queue goes on;
+the item goes unannounced and keeps its history record.
 Finished jobs and stranded jobs both hand off, each under its own job id. Items refused
 when queued and a stopped queue have no job id, so they stay on the runner's own
 notification.

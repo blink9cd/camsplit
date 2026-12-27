@@ -14,6 +14,15 @@ extension StatusModel {
   /// The declared tool settings, in manifest order; empty for an app declaring none.
   var toolSpecs: [SettingSpec] { settings.toolSettings }
 
+  /// The status bar's text, falling back to the unreadable tool-settings notice whenever
+  /// `toolSettingsUnreadable` is true so `Reset Settings…` stays reachable even after
+  /// selecting a run row clears `statusLine`.
+  var statusBarText: String? {
+    statusProblem
+      ?? statusLine
+      ?? (toolSettingsUnreadable ? ToolSettingsFile.unreadableMessage : nil)
+  }
+
   /// Read the tool settings file from *document*'s state folder, once, when the manifest
   /// declares any setting. An app declaring none never reads or writes the file. An
   /// unreadable file leaves `toolValues` nil so the Settings window stays disabled and
@@ -65,7 +74,8 @@ extension StatusModel {
   /// read.
   var settingNotice: SettingNotice? {
     guard let toolValues else { return nil }
-    return SettingNotice.make(toolSpecs, values: toolValues, folderExists: Self.folderExists)
+    return SettingNotice.make(
+      toolSpecs, values: toolValues, folderExists: Self.folderExists, fileExists: Self.fileExists)
   }
 
   /// Open the Settings window at the field of the setting *notice* names, and bring it
@@ -94,9 +104,10 @@ extension StatusModel {
   }
 
   /// Why *text*, typed into *spec*'s field, is not saved, or nil: the kit's check, and for a
-  /// folder whether it exists here.
+  /// folder or file whether it exists here.
   func toolReason(_ spec: SettingSpec, text: String) -> String? {
-    SettingForm.reason(spec, text: text, folderExists: Self.folderExists)
+    SettingForm.reason(
+      spec, text: text, folderExists: Self.folderExists, fileExists: Self.fileExists)
   }
 
   /// Keep *value* as *key*'s value, or blank it when it is none, and write the file. The
@@ -139,5 +150,11 @@ extension StatusModel {
     var isFolder: ObjCBool = false
     return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder)
       && isFolder.boolValue
+  }
+
+  /// Whether a regular file, or a link to one, stands at *path*.
+  nonisolated static func fileExists(_ path: String) -> Bool {
+    var info = stat()
+    return stat(path, &info) == 0 && info.st_mode & S_IFMT == S_IFREG
   }
 }

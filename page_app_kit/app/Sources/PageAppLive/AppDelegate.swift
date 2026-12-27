@@ -15,6 +15,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
   private var settingsPage: PageWindow?
   private var bridge: BridgeHandler?
   private var menus: MenuBuilder?
+  /// File URLs delivered via `application(_:open:)` before launch finishes.
+  private var pendingOpenURLs: [URL] = []
 
   override public init() {
     super.init()
@@ -47,7 +49,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
       .appendingPathComponent(SettingsTrust.webFolder, isDirectory: true)
     // The window's handler needs the bridge, and the bridge's replies need the windows.
     var late: BridgeHandler?
-    let page = PageWindow(title: settings.displayName, webRoot: web) {
+    let onFileDrop: (@MainActor ([String]) -> Void)? =
+      settings.documentKind == "file"
+      ? { @MainActor paths in _ = late?.handleFileDrop(paths, source: .window) } : nil
+    let page = PageWindow(
+      title: settings.displayName, webRoot: web, onFileDrop: onFileDrop
+    ) {
       late?.handle($0, from: .main)
     }
     let settingsPage: PageWindow? =
@@ -74,6 +81,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     self.menus = menus
     page.load()
     settingsPage?.load()
+    if !pendingOpenURLs.isEmpty {
+      let paths = pendingOpenURLs.filter(\.isFileURL).map(\.path)
+      pendingOpenURLs.removeAll()
+      if settings.documentKind == "file", !paths.isEmpty {
+        handler.handleFileDrop(paths, source: .dock)
+      }
+    }
     page.window.makeKeyAndOrderFront(nil)
     NSApp.activate()
   }
@@ -165,6 +179,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
+  /// Whether posting menu `item` to the main window should reopen it first when closed or
+  /// miniaturized.
+  static func shouldReopenMainForMenu(_ item: String) -> Bool {
+    item == MenuItem.open.rawValue
+      || item == MenuItem.new.rawValue
+      || item == MenuItem.doctor.rawValue
+  }
+
   /// Build the menu bar wired to `handler`, `recents`, and optional `settingsPage`.
   private func makeMenuBuilder(
     settings: AppSettings, handler: BridgeHandler, recents: RecentFolders,
@@ -173,7 +195,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     MenuBuilder(
       appName: settings.displayName, items: settings.menuItems,
       settingsMenu: settings.settingsMenu, doctorAction: settings.doctorAction,
-      onMenu: { [weak settingsPage] item in
+      newTitle: settings.newTitle,
+      onMenu: { [weak self, weak settingsPage] item in
         let ownsClose = Self.settingsOwnsClose(
           settingsWindow: settingsPage?.window, keyWindow: NSApp.keyWindow)
         let route = Self.routeMenu(
@@ -185,11 +208,17 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         case .closeSettings:
           settingsPage?.window.performClose(nil)
         case .postToMain:
+          if Self.shouldReopenMainForMenu(item) {
+            Self.reopenMainWindow(self?.page?.window)
+          }
           let menuTarget = item == MenuItem.doctor.rawValue ? settings.doctorAction : nil
           handler.postMenu(item, target: menuTarget)
         }
       },
-      onRecent: { handler.chooseRecent($0) },
+      onRecent: { [weak self] path in
+        Self.reopenMainWindow(self?.page?.window)
+        handler.chooseRecent(path)
+      },
       onClearRecents: {
         recents.clear()
         handler.recentsChanged?()
@@ -218,6 +247,19 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
   ) -> Bool {
     Self.reopenMainWindow(page?.window)
     return true
+  }
+
+  /// Files opened via Dock icon drop, Finder Open With, or Finder Quick Action.
+  public func application(_ sender: NSApplication, open urls: [URL]) {
+    let fileURLs = urls.filter(\.isFileURL)
+    guard !fileURLs.isEmpty else { return }
+    guard let bridge else {
+      pendingOpenURLs.append(contentsOf: fileURLs)
+      return
+    }
+    guard bridge.settings.documentKind == "file" else { return }
+    Self.reopenMainWindow(page?.window)
+    bridge.handleFileDrop(fileURLs.map(\.path), source: .dock)
   }
 
   /// A running backend action's process group is killed before the app quits, rather than

@@ -53,6 +53,40 @@ class BuildTests(unittest.TestCase):
         clip = cs_plan.PlanClip(1, 0.0, 1.0, (), None)
         self.assertEqual((clip.trim_head, clip.trim_tail), (0.0, 0.0))
 
+    def test_build_plan_sorts_and_renumbers_out_of_order_clips(self) -> None:
+        base = decision()
+        reversed_decision = cs_plan.Decision(
+            base.boundaries, base.rejected, tuple(reversed(base.clips)), base.dropped
+        )
+        plan = cs_plan.build_plan(
+            sample_plan().tape, "slug", None, reversed_decision, {}, "0.1"
+        )
+        self.assertEqual(
+            [(c.index, c.start, c.end) for c in plan.clips],
+            [(1, 0.0, 10.0), (2, 11.5, 30.0)],
+        )
+
+    def test_plan_to_doc_sorts_and_renumbers_out_of_order_clips(self) -> None:
+        base = sample_plan()
+        scrambled = cs_plan.Plan(
+            base.tape,
+            base.slug,
+            base.stamp_box,
+            base.settings,
+            base.boundaries,
+            base.rejected,
+            tuple(reversed(base.clips)),
+            base.tool_version,
+            base.dropped,
+        )
+        doc = cs_plan.plan_to_doc(scrambled)
+        clips = doc["clips"]
+        assert isinstance(clips, list)
+        self.assertEqual(
+            [(c["index"], c["start"], c["end"]) for c in clips],
+            [(1, 0.0, 10.0), (2, 11.5, 30.0)],
+        )
+
 
 class RoundTripTests(DocCase):
     def test_save_then_load_is_unchanged(self) -> None:

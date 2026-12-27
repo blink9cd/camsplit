@@ -208,3 +208,112 @@ func aDeliveryAfterTheWaitEndedAsksThePageAgain() async throws {
   page.deliver(#"{"step":2}"#)
   #expect(await pageValue(page, gotScript(2), within: 20) == "[1,2]")
 }
+
+/// Minimal `NSDraggingInfo` stub carrying a test `NSPasteboard` for `FileDropHostView` tests.
+@MainActor
+private final class FakeDraggingInfo: NSObject, @MainActor NSDraggingInfo {
+  let draggingPasteboard: NSPasteboard
+
+  init(pasteboard: NSPasteboard) {
+    self.draggingPasteboard = pasteboard
+  }
+
+  var draggingDestinationWindow: NSWindow? { nil }
+  var draggingSourceOperationMask: NSDragOperation { .copy }
+  var draggingLocation: NSPoint { .zero }
+  var draggedImageLocation: NSPoint { .zero }
+  var draggedImage: NSImage? { nil }
+  var draggingSource: Any? { nil }
+  var draggingSequenceNumber: Int { 0 }
+  var draggingFormation: NSDraggingFormation = .default
+  var animatesToDestination = false
+  var numberOfValidItemsForDrop = 1
+  var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+
+  func slideDraggedImage(to screenPoint: NSPoint) {}
+  func enumerateDraggingItems(
+    options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?,
+    classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any],
+    using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void
+  ) {}
+  func resetSpringLoading() {}
+}
+
+@MainActor
+@Test func fileDropHostViewOverlaySitsAboveWebViewAndTogglesOnHoverAndEnd() throws {
+  let scratch = try LiveScratch()
+  let page = PageWindow(
+    title: "Drop", webRoot: scratch.folder, onFileDrop: { _ in }, onMessage: { _ in })
+  let host = try #require(page.window.contentView as? FileDropHostView)
+  let overlay = host.highlightOverlay
+  let webViewIndex = try #require(host.subviews.firstIndex { $0 === page.webView })
+  let overlayIndex = try #require(host.subviews.firstIndex { $0 === overlay })
+  #expect(overlayIndex > webViewIndex)
+  #expect(overlay.frame == host.bounds)
+  #expect(overlay.autoresizingMask == [.width, .height])
+  #expect(overlay.hitTest(.zero) == nil)
+  #expect(!host.isDragHighlighted)
+  #expect(overlay.isHidden)
+
+  let fileBoard = NSPasteboard.withUniqueName()
+  defer { fileBoard.releaseGlobally() }
+  fileBoard.writeObjects([URL(filePath: scratch.path("resume.pdf")) as NSURL])
+  let fileDrag = FakeDraggingInfo(pasteboard: fileBoard)
+
+  #expect(host.draggingEntered(fileDrag) == .copy)
+  #expect(host.isDragHighlighted)
+  #expect(!overlay.isHidden)
+  #expect(overlay.layer?.borderWidth == 3)
+
+  host.draggingExited(fileDrag)
+  #expect(!host.isDragHighlighted)
+  #expect(overlay.isHidden)
+  #expect(overlay.layer?.borderWidth == 0)
+
+  #expect(host.draggingEntered(fileDrag) == .copy)
+  #expect(!overlay.isHidden)
+  host.draggingEnded(fileDrag)
+  #expect(!host.isDragHighlighted)
+  #expect(overlay.isHidden)
+  #expect(overlay.layer?.borderWidth == 0)
+}
+
+@MainActor
+@Test func fileDropHostViewDeliversDroppedPathsAndClearsOverlayOnPerformAndConclude() throws {
+  let scratch = try LiveScratch()
+  var dropped: [[String]] = []
+  let page = PageWindow(
+    title: "Drop", webRoot: scratch.folder, onFileDrop: { dropped.append($0) },
+    onMessage: { _ in })
+  let host = try #require(page.window.contentView as? FileDropHostView)
+  let overlay = host.highlightOverlay
+
+  let emptyBoard = NSPasteboard.withUniqueName()
+  defer { emptyBoard.releaseGlobally() }
+  let emptyDrag = FakeDraggingInfo(pasteboard: emptyBoard)
+  #expect(host.draggingEntered(emptyDrag) == [])
+  #expect(!host.isDragHighlighted)
+  #expect(overlay.isHidden)
+  #expect(!host.performDragOperation(emptyDrag))
+
+  let fileBoard = NSPasteboard.withUniqueName()
+  defer { fileBoard.releaseGlobally() }
+  let fileURL = URL(filePath: scratch.path("resume.pdf"))
+  fileBoard.writeObjects([fileURL as NSURL])
+  let fileDrag = FakeDraggingInfo(pasteboard: fileBoard)
+
+  #expect(host.draggingEntered(fileDrag) == .copy)
+  #expect(!overlay.isHidden)
+  #expect(host.performDragOperation(fileDrag))
+  #expect(!host.isDragHighlighted)
+  #expect(overlay.isHidden)
+  #expect(overlay.layer?.borderWidth == 0)
+  #expect(dropped == [[fileURL.path]])
+
+  #expect(host.draggingEntered(fileDrag) == .copy)
+  #expect(!overlay.isHidden)
+  host.concludeDragOperation(fileDrag)
+  #expect(!host.isDragHighlighted)
+  #expect(overlay.isHidden)
+  #expect(overlay.layer?.borderWidth == 0)
+}

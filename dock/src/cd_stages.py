@@ -215,7 +215,7 @@ def _stage_clean(
     clips_dir = _latest_clips_in_run(run_dir)
     if clips_dir is None:
         raise cd_job.JobFailed(f"clean: no clips folder in {run_dir}")
-    mode = routed.clean or "video"
+    mode = routed.clean or cd_route.DEFAULT_CLEAN_MODE
     clean_dir = cd_job.run_clean(base, clips_dir, mode, routed.clean_args)
     rows: list[cd_record.ClipRow] = [
         {"name": p.name, "outcome": "undated", "date": "", "why": "not yet categorized"}
@@ -234,7 +234,7 @@ def _stage_categorize(
     if clips_dir is None:
         raise cd_job.JobFailed(f"categorize: no clips folder in {run_dir}")
     splits_path = cd_job.splits_for(clips_dir)
-    sort_dir = cd_clean_step.latest_clean_for_clips(clips_dir) or clips_dir
+    sort_dir = cd_clean_step.resolve_sort_dir(clips_dir, cd_job.JobFailed)
     _split_args, cat_args = cd_job._apply_resume_scope(
         routed.split, routed.categorize, routed.resume_scope
     )

@@ -105,3 +105,26 @@ private func keyLetters(_ menu: NSMenu) -> [String] {
   try choose(items[2])
   #expect(received.texts == [#"{"event":"menu","item":"settings"}"#])
 }
+
+@MainActor
+@Test func doctorActionAndCustomNewTitleAppearInMenus() throws {
+  var chosen: [String] = []
+  let builder = MenuBuilder(
+    appName: "ResumeXray", items: [], settingsMenu: false, doctorAction: "selfcheck",
+    newTitle: "Open Resume", onMenu: { chosen.append($0) }, onRecent: { _ in },
+    onClearRecents: {})
+  defer { withExtendedLifetime(builder) {} }
+  let main = builder.mainMenu()
+  let appMenu = try #require(main.items.first?.submenu)
+  let doctorItem = try #require(appMenu.items.first { $0.title == "Preflight / Doctor…" })
+  #expect(doctorItem.keyEquivalent == "")
+  try choose(doctorItem)
+
+  let file = try #require(main.items[1].submenu)
+  let newItem = try #require(file.items.first)
+  #expect(newItem.title == "Open Resume")
+  #expect(newItem.keyEquivalent == "n")
+  try choose(newItem)
+
+  #expect(chosen == [MenuItem.doctor.rawValue, MenuItem.new.rawValue])
+}

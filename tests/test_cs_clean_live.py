@@ -91,7 +91,7 @@ class CleanLiveTests(unittest.TestCase):
         _write_clips(cls.clips, cls.tmp)
         before = [cs_area.fingerprint(p) for p in sorted(cls.clips.iterdir())]
         cls.code, cls.out, _ = _cli_case.run_main(
-            ["clean", "--clips-dir", str(cls.clips)]
+            ["clean", "--clips-dir", str(cls.clips), "--no-audio"]
         )
         after = [cs_area.fingerprint(p) for p in sorted(cls.clips.iterdir())]
         cls.unchanged = before == after

@@ -73,25 +73,38 @@ public enum SettingForm {
   }
 
   /// Why *text*, typed into *spec*'s field, is not saved, or nil: the kit's own check
-  /// (``SettingCheck/reason(_:_:)``), then, for a folder that passes it, whether
-  /// *folderExists* finds it, asked only of a full path that is not blank.
+  /// (``SettingCheck/reason(_:_:)``), then, for a folder or file that passes it, whether
+  /// *folderExists* or *fileExists* finds it, asked only of a full path that is not blank.
   public static func reason(
-    _ spec: SettingSpec, text: String, folderExists: (String) -> Bool
+    _ spec: SettingSpec,
+    text: String,
+    folderExists: (String) -> Bool,
+    fileExists: (String) -> Bool
   ) -> String? {
-    reason(spec, value: value(fromText: text, kind: spec.kind), folderExists: folderExists)
+    reason(
+      spec, value: value(fromText: text, kind: spec.kind),
+      folderExists: folderExists, fileExists: fileExists)
   }
 
   /// Why the stored *value* fails *spec*, or nil, as the field showing it would say: the
-  /// kit's own check, then, for a folder that passes it, whether *folderExists* finds it,
-  /// asked only of a full path that is not blank.
+  /// kit's own check, then, for a folder or file that passes it, whether *folderExists* or
+  /// *fileExists* finds it, asked only of a full path that is not blank.
   public static func reason(
-    _ spec: SettingSpec, value: SettingValue?, folderExists: (String) -> Bool
+    _ spec: SettingSpec,
+    value: SettingValue?,
+    folderExists: (String) -> Bool,
+    fileExists: (String) -> Bool
   ) -> String? {
     if let reason = SettingCheck.reason(spec, value) { return reason }
-    guard spec.kind == .folder, case .text(let path) = value, !folderExists(path) else {
+    guard case .text(let path) = value else { return nil }
+    switch spec.kind {
+    case .folder:
+      return folderExists(path) ? nil : SettingCheck.missingFolderReason
+    case .file:
+      return fileExists(SettingCheck.expandTilde(path)) ? nil : SettingCheck.missingFileReason
+    default:
       return nil
     }
-    return SettingCheck.missingFolderReason
   }
 
   /// The red line the form shows under *spec*'s field for *reason*: its label, then the

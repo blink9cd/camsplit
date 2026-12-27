@@ -32,17 +32,19 @@ public final class BridgeHandler {
   let settings: AppSettings
   let runner: any BackendRunner
   let requests: RequestFiles
-  private let panels: any NativePanels
+  let panels: any NativePanels
   private let recents: RecentFolders
   private let isFilePackage: @MainActor (String) -> Bool
   private let showSettings: (@MainActor () -> Void)?
-  private let secretsHome: URL
+  let secretsHome: URL
   let homebrewRoots: [String]
   let inheritedPath: String?
   let receive: @MainActor (WindowRole, String) -> Void
   var gate = BusyGate()
   /// The running backend action's handle and spec, or nil when idle.
   var running: (handle: any RunHandle, spec: ActionSpec)?
+  /// Identifier of the currently in-flight backend run, cleared when it finishes.
+  var activeRunID: UUID?
   /// Called once the stopped run has reported, for ``stopRunning(then:)``.
   var afterStop: [@MainActor () -> Void] = []
 
@@ -126,16 +128,37 @@ public final class BridgeHandler {
     receive(target, shapeEvent(.menu(item: item, target: menuTarget)))
   }
 
-  /// File > Open Recent chose `path`: tell the page to open it, or, when the folder is gone,
-  /// drop it from the list and tell the page that instead.
+  /// File > Open Recent chose `path`: tell the page to open it, or, when the document is gone
+  /// or no longer valid, drop it from the list and tell the page that instead.
   public func chooseRecent(_ path: String) {
-    guard Self.isFolder(path) else {
+    guard isValidRecent(path) else {
       dropMissing(path)
       return
     }
-    recents.note(path)
-    recentsChanged?()
-    receive(.main, shapeEvent(.recentChosen(path: path)))
+    if settings.documentKind == "file" {
+      receive(.main, shapeEvent(.fileDropped(paths: [path], source: .recent)))
+    } else {
+      noteRecent(path)
+      receive(.main, shapeEvent(.recentChosen(path: path)))
+    }
+  }
+
+  /// Handle raw filesystem paths dropped onto the window or opened via Dock/Finder.
+  public func handleFileDrop(_ paths: [String], source: FileDropSource) {
+    let decision = filterDroppedPaths(paths, acceptExtensions: settings.acceptExtensions)
+    for rejected in decision.rejected {
+      receive(.main, shapeEvent(.dropRejected(path: rejected.path, reason: rejected.reason)))
+    }
+    var valid: [String] = []
+    for path in decision.accepted {
+      if Self.isValidDocument(path, kind: "file") {
+        valid.append(path)
+      } else {
+        receive(.main, shapeEvent(.dropRejected(path: path, reason: "not a regular file")))
+      }
+    }
+    guard !valid.isEmpty else { return }
+    receive(.main, shapeEvent(.fileDropped(paths: valid, source: source)))
   }
 
   /// Stop the running backend action, whether or not the page may: the app is quitting.
@@ -193,7 +216,7 @@ public final class BridgeHandler {
     receive(target, shapeNativeReply(id: id, reply: .done))
   }
 
-  private func replyNative(id: String, _ detail: String, to target: WindowRole) {
+  func replyNative(id: String, _ detail: String, to target: WindowRole) {
     receive(target, shapeError(id: id, error: .native(detail)))
   }
 
@@ -227,14 +250,13 @@ public final class BridgeHandler {
     replyDone(id: id, to: target)
   }
 
-  /// The page opened the project at `path`: keep it first in Open Recent, or, when the
-  /// folder is gone, drop it and tell the page.
+  /// The page opened the document at `path`: keep it first in Open Recent, or, when the
+  /// document is gone or no longer valid, drop it and tell the page.
   private func openRecent(id: String, path: String, to target: WindowRole) {
-    if Self.isFolder(path) {
-      recents.note(path)
-      recentsChanged?()
+    if isValidRecent(path) {
+      noteRecent(path)
     } else {
-      dropMissing(path)
+      dropMissing(path, to: target)
     }
     replyDone(id: id, to: target)
   }
@@ -250,10 +272,33 @@ public final class BridgeHandler {
     replyDone(id: id, to: target)
   }
 
-  private func dropMissing(_ path: String) {
+  /// Record `path` in Open Recent and notify observers only when the list changed.
+  private func noteRecent(_ path: String) {
+    let before = recents.paths
+    recents.note(path)
+    if recents.paths != before {
+      recentsChanged?()
+    }
+  }
+
+  private func dropMissing(_ path: String, to target: WindowRole = .main) {
+    let before = recents.paths
     recents.drop(path)
-    recentsChanged?()
-    receive(.main, shapeEvent(.recentMissing(path: path)))
+    if recents.paths != before {
+      recentsChanged?()
+    }
+    receive(target, shapeEvent(.recentMissing(path: path)))
+  }
+
+  /// Whether `path` exists as the expected document kind and, in file mode, matches
+  /// `acceptExtensions`.
+  private func isValidRecent(_ path: String) -> Bool {
+    guard Self.isValidDocument(path, kind: settings.documentKind) else { return false }
+    if settings.documentKind == "file" {
+      return !filterDroppedPaths([path], acceptExtensions: settings.acceptExtensions).accepted
+        .isEmpty
+    }
+    return true
   }
 
   /// Whether `path` is a folder that exists.
@@ -261,6 +306,14 @@ public final class BridgeHandler {
     var isDirectory: ObjCBool = false
     return FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory)
       && isDirectory.boolValue
+  }
+
+  /// Whether `path` exists as the expected document kind (`"file"` or `"folder"`).
+  static func isValidDocument(_ path: String, kind: String) -> Bool {
+    var status = stat()
+    guard stat(path, &status) == 0 else { return false }
+    let fileType = status.st_mode & S_IFMT
+    return kind == "file" ? fileType == S_IFREG : fileType == S_IFDIR
   }
 }
 
@@ -283,79 +336,6 @@ extension BridgeHandler {
       secretStatus(id: id, secretID: secretID, to: source)
     default:
       break
-    }
-  }
-
-  /// Check status of a declared secret via `lstat` only (never reading secret bytes).
-  private func secretStatus(id: String, secretID: String, to target: WindowRole) {
-    guard let spec = settings.secrets.first(where: { $0.id == secretID }) else {
-      return replyNative(id: id, "no secret named \(secretID)", to: target)
-    }
-    switch SecretStore.status(for: spec, home: secretsHome) {
-    case .success(let status):
-      receive(target, shapeNativeReply(id: id, reply: .secretStatus(status)))
-    case .failure(let error):
-      replyNative(id: id, error.description, to: target)
-    }
-  }
-
-  /// Open the native secure sheet for `secretID`, supporting atomic write/remove, permission
-  /// tightening (`O_NOFOLLOW` + `fchmod`), and safe leaf-symlink replacement, returning only
-  /// `{id, configured, mode_ok}` to the page.
-  private func openSecretSheet(id: String, secretID: String, from role: WindowRole) {
-    guard let spec = settings.secrets.first(where: { $0.id == secretID }) else {
-      return replyNative(id: id, "no secret named \(secretID)", to: role)
-    }
-    let configured: Bool
-    let modeOK: Bool
-    let symlinked: Bool
-    switch SecretStore.status(for: spec, home: secretsHome) {
-    case .success(let status):
-      configured = status.configured
-      modeOK = status.modeOK
-      symlinked = false
-    case .failure(.symlinkRefused) where SecretStore.isLeafSymlink(for: spec, home: secretsHome):
-      configured = false
-      modeOK = false
-      symlinked = true
-    case .failure(let error):
-      return replyNative(id: id, error.description, to: role)
-    }
-    let home = secretsHome
-    let sheetState = SecretSheetState(
-      configured: configured, modeOK: modeOK, symlinked: symlinked)
-    panels.enterSecret(spec, state: sheetState, from: role) { [weak self] outcome in
-      guard let self else { return }
-      let result = Self.applySecretOutcome(
-        outcome, spec: spec, home: home, symlinked: symlinked)
-      switch result {
-      case .success(let status):
-        receive(role, shapeNativeReply(id: id, reply: .secretStatus(status)))
-      case .failure(let error):
-        replyNative(id: id, error.description, to: role)
-      }
-    }
-  }
-
-  /// Execute the user's chosen secret-sheet action against `SecretStore`.
-  private static func applySecretOutcome(
-    _ outcome: SecretSheetResult, spec: SecretSpec, home: URL, symlinked: Bool
-  ) -> Result<SecretStatus, SecretError> {
-    if symlinked {
-      return switch outcome {
-      case .save(let value): SecretStore.replaceSymlink(value: value, for: spec, home: home)
-      case .removeSymlink: SecretStore.removeSymlink(for: spec, home: home)
-      case .cancel, .fixPermissions, .remove:
-        // Preserve `.symlinkRefused` on cancel so JS never sees a false non-symlinked status.
-        .failure(.symlinkRefused("refusing symlink in secret target path"))
-      }
-    }
-    return switch outcome {
-    case .save(let value): SecretStore.write(value: value, for: spec, home: home)
-    case .fixPermissions: SecretStore.fixPermissions(for: spec, home: home)
-    case .removeSymlink: SecretStore.removeSymlink(for: spec, home: home)
-    case .remove: SecretStore.remove(for: spec, home: home)
-    case .cancel: SecretStore.status(for: spec, home: home)
     }
   }
 

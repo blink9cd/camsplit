@@ -177,6 +177,7 @@ def check_value(
     spec: SettingSpec,
     value: SettingValue | None,
     is_folder: Callable[[str], bool] = os.path.isdir,
+    is_file: Callable[[str], bool] = os.path.isfile,
 ) -> str | None:
     """Why *value* fails *spec*, or None; blank passes unless the setting is required."""
     if value is None or value == "":
@@ -193,6 +194,8 @@ def check_value(
         return forbidden
     if spec.kind == "folder":
         return _folder_reason(value, is_folder)
+    if spec.kind == "file":
+        return _file_reason(value, is_file)
     return (
         None
         if spec.pattern is None or spec.pattern.fullmatch(value)
@@ -235,14 +238,23 @@ def _folder_reason(value: str, is_folder: Callable[[str], bool]) -> str | None:
     return None if is_folder(value) else "is not a folder that exists"
 
 
+def _file_reason(value: str, is_file: Callable[[str], bool]) -> str | None:
+    """Why *value* is no file setting's value, or None; expands a leading `~`."""
+    expanded = os.path.expanduser(value)
+    if not os.path.isabs(expanded):
+        return "must be a full path"
+    return None if is_file(expanded) else "is not a file that exists"
+
+
 def check_values(
     specs: Sequence[SettingSpec],
     values: Mapping[str, SettingValue],
     is_folder: Callable[[str], bool] = os.path.isdir,
+    is_file: Callable[[str], bool] = os.path.isfile,
 ) -> str | None:
     """The first of *specs* whose value fails, as ``setting "<label>": <why>``, or None."""
     for spec in specs:
-        reason = check_value(spec, values.get(spec.key), is_folder)
+        reason = check_value(spec, values.get(spec.key), is_folder, is_file)
         if reason is not None:
             return f'setting "{spec.label}": {reason}'
     return None
@@ -267,7 +279,9 @@ def settings_argv(
             argv.extend(dict(spec.args).get(str(value), ()))
         else:
             ((_name, (option,)),) = spec.args
-            argv.extend((option, _argv_text(value)))
+            text = _argv_text(value)
+            rendered = os.path.expanduser(text) if spec.kind == "file" else text
+            argv.extend((option, rendered))
     return argv
 
 

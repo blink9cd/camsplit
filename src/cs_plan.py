@@ -148,9 +148,10 @@ def build_plan(
     tool_version: str,
 ) -> Plan:
     """Assemble the Plan for one tape from analyze's decision and the settings it used."""
+    ordered = sorted(decision.clips, key=lambda c: (c.start, c.end))
     clips = tuple(
         PlanClip(
-            index=c.index,
+            index=idx,
             start=c.start,
             end=c.end,
             flags=c.flags,
@@ -160,7 +161,7 @@ def build_plan(
             trim_head=c.trim_head,
             trim_tail=c.trim_tail,
         )
-        for c in decision.clips
+        for idx, c in enumerate(ordered, start=1)
     )
     return Plan(
         tape,
@@ -221,7 +222,12 @@ def plan_to_doc(plan: Plan) -> _Doc:
         "dropped": [
             {"start": d.start, "end": d.end, "reason": d.reason} for d in plan.dropped
         ],
-        "clips": [_clip_doc(c) for c in plan.clips],
+        "clips": [
+            _clip_doc(_with_index(c, idx))
+            for idx, c in enumerate(
+                sorted(plan.clips, key=lambda c: (c.start, c.end)), start=1
+            )
+        ],
     }
 
 
@@ -434,7 +440,7 @@ def _renumber(clips: list[PlanClip]) -> tuple[PlanClip, ...]:
     The overlap error names the later clip by its position in the file, so you can
     find the entry you edited.
     """
-    order = sorted(range(len(clips)), key=lambda i: clips[i].start)
+    order = sorted(range(len(clips)), key=lambda i: (clips[i].start, clips[i].end))
     out: list[PlanClip] = []
     for number, pos in enumerate(order, start=1):
         clip = clips[pos]

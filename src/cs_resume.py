@@ -3,7 +3,8 @@
 Read-only: inspects existing `work/<slug>/run-NN` folders without modifying or deleting
 any partial run. A run counts as complete only when its `plan.json`
 matches the input tape's name, size, and head SHA-256, `report.html` exists, and (for
-`split`) a `splits*.csv` and `clips*` folder exist beside it.
+`split`) a `splits*.csv` and `clips*` folder exist beside it — plus a complete matching
+`clean*/clean.json` when cleaning is enabled.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import csv
 import functools
 import io
+import json
 import os
 import re
 import stat
@@ -21,6 +23,8 @@ from typing import Final
 
 import cs_analyze
 import cs_categorize_inputs
+import cs_clean
+import cs_clean_record
 import cs_cut
 import cs_plan
 import cs_report
@@ -28,6 +32,7 @@ from cs_errors import CamsplitError
 
 _RUN_RE = re.compile(r"^run-(\d+)$")
 _CLIPS_DIR_RE = re.compile(r"^clips(?:-\d+)?$")
+_CLEAN_DIR_RE = re.compile(r"^clean(?:-\d+)?$")
 _SPLITS_GLOB = "splits*.csv"
 MAX_SPLITS_BYTES: Final = 4 * 1024 * 1024
 
@@ -105,8 +110,56 @@ def splits_matches_pair(
     )
 
 
-def _has_cut_outputs(run: Path, plan: cs_plan.Plan) -> bool:
-    """True when `run` holds a matching (splits*.csv, clips*) pair with all planned clips."""
+def _clean_dir_complete(clean_dir: Path, clips_name: str, expected: set[str]) -> bool:
+    """True when `clean_dir` has a valid complete `clean.json` and regular clips for `clips_name`."""
+    record_path = clean_dir / cs_clean.RECORD_NAME
+    if is_symlink_or_reparse(record_path) or not record_path.is_file():
+        return False
+    try:
+        raw = cs_plan.read_regular_bytes(record_path, max_bytes=MAX_SPLITS_BYTES)
+        doc = json.loads(raw.decode("utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError, RecursionError):
+        return False
+    if (
+        not isinstance(doc, dict)
+        or doc.get("schema") != cs_clean_record.SCHEMA
+        or doc.get("source") != clips_name
+    ):
+        return False
+    rows = doc.get("clips")
+    if not isinstance(rows, list):
+        return False
+    ok_names: set[str] = set()
+    for row in rows:
+        if not isinstance(row, dict) or row.get("status") != "OK":
+            return False
+        name = row.get("file")
+        if not isinstance(name, str) or name != Path(name).name or name.startswith("."):
+            return False
+        ok_names.add(name)
+    if not expected.issubset(ok_names):
+        return False
+    return all(
+        not is_symlink_or_reparse(clean_dir / name) and (clean_dir / name).is_file()
+        for name in ok_names
+    )
+
+
+def _has_clean_for(run: Path, clips_name: str, expected: set[str]) -> bool:
+    """True when `run` holds a complete non-symlink `clean*` dir for `clips_name`."""
+    return any(
+        not is_symlink_or_reparse(p)
+        and p.is_dir()
+        and _CLEAN_DIR_RE.match(p.name)
+        and _clean_dir_complete(p, clips_name, expected)
+        for p in run.iterdir()
+    )
+
+
+def _has_cut_outputs(
+    run: Path, plan: cs_plan.Plan, *, need_clean: bool = False
+) -> bool:
+    """True when `run` holds a matching (splits*.csv, clips*) pair (and clean* if required)."""
     splits_files = [
         p
         for p in run.glob(_SPLITS_GLOB)
@@ -124,10 +177,22 @@ def _has_cut_outputs(run: Path, plan: cs_plan.Plan) -> bool:
     if not plan.clips:
         return True
     expected = {cs_cut.clip_name(plan.slug, c.index) for c in plan.clips}
-    return any(splits_matches_pair(s, clips_dirs, expected) for s in splits_files)
+    for splits_path in splits_files:
+        for name, cdir in clips_dirs.items():
+            if splits_matches_pair(splits_path, {name: cdir}, expected):
+                if not need_clean or _has_clean_for(run, name, expected):
+                    return True
+    return False
 
 
-def completed_run(tape: Path, work: Path, slug: str, *, need_cut: bool) -> Path | None:
+def completed_run(
+    tape: Path,
+    work: Path,
+    slug: str,
+    *,
+    need_cut: bool,
+    need_clean: bool = False,
+) -> Path | None:
     """Return the latest completed `run-NN` for `tape` under `work/slug`, or None."""
     tape_dir = work / slug
     if is_symlink_or_reparse(tape_dir) or not tape_dir.is_dir():
@@ -146,7 +211,7 @@ def completed_run(tape: Path, work: Path, slug: str, *, need_cut: bool) -> Path 
             plan = cs_plan.load_plan(plan_path)
             if not cs_plan.tape_matches_file(plan.tape, tape):
                 continue
-            if need_cut and not _has_cut_outputs(run, plan):
+            if need_cut and not _has_cut_outputs(run, plan, need_clean=need_clean):
                 continue
         except (CamsplitError, OSError):
             continue
@@ -161,12 +226,15 @@ def skip_or_run(
     *,
     resume: bool,
     need_cut: bool,
+    need_clean: bool = False,
     run: Callable[[], bool],
     safe: Callable[[object], str],
 ) -> bool:
     """Skip `tape` with a SKIP line when `resume` finds a completed run, else call `run`."""
     if resume:
-        existing = completed_run(tape, work, slug, need_cut=need_cut)
+        existing = completed_run(
+            tape, work, slug, need_cut=need_cut, need_clean=need_clean
+        )
         if existing is not None:
             print(f"SKIP {safe(tape)} -> {safe(existing)}", file=sys.stdout)
             return True
@@ -178,6 +246,7 @@ def run_batch(
     *,
     resume: bool,
     need_cut: bool,
+    need_clean: bool = False,
     run_one: Callable[[Path, Path, str], bool],
     safe: Callable[[object], str],
 ) -> int:
@@ -189,6 +258,7 @@ def run_batch(
             slug,
             resume=resume,
             need_cut=need_cut,
+            need_clean=need_clean,
             run=functools.partial(run_one, tape, root, slug),
             safe=safe,
         )

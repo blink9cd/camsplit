@@ -31,9 +31,18 @@ public enum NativeRequest: Equatable, Sendable {
 
   /// The longest `open-settings` target accepted, in Unicode scalars.
   static let maxSettingsTarget = 64
+  /// The longest `save-file` `suggested_name` accepted, in Unicode scalars.
+  static let maxSuggestedName = 255
   /// The largest serialized `sync-window` state object accepted, in UTF-8 bytes.
   /// Set to 256 KiB to leave headroom above clients' 128 KiB project state files.
   static let maxSyncWindowBytes = 262_144
+
+  /// The `native` error detail for a `save-file` `suggested_name` outside its rules.
+  static let suggestedNameProblem =
+    "the save-file suggested_name must be 1 to 255 characters, with no path separators or control or format characters"
+  /// The `native` error detail for malformed `choose-file` extensions.
+  static let chooseFileExtensionsProblem =
+    "each choose-file extension must match ^[a-z0-9]{1,16}$"
 
   /// The `native` error detail for a request missing the fields `action` needs.
   static func badRequest(_ action: NativeAction) -> String {
@@ -49,16 +58,9 @@ public enum NativeRequest: Equatable, Sendable {
     case .chooseFolder: .success(.chooseFolder)
     case .cancel: .success(.cancel)
     case .chooseFile:
-      decodeBody(FileFields.self, for: action, from: request) { fields in
-        let exts = fields.extensions ?? []
-        return fields.directories == true
-          ? .chooseFileOrDirectory(extensions: exts)
-          : .chooseFile(extensions: exts)
-      }
+      decodeChooseFile(request)
     case .saveFile:
-      decodeBody(SaveFields.self, for: action, from: request) {
-        .saveFile(source: $0.source, suggestedName: $0.suggestedName)
-      }
+      decodeSaveFile(request)
     case .reveal:
       decodeBody(PathFields.self, for: action, from: request) { .reveal(path: $0.path) }
     case .openRecent:
@@ -100,6 +102,42 @@ public enum NativeRequest: Equatable, Sendable {
     } catch {
       return .failure(.native(badRequest(action)))
     }
+  }
+
+  /// Decode `choose-file`: optional `extensions` (each matching `^[a-z0-9]{1,16}$`) and
+  /// optional `directories` flag.
+  private static func decodeChooseFile(_ request: Data) -> Result<NativeRequest, BridgeError> {
+    guard let fields = try? JSONDecoder().decode(FileFields.self, from: request) else {
+      return .failure(.native(badRequest(.chooseFile)))
+    }
+    let exts = fields.extensions ?? []
+    guard exts.allSatisfy({ AppSettings.isWellFormedExtension(".\($0)") }) else {
+      return .failure(.native(chooseFileExtensionsProblem))
+    }
+    return .success(
+      fields.directories == true
+        ? .chooseFileOrDirectory(extensions: exts)
+        : .chooseFile(extensions: exts))
+  }
+
+  /// Decode `save-file`: `source` and sanitized `suggested_name` (1 to 255 scalars, no path
+  /// separators or Cc/Cf characters).
+  private static func decodeSaveFile(_ request: Data) -> Result<NativeRequest, BridgeError> {
+    guard let fields = try? JSONDecoder().decode(SaveFields.self, from: request) else {
+      return .failure(.native(badRequest(.saveFile)))
+    }
+    guard isValidSuggestedName(fields.suggestedName) else {
+      return .failure(.native(suggestedNameProblem))
+    }
+    return .success(.saveFile(source: fields.source, suggestedName: fields.suggestedName))
+  }
+
+  /// Whether `name` is a safe suggested filename for `save-file`.
+  private static func isValidSuggestedName(_ name: String) -> Bool {
+    guard name != ".", name != ".." else { return false }
+    guard (1...maxSuggestedName).contains(name.utf8.count) else { return false }
+    let scalars = name.unicodeScalars
+    return !scalars.contains { $0 == "/" || $0 == "\\" || isControlOrFormat($0) }
   }
 
   /// Decode `open-settings`: optional `target` (null or string, <= 64 scalars, no Cc or Cf),

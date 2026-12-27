@@ -234,7 +234,7 @@ class AnnounceTests(StreamCase):
     """The drainer writes which way each result was announced to its stderr."""
 
     def test_the_drainer_writes_how_it_announced(self) -> None:
-        for answer in ("app", "runner", "none"):
+        for answer in ("app", "none"):
             with self.subTest(answer=answer):
                 dk_spool.make_private_dir(self.state)
                 self.queue(f"Stopped {answer}")
@@ -258,12 +258,12 @@ class AnnounceTests(StreamCase):
                     ],
                 )
 
-    def test_a_real_announce_without_the_app_says_runner(self) -> None:
+    def test_a_real_announce_without_the_app_says_none(self) -> None:
         self.queue("Album")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             (record,) = self.drain_with()
-        self.assertIn(f"announced {record.job_id}: runner\n", err.getvalue())
+        self.assertIn(f"announced {record.job_id}: none\n", err.getvalue())
 
     def test_the_announced_line_follows_a_stderr_with_no_final_newline(self) -> None:
         self.queue("Album")
@@ -271,9 +271,7 @@ class AnnounceTests(StreamCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             (record,) = self.drain_with()
-        self.assertIn(
-            f"half a line\nannounced {record.job_id}: runner\n", err.getvalue()
-        )
+        self.assertIn(f"half a line\nannounced {record.job_id}: none\n", err.getvalue())
 
     def test_a_stderr_ending_its_line_gets_no_blank_line(self) -> None:
         self.queue("Album")
@@ -282,7 +280,7 @@ class AnnounceTests(StreamCase):
         with contextlib.redirect_stderr(err):
             (record,) = self.drain_with()
         self.assertIn(
-            f"a whole line\nannounced {record.job_id}: runner\n", err.getvalue()
+            f"a whole line\nannounced {record.job_id}: none\n", err.getvalue()
         )
 
 
@@ -343,7 +341,7 @@ class StopRequestTests(StreamCase):
     """A stop request naming the job makes its record a stop, whatever the exit."""
 
     def test_a_requested_stop_is_recorded_as_stopped_even_on_exit_130(self) -> None:
-        (item,) = self.queue("Album")
+        self.queue("Album")
         (job,) = dk_spool.pending(self.state)
 
         def request(argv: Sequence[str]) -> None:
@@ -355,7 +353,7 @@ class StopRequestTests(StreamCase):
             (record.exit_code, record.summary),
             (dk_drain.STOPPED_EXIT, dk_drain.STOPPED_SUMMARY),
         )
-        self.assertEqual(self.notifier.posted, [(item.name, dk_drain.STOPPED_SUMMARY)])
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(self.leftovers(), [])
         self.assertEqual(list((self.state / "running").iterdir()), [])
 

@@ -4,8 +4,8 @@
 // PageAppLiveTests proves its order, its bound, and its removals over a suite of its own.
 import Foundation
 
-/// The project folders the page reported opening, newest first, as paths only: no bookmark,
-/// no file contents, and nothing else about the project.
+/// The recent documents (project folders or files) the page reported opening, newest first,
+/// as paths only: no bookmark, no file contents, and nothing else about the document.
 @MainActor
 public final class RecentFolders {
   /// The most folders kept.

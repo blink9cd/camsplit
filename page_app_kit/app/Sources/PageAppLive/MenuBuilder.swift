@@ -13,18 +13,20 @@ public final class MenuBuilder: NSObject {
   private let items: [MenuItemSpec]
   private let settingsMenu: Bool
   private let doctorAction: String?
+  private let newTitle: String
   private let onMenu: @MainActor (String) -> Void
   private let onRecent: @MainActor (String) -> Void
   private let onClearRecents: @MainActor () -> Void
   private let recentMenu = NSMenu(title: "Open Recent")
 
   /// A builder naming the app `appName`, adding `items` to File after Close, optionally adding
-  /// `Settings…` (`Cmd-,`) to the app menu when `settingsMenu` is true, sending each menu
-  /// item's id to `onMenu`, a chosen recent folder to `onRecent`, and Clear Menu to
-  /// `onClearRecents`.
+  /// `Settings…` (`Cmd-,`) to the app menu when `settingsMenu` is true, optionally adding
+  /// `Preflight / Doctor…` when `doctorAction` is non-nil, titling `File > New` with
+  /// `newTitle`, sending each menu item's id to `onMenu`, a chosen recent document to
+  /// `onRecent`, and Clear Menu to `onClearRecents`.
   public init(
     appName: String, items: [MenuItemSpec], settingsMenu: Bool = false,
-    doctorAction: String? = nil,
+    doctorAction: String? = nil, newTitle: String = "New",
     onMenu: @escaping @MainActor (String) -> Void,
     onRecent: @escaping @MainActor (String) -> Void,
     onClearRecents: @escaping @MainActor () -> Void
@@ -33,6 +35,7 @@ public final class MenuBuilder: NSObject {
     self.items = items
     self.settingsMenu = settingsMenu
     self.doctorAction = doctorAction
+    self.newTitle = newTitle
     self.onMenu = onMenu
     self.onRecent = onRecent
     self.onClearRecents = onClearRecents
@@ -49,7 +52,8 @@ public final class MenuBuilder: NSObject {
     return bar
   }
 
-  /// Rebuild File > Open Recent from `paths`, newest first, each shown by its folder name.
+  /// Rebuild File > Open Recent from `paths`, newest first, each shown by its display name
+  /// (file or folder).
   public func updateRecents(_ paths: [String]) {
     recentMenu.removeAllItems()
     for path in paths {
@@ -105,7 +109,7 @@ public final class MenuBuilder: NSObject {
   /// File: the fixed items, then the declared ones, each telling the page its id.
   func fileMenu() -> NSMenu {
     let menu = NSMenu(title: "File")
-    menu.addItem(pageItem("New", MenuItem.new.rawValue, key: "n"))
+    menu.addItem(pageItem(newTitle, MenuItem.new.rawValue, key: "n"))
     menu.addItem(pageItem("Open…", MenuItem.open.rawValue, key: "o"))
     let recent = NSMenuItem(title: "Open Recent", action: nil, keyEquivalent: "")
     recent.submenu = recentMenu

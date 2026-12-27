@@ -83,18 +83,24 @@ class CleanCliTests(CleanCliCase):
         self.assertEqual(encode[encode.index("-crf") + 1], "20")
         self.assertEqual(encode[encode.index("-preset") + 1], "fast")
 
-    def test_audio_filters_every_clip_through_the_chain(self) -> None:
-        code, _, _ = self._main("--audio")
-        self.assertEqual(code, 0)
-        for encode in self._encodes():
-            self.assertEqual(encode[encode.index("-af") + 1], cs_clean.AUDIO_CHAIN)
-            self.assertEqual(encode[encode.index("-c:a") + 1], "aac")
+    def test_audio_filters_every_clip_by_default_and_with_flag(self) -> None:
+        for extra in ((), ("--audio",)):
+            with self.subTest(extra=extra):
+                self.ffmpeg.calls.clear()
+                code, _, _ = self._main(*extra)
+                self.assertEqual(code, 0)
+                for encode in self._encodes():
+                    self.assertEqual(
+                        encode[encode.index("-af") + 1], cs_clean.AUDIO_CHAIN
+                    )
+                    self.assertEqual(encode[encode.index("-c:a") + 1], "aac")
 
-    def test_without_audio_no_clip_is_filtered(self) -> None:
-        code, _, _ = self._main()
+    def test_no_audio_copies_every_clip_without_filtering(self) -> None:
+        code, _, _ = self._main("--no-audio")
         self.assertEqual(code, 0)
         for encode in self._encodes():
             self.assertNotIn("-af", encode)
+            self.assertEqual(encode[encode.index("-c:a") + 1], "copy")
 
     def test_a_clip_changed_mid_run_exits_1(self) -> None:
         self.ffmpeg.on_encode = [self.first]
@@ -202,9 +208,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(args.clips_dir, Path("c"))
         self.assertEqual(cs_clean_cli.settings_from(args), CleanSettings())
 
-    def test_audio_sets_the_setting_and_its_absence_clears_it(self) -> None:
+    def test_audio_defaults_on_and_no_audio_clears_it(self) -> None:
         parser = self._clean_parser()
-        for extra, expected in (([], False), (["--audio"], True)):
+        for extra, expected in (
+            ([], True),
+            (["--audio"], True),
+            (["--no-audio"], False),
+        ):
             with self.subTest(extra=extra):
                 args = parser.parse_args(["--clips-dir", "c", *extra])
                 self.assertIs(cs_clean_cli.settings_from(args).audio, expected)
@@ -213,12 +223,12 @@ class ParserTests(unittest.TestCase):
         text = " ".join(self._clean_parser().format_help().split())
         self.assertIn(cs_clean.AUDIO_CHAIN, text)
         self.assertIn(f"AAC at {cs_clean.AUDIO_BITRATE}", text)
-        self.assertIn("unless --audio", text)
+        self.assertIn("--no-audio", text)
 
     def test_the_help_names_the_prerequisites_and_every_default(self) -> None:
         text = self._clean_parser().format_help()
         self.assertIn("ffmpeg", text)
-        for default in ("(default: auto)", "(default: 8)", "(default: 4)",
+        for default in ("(default: auto)", "(default: 12)", "(default: 4)",
                         "(default: light)", "(default: 18)", "(default: medium)"):  # fmt: skip
             self.assertIn(default, text)
 

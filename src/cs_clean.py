@@ -34,7 +34,7 @@ CLIP_DEMUXER = cs_probe.CLIP_DEMUXER
 DEINTERLACE_MODES = ("auto", "on", "off")
 DEFAULT_DEINTERLACE = "auto"
 #: The head-switching band's default height in lines, and the tallest band allowed.
-DEFAULT_BAND_LINES, MAX_BAND_LINES = 8, 64
+DEFAULT_BAND_LINES, MAX_BAND_LINES = 12, 64
 #: How far left the chroma moves by default, in pixels, and the furthest allowed.
 DEFAULT_CHROMA_SHIFT, MAX_CHROMA_SHIFT = 4, 16
 #: --denoise's words, and each one's hqdn3d strengths (None runs no denoiser).
@@ -80,7 +80,8 @@ class CleanSettings:
     denoise: str = DEFAULT_DENOISE
     crf: int = cs_cut.DEFAULT_CRF
     preset: str = "medium"
-    audio: bool = False
+    audio: bool = True
+    audio_bitrate: str = AUDIO_BITRATE
 
     def __post_init__(self) -> None:
         """Refuse any value out of range or not one of the listed words."""
@@ -90,6 +91,10 @@ class CleanSettings:
         _check_int("band_lines", self.band_lines, 0, MAX_BAND_LINES)
         _check_int("chroma_shift", self.chroma_shift, 0, MAX_CHROMA_SHIFT)
         _check_int("crf", self.crf, cs_cut.CRF_MIN, cs_cut.CRF_MAX)
+        try:
+            cs_cut.bitrate(self.audio_bitrate)
+        except ValueError as exc:
+            raise UsageError(f"audio_bitrate: {exc}") from exc
 
 
 @dataclass(frozen=True)
@@ -232,21 +237,21 @@ def _audio_args(settings: CleanSettings) -> list[str]:
     """Copy every audio stream, or filter each through AUDIO_CHAIN into AAC."""
     if not settings.audio:
         return ["-c:a", "copy"]
-    return ["-af", AUDIO_CHAIN, "-c:a", "aac", "-b:a", AUDIO_BITRATE]
+    return ["-af", AUDIO_CHAIN, "-c:a", "aac", "-b:a", settings.audio_bitrate]
 
 
-def _check_audio_durations(
-    source: Sequence[float | None], cleaned: Sequence[float | None]
-) -> None:
+def _check_audio_durations(source: ProbeFacts, cleaned: ProbeFacts) -> None:
     """ProcessError unless every audio stream kept its source's duration within slack."""
-    if len(cleaned) != len(source):
+    if len(cleaned.audio_durations) != len(source.audio_durations):
         raise ProcessError(
-            f"the cleaned clip has {len(cleaned)} audio stream(s), "
-            f"not the source's {len(source)}"
+            f"the cleaned clip has {len(cleaned.audio_durations)} audio stream(s), "
+            f"not the source's {len(source.audio_durations)}"
         )
-    for index, (want, got) in enumerate(zip(source, cleaned, strict=True)):
-        if want is None or got is None:
-            raise ProcessError(f"audio stream {index} has no duration to compare")
+    for index, (want_raw, got_raw) in enumerate(
+        zip(source.audio_durations, cleaned.audio_durations, strict=True)
+    ):
+        want = source.duration if want_raw is None else want_raw
+        got = cleaned.duration if got_raw is None else got_raw
         if not (abs(got - want) <= AUDIO_DURATION_SLACK_S):
             raise ProcessError(
                 f"cleaned audio stream {index} lasts {got:.3f} s, "
@@ -279,7 +284,7 @@ def check_cleaned(
             f"{source.duration:.3f} s"
         )
     if audio and source.has_audio:
-        _check_audio_durations(source.audio_durations, cleaned.audio_durations)
+        _check_audio_durations(source, cleaned)
 
 
 def check_rate(source: ProbeFacts) -> None:
@@ -318,6 +323,6 @@ def skip_reason(path: Path) -> str | None:
         return "not a file"
     if path.name.endswith(cs_cut.PART_SUFFIX):
         return "a part file left by an unfinished encode"
-    if path.suffix != CLIP_SUFFIX:
+    if path.suffix.lower() != CLIP_SUFFIX:
         return f"not a {CLIP_SUFFIX} clip"
     return None

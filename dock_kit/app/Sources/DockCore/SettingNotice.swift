@@ -16,15 +16,16 @@ public struct SettingNotice: Equatable, Sendable {
   public let text: String
 
   /// The notice for the stored *values* of the declared *specs*, or nil when every one
-  /// passes; *folderExists* is asked only of a folder value the kit's check passes.
+  /// passes; *folderExists* and *fileExists* are asked only of values the kit's check passes.
   public static func make(
     _ specs: [SettingSpec], values: [String: SettingValue],
-    folderExists: (String) -> Bool
+    folderExists: (String) -> Bool,
+    fileExists: (String) -> Bool
   ) -> SettingNotice? {
     for spec in specs {
       guard
         let reason = SettingForm.reason(
-          spec, value: values[spec.key], folderExists: folderExists)
+          spec, value: values[spec.key], folderExists: folderExists, fileExists: fileExists)
       else { continue }
       let line = sentence(SettingForm.line(spec, reason: reason))
       return SettingNotice(key: spec.key, text: "\(line) \(advice)")

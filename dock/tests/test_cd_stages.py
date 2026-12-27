@@ -107,6 +107,7 @@ class CleanStepAndRouteBranchTest(dock_case.JobCase):
                 rev_mock.call_args.kwargs["global_defaults"],
                 {
                     "keep_retire": True,
+                    "clean_mode": "video+audio",
                     "work": str(self.work),
                     "whisper_model": "/models/w.bin",
                     "vad_model": "/models/v.bin",
@@ -129,7 +130,7 @@ class CleanStepAndRouteBranchTest(dock_case.JobCase):
         )
         self.assertEqual(
             cd_cli._global_defaults(cd_route.Routed(None, [], [])),
-            {"keep_retire": True},
+            {"keep_retire": True, "clean_mode": "video+audio"},
         )
 
     def test_review_tape_picker_validation_and_server_work_pinning(self) -> None:
@@ -170,6 +171,21 @@ class CleanStepAndRouteBranchTest(dock_case.JobCase):
 
 class StandaloneStagesTest(dock_case.JobCase):
     """Full branch coverage of dock/src/cd_stages.py."""
+
+    @staticmethod
+    def _valid_plan_json() -> str:
+        plan = cs_plan.Plan(
+            tape=cs_plan.TapeId("a.mp4", 10, 10.0, "a" * 64),
+            slug="a",
+            stamp_box=None,
+            settings={},
+            boundaries=(),
+            rejected=(),
+            clips=(cs_plan.PlanClip(1, 0.0, 10.0, (), None, 0.0, 0.0),),
+            tool_version="0.5.1",
+            dropped=(),
+        )
+        return json.dumps(cs_plan.plan_to_doc(plan))
 
     def _run(
         self,
@@ -289,25 +305,12 @@ class StandaloneStagesTest(dock_case.JobCase):
         self.assertEqual(self._run("analyze")[0], cd_job.FAILED)
         self.script("analyze", {"exit": 0, "stdout": ["nothing"]})
         self.assertEqual(self._run("analyze")[0], cd_job.FAILED)
-        valid_plan = cs_plan.plan_to_doc(
-            cs_plan.Plan(
-                tape=cs_plan.TapeId("a.mp4", 10, 10.0, "a" * 64),
-                slug="a",
-                stamp_box=None,
-                settings={},
-                boundaries=(),
-                rejected=(),
-                clips=(cs_plan.PlanClip(1, 0.0, 10.0, (), None, 0.0, 0.0),),
-                tool_version="0.4.0",
-                dropped=(),
-            )
-        )
         self.script(
             "analyze",
             {
                 "stdout": [f"OK {self.tape} -> {self.split_run} (1 clips)"],
                 "files": {
-                    str(self.split_run / "plan.json"): json.dumps(valid_plan),
+                    str(self.split_run / "plan.json"): self._valid_plan_json(),
                     str(self.split_run / "signals.json"): "{}",
                 },
             },
@@ -469,6 +472,27 @@ class StandaloneStagesTest(dock_case.JobCase):
         # Interrupt handling returns 130.
         with mock.patch.object(cd_job, "run_child", side_effect=cd_job.Stopped):
             self.assertEqual(self._run("analyze")[0], cd_job.STOPPED)
+
+    def test_categorize_refuses_incomplete_clean_and_allows_absent_clean(self) -> None:
+        run = self.split_run
+        clips = run / "clips"
+        clips.mkdir(parents=True)
+        (run / "plan.json").write_text(
+            self._valid_plan_json(), encoding="utf-8", newline="\n"
+        )
+        (clips / "a_clip01.mp4").write_bytes(b"v")
+        (run / "splits.csv").write_text(
+            "clip,file,start,end,duration,flags,first_stamp\n"
+            "1,clips/a_clip01.mp4,0.000,10.000,10.000,,\n",
+            encoding="utf-8",
+            newline="\n",
+        )
+        self.script("categorize", self.categorized([entry("a_clip01.mp4")]))
+        self.assertEqual(self._run("categorize")[0], 0)
+        (run / "clean").mkdir()
+        code_bad, _out_bad, err_bad = self._run("categorize")
+        self.assertEqual(code_bad, cd_job.FAILED)
+        self.assertIn("re-run Clean", err_bad)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct entry point

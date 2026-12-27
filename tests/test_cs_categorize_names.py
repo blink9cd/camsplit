@@ -140,6 +140,23 @@ class CompactTapeTagTest(unittest.TestCase):
     def test_empty_or_punctuation_slug_falls_back(self) -> None:
         self.assertEqual(cs_categorize_names.compact_tape_tag("___"), "tape")
 
+    def test_strips_c1_controls_guards_reserved_names_and_caps_utf8_bytes(self) -> None:
+        # Strips \x7f-\x9f control chars
+        self.assertEqual(
+            cs_categorize_names.condense_scene("Birthday\x7f\x85\x9fParty"),
+            "Birthday Party",
+        )
+        # Guards Windows reserved device names
+        for reserved in ("CON", "prn", "AUX", "nul", "COM1", "lpt9"):
+            tag = cs_categorize_names.compact_tape_tag(reserved)
+            self.assertNotEqual(tag.upper(), reserved.upper())
+        # Enforces UTF-8 byte cap <= 255 bytes on multi-byte Unicode captions
+        src = _source("家" * 20, 1)
+        vote = DateVote(date(1997, 6, 14), "15:41", 1.0, 5, 5, "")
+        scene = Scene("🎉" * 100, "made", "", "m")
+        placed = cs_categorize_names.clean_placement(src, vote, (), scene, None)
+        self.assertLessEqual(len(placed.relpath.name.encode("utf-8")), 255)
+
 
 class PickSummaryAndPlacementTest(unittest.TestCase):
     """pick_summary and clean_placement handle scene, title-text, and no-summary cases."""

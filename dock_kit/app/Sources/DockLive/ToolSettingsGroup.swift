@@ -107,6 +107,21 @@ struct ToolSettingsGroup: View {
             .accessibilityIdentifier(Self.identifier(spec) + ".choose")
         }
       }
+    case .file:
+      checked(spec) {
+        HStack {
+          field(spec)
+          Button("Choose…") { chooseFile(spec) }
+            .accessibilityIdentifier(Self.identifier(spec) + ".choose")
+          if !text(spec).isEmpty {
+            Button("Clear") {
+              drafts[spec.key] = ""
+              write(spec)
+            }
+            .accessibilityIdentifier(Self.identifier(spec) + ".clear")
+          }
+        }
+      }
     case .number, .text:
       checked(spec) { field(spec) }
     }
@@ -184,6 +199,23 @@ struct ToolSettingsGroup: View {
     }
     guard panel.runModal() == .OK, let url = panel.url else { return }
     drafts[spec.key] = SettingForm.folderText(chosen: url.path(percentEncoded: false))
+    write(spec)
+  }
+
+  /// Ask for a single regular file with the open panel, and write it as *spec*'s value at
+  /// once when one is chosen and passes the check.
+  private func chooseFile(_ spec: SettingSpec) {
+    let panel = NSOpenPanel()
+    panel.canChooseDirectories = false
+    panel.canChooseFiles = true
+    panel.allowsMultipleSelection = false
+    let current = SettingCheck.expandTilde(text(spec))
+    if current.hasPrefix("/") {
+      panel.directoryURL = URL(filePath: current, directoryHint: .notDirectory)
+        .deletingLastPathComponent()
+    }
+    guard panel.runModal() == .OK, let url = panel.url else { return }
+    drafts[spec.key] = url.path(percentEncoded: false)
     write(spec)
   }
 

@@ -167,6 +167,12 @@ class ReservedNamesTest(SettingsKeysCase):
         message = self.refused(doc)
         self.assertIn("open-file", message)
 
+    def test_malformed_document_new_title_is_refused(self) -> None:
+        for bad in ("", "x" * 41, "bad\ntitle", "bad\u202etitle"):
+            with self.subTest(bad=bad):
+                doc = self.document(document={"kind": "folder", "new_title": bad})
+                self.assertIn("document.new_title", self.refused(doc))
+
 
 if __name__ == "__main__":  # pragma: no cover - the suite's direct entry point
     unittest.main()

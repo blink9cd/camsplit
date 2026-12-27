@@ -65,6 +65,15 @@ private func inked(_ rep: NSBitmapImageRep, rows: Range<Int>? = nil) -> Set<Int>
   #expect(try bitmap(of: row(longReason, light: light)).pixelsHigh == firstLine)
 }
 
+@Test @MainActor func aCompactProblemRowStaysOneLineAndKeepsFullTooltip() throws {
+  let multiLine = "Build failed (exit 2)\n" + endlessReason
+  let compact = ProblemRow(
+    light: .failed, name: "Sweep", detail: multiLine, time: "2:15 PM", compact: true,
+    control: .acknowledge {})
+  #expect(try bitmap(of: compact).pixelsHigh == firstLine)
+  #expect(compact.tooltip == multiLine + "  2:15 PM")
+}
+
 @Test @MainActor func aReasonTakesTheLinesItNeedsUpToTwo() throws {
   let none = try bitmap(of: row("")).pixelsHigh
   let short = try bitmap(of: row("exit 1")).pixelsHigh

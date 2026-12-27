@@ -297,3 +297,17 @@ def clean_clips(
         raise
     _confirm_all(clips, prints)
     return folder, run
+
+
+def clean_or_raise(
+    clips_dir: Path, settings: CleanSettings, *, tool_version: str
+) -> Path:
+    """Clean every clip in `clips_dir` and return the folder; ProcessError on clip failure."""
+    folder, run = clean_clips(clips_dir, settings, tool_version=tool_version)
+    failed = [r for r in run.results if not r.ok]
+    if failed:
+        raise ProcessError(
+            f"clean failed on {len(failed)} of {len(run.results)} clip(s): "
+            f"{failed[0].reason}"
+        )
+    return folder

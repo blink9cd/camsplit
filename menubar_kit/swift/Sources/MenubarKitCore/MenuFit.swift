@@ -11,6 +11,12 @@ public struct MenuFit: Sendable, Equatable {
   private static let mediumRows = 5
   /// The rows it shows past that.
   private static let largeRows = 8
+  /// A scrollable section's max height on a small or unknown screen, in points.
+  private static let smallSectionHeight = 130.0
+  /// A scrollable section's max height on a medium screen, in points.
+  private static let mediumSectionHeight = 150.0
+  /// A scrollable section's max height on a large screen, in points.
+  private static let largeSectionHeight = 180.0
   /// Where a screen stops being a small one.
   private static let mediumHeight = 800.0
   /// The tallest a medium screen is.
@@ -24,6 +30,8 @@ public struct MenuFit: Sendable, Equatable {
 
   /// The most rows a section shows before the rest fold.
   public let rowsShown: Int
+  /// The most a scrollable section grows before it scrolls, in points.
+  public let sectionScrollHeight: Double
   /// The most an open fold grows before it scrolls.
   public let foldHeight: Double
   /// The most the menu grows before it scrolls.
@@ -35,13 +43,18 @@ public struct MenuFit: Sendable, Equatable {
   /// The fit for a screen with `screenHeight` usable points, nil or 0 when not known.
   public init(screenHeight: Double?) {
     guard let height = screenHeight, height > 0 else {
-      (rowsShown, foldHeight, maxHeight) = (Self.smallRows, Self.unknownFoldHeight, .infinity)
+      (rowsShown, sectionScrollHeight, foldHeight, maxHeight) = (
+        Self.smallRows, Self.smallSectionHeight, Self.unknownFoldHeight, .infinity
+      )
       return
     }
     if height < Self.mediumHeight {
       rowsShown = Self.smallRows
+      sectionScrollHeight = Self.smallSectionHeight
     } else {
-      rowsShown = height <= Self.largeHeight ? Self.mediumRows : Self.largeRows
+      let isMedium = height <= Self.largeHeight
+      rowsShown = isMedium ? Self.mediumRows : Self.largeRows
+      sectionScrollHeight = isMedium ? Self.mediumSectionHeight : Self.largeSectionHeight
     }
     foldHeight = height * Self.foldShare
     maxHeight = height - Self.bottomGap
@@ -52,6 +65,41 @@ public struct MenuFit: Sendable, Equatable {
 
   /// Whether a menu with `content` points of content is cut, and so must scroll.
   public func scrolls(content: Double) -> Bool { content > maxHeight }
+
+  /// A bounded sub-list's height when its content is `content` points tall, capped at `limit`
+  /// (defaulting to `foldHeight`).
+  public func boundedHeight(content: Double, limit: Double? = nil) -> Double {
+    min(content, limit ?? foldHeight)
+  }
+
+  /// Whether a bounded sub-list with `content` points of content exceeds `limit` (defaulting
+  /// to `foldHeight`), and so must scroll.
+  public func boundedScrolls(content: Double, limit: Double? = nil) -> Bool {
+    content > (limit ?? foldHeight)
+  }
+}
+
+/// Which edges of a bounded scroll box have off-screen rows beyond them.
+public struct ScrollEdges: Sendable, Equatable {
+  /// Tolerance in points so sub-pixel rounding at the ends does not leave a stray indicator.
+  private static let tolerance = 1.0
+
+  /// Whether rows sit above the top of the viewport.
+  public let above: Bool
+  /// Whether rows sit below the bottom of the viewport.
+  public let below: Bool
+
+  /// Edges for a scroll box whose content starts at `contentMinY` in the scroll view's
+  /// coordinate space (0 at rest, negative when scrolled down), with `contentHeight` in a
+  /// `viewportHeight`-tall box.
+  public init(contentMinY: Double, contentHeight: Double, viewportHeight: Double) {
+    guard contentHeight > viewportHeight + Self.tolerance else {
+      (above, below) = (false, false)
+      return
+    }
+    above = contentMinY < -Self.tolerance
+    below = contentMinY + contentHeight > viewportHeight + Self.tolerance
+  }
 }
 
 /// A section's rows, split into those shown and those behind its "N more" fold.

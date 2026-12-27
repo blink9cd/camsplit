@@ -88,7 +88,15 @@ _LEAD_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
     (re.compile(r"^The\s+", re.IGNORECASE), ""),
 )
 #: Characters forbidden in cross-platform or cloud-drive filenames.
-_BAD_CHARS_RE: Final = re.compile(r'[<>:"/\\|?*\x00-\x1f]+')
+_BAD_CHARS_RE: Final = re.compile(r'[<>:"/\\|?*\x00-\x1f\x7f-\x9f]+')
+#: Windows reserved device names (case-insensitive) that cannot be bare filename stems.
+_WINDOWS_RESERVED: Final = frozenset(
+    {"CON", "PRN", "AUX", "NUL"}
+    | {f"COM{n}" for n in range(1, 10)}
+    | {f"LPT{n}" for n in range(1, 10)}
+)
+#: Maximum UTF-8 byte length for a generated filename stem (leaves room for `.mp4`/`.txt`).
+MAX_STEM_BYTES: Final = 240
 #: Trailing words dropped so trimmed titles do not end mid-phrase.
 _DANGLING_END: Final = frozenset(
     {
@@ -178,6 +186,20 @@ def condense_scene(text: str) -> str:
     return result[0].upper() + result[1:]
 
 
+def _guard_reserved(name: str) -> str:
+    """Suffix *name* with `_` if its base stem is a Windows reserved device name."""
+    base = name.split(".", 1)[0].rstrip(" .").upper()
+    return f"{name}_" if base in _WINDOWS_RESERVED else name
+
+
+def _cap_utf8_bytes(text: str, max_bytes: int) -> str:
+    """Trim *text* to at most *max_bytes* UTF-8 bytes without splitting a character."""
+    encoded = text.encode("utf-8")
+    if len(encoded) <= max_bytes:
+        return text
+    return encoded[:max_bytes].decode("utf-8", errors="ignore").rstrip(" .-_")
+
+
 def compact_tape_tag(tape_slug: str) -> str:
     """Shorten *tape_slug* to a compact provenance tag for clean filenames."""
     match = _VENDOR_SLUG_RE.match(tape_slug)
@@ -190,7 +212,7 @@ def compact_tape_tag(tape_slug: str) -> str:
     if not spaced:
         return "tape"
     if len(spaced) <= MAX_TAG_CHARS:
-        return spaced
+        return _guard_reserved(spaced)
     words = spaced.split()
     kept: list[str] = []
     for word in words:
@@ -198,7 +220,7 @@ def compact_tape_tag(tape_slug: str) -> str:
         if len(trial) > MAX_TAG_CHARS and kept:
             break
         kept.append(word)
-    return " ".join(kept)[:MAX_TAG_CHARS].rstrip(" .-_")
+    return _guard_reserved(" ".join(kept)[:MAX_TAG_CHARS].rstrip(" .-_"))
 
 
 def pick_summary(scene: Scene | None, title: TitleRead | None) -> str:
@@ -218,24 +240,38 @@ def clean_placement(
     flags: tuple[Flag, ...],
     scene: Scene | None,
     title: TitleRead | None,
+    *,
+    tag: str | None = None,
 ) -> Placement:
     """Build a human-readable relative path under `by_year/` or `undated/`."""
-    tag = compact_tape_tag(source.tape_slug)
-    clip_tag = f"{tag} c{source.index:02d}"
+    resolved_tag = compact_tape_tag(source.tape_slug) if tag is None else tag
+    clip_tag = f"{resolved_tag} c{source.index:02d}"
     summary = pick_summary(scene, title)
     if flags:
         stem = f"{clip_tag} - {summary}" if summary else clip_tag
+        stem = _guard_reserved(_cap_utf8_bytes(stem, MAX_STEM_BYTES))
         return Placement(PurePosixPath(UNDATED, f"{stem}.mp4"), flags)
     if vote.day is None:
         raise ValueError("a clip with no voted day must carry the no-stamp flag")
     date_part = vote.day.isoformat()
     if vote.hhmm is not None:
         date_part += " " + vote.hhmm.replace(":", "-")
-    stem = (
-        f"{date_part} - {summary} ({clip_tag})"
-        if summary
-        else f"{date_part} - {clip_tag}"
-    )
+    if summary:
+        suffix = f" ({clip_tag})"
+        budget = (
+            MAX_STEM_BYTES
+            - len(f"{date_part} - ".encode("utf-8"))
+            - len(suffix.encode("utf-8"))
+        )
+        capped_summary = _cap_utf8_bytes(summary, max(0, budget))
+        stem = (
+            f"{date_part} - {capped_summary}{suffix}"
+            if capped_summary
+            else f"{date_part} - {clip_tag}"
+        )
+    else:
+        stem = f"{date_part} - {clip_tag}"
+    stem = _guard_reserved(_cap_utf8_bytes(stem, MAX_STEM_BYTES))
     year = f"{vote.day.year:04d}"
     return Placement(PurePosixPath(BY_YEAR, year, f"{stem}.mp4"), flags)
 

@@ -55,6 +55,8 @@ _KEYS = st.sampled_from(
         "open_file_extensions",
         "secrets",
         "doctor_action",
+        "accept_extensions",
+        "quick_action",
         "unknown",
     ]
 )
@@ -302,13 +304,66 @@ class FilesTest(ClientCase):
         (self.folder / "icon" / "app-icon-small.svg").unlink()
         self.assertIn("app-icon-small.svg", self.refused(client_document()))
 
-    def test_a_document_that_is_not_a_folder_kind_is_refused(self) -> None:
+    def test_a_document_that_is_not_a_known_kind_is_refused(self) -> None:
         for document in (
-            {"kind": "file", "new_title": "x"},
+            {"kind": "archive", "new_title": "x"},
             {"kind": "folder", "new_title": ""},
+            {"kind": "file", "new_title": "x"},
         ):
             with self.subTest(document=document):
                 self.refused(self.edited(with_key("document", document)))
+
+    def test_file_document_manifest_accepts_extensions_and_quick_action(self) -> None:
+        document = self.edited(
+            lambda d: d.update(
+                document={"kind": "file", "new_title": "New Document"},
+                accept_extensions=[".pdf", ".docx", ".txt"],
+                quick_action={
+                    "title": "Inspect with Example Pages",
+                    "utis": ["com.adobe.pdf", "public.plain-text"],
+                },
+            )
+        )
+        manifest = self.load(document)
+        self.assertEqual(manifest.document_kind, "file")
+        self.assertEqual(manifest.accept_extensions, (".pdf", ".docx", ".txt"))
+        assert manifest.quick_action is not None
+        self.assertEqual(manifest.quick_action.title, "Inspect with Example Pages")
+        self.assertEqual(
+            manifest.quick_action.utis, ("com.adobe.pdf", "public.plain-text")
+        )
+        report = "\n".join(pak_manifest.describe(manifest))
+        self.assertIn("accept extensions: .pdf, .docx, .txt", report)
+        self.assertIn("quick action: Inspect with Example Pages", report)
+
+    def test_invalid_accept_extensions_or_quick_action_is_refused(self) -> None:
+        bad_cases: tuple[dict[str, object], ...] = (
+            {"accept_extensions": "pdf"},
+            {"accept_extensions": ["pdf"]},
+            {"accept_extensions": [".PDF"]},
+            {"accept_extensions": [".pdf", ".pdf"]},
+            {"accept_extensions": [f".e{i}" for i in range(17)]},
+            {"quick_action": "bad"},
+            {"quick_action": {"title": "a/b", "utis": ["com.adobe.pdf"]}},
+            {"quick_action": {"title": "   ", "utis": ["com.adobe.pdf"]}},
+            {"quick_action": {"title": "Inspect", "utis": []}},
+            {"quick_action": {"title": "Inspect", "utis": ["bad uti"]}},
+            {
+                "quick_action": {
+                    "title": "Inspect",
+                    "utis": ["com.adobe.pdf", "com.adobe.pdf"],
+                }
+            },
+            {
+                "quick_action": {
+                    "title": "Inspect",
+                    "utis": [f"a.b{i}" for i in range(17)],
+                }
+            },
+        )
+        for extra in bad_cases:
+            with self.subTest(extra=extra):
+                self.refused({**client_document(), **extra})
 
 
 class ReadTest(ClientCase):
@@ -354,20 +409,14 @@ class BakedSettingsTest(ClientCase):
 
     def test_the_keys_are_the_swift_contracts(self) -> None:
         baked = self.bake()
-        self.assertEqual(
-            set(baked),
-            {
-                "name",
-                "display_name",
-                "python",
-                "actions",
-                "menu_items",
-                "settings_menu",
-                "open_file_extensions",
-                "secrets",
-                "doctor_action",
-            },
+        expected = set(
+            (
+                "name display_name python actions menu_items settings_menu "
+                "open_file_extensions secrets doctor_action document_kind "
+                "new_title accept_extensions"
+            ).split()
         )
+        self.assertEqual(set(baked), expected)
         self.assertEqual(baked["name"], "example-pages")
         self.assertEqual(baked["display_name"], "Example Pages")
         self.assertEqual(baked["python"], str(Path("/invented/bin/python3").absolute()))
@@ -375,6 +424,9 @@ class BakedSettingsTest(ClientCase):
         self.assertEqual(baked["open_file_extensions"], [])
         self.assertEqual(baked["secrets"], [])
         self.assertIsNone(baked["doctor_action"])
+        self.assertEqual(baked["document_kind"], "folder")
+        self.assertEqual(baked["new_title"], "New Example")
+        self.assertEqual(baked["accept_extensions"], [])
         for action in baked["actions"].values():
             self.assertEqual(set(action), {"command", "timeout_seconds", "cancelable"})
 

@@ -71,7 +71,7 @@ function makeEl(tag) {
   };
 }
 
-test("F03/F04/F14: loopback replan skips loadRun, keep hidden when unset, prototype keys ignored, nullable cleanModeSelect", async () => {
+test("loopback replan skips loadRun, keep hidden when unset, prototype keys ignored, nullable cleanModeSelect", async () => {
   const els = {
     openRunBtn: makeEl("button"),
     cancelBtn: makeEl("button"),
@@ -94,7 +94,7 @@ test("F03/F04/F14: loopback replan skips loadRun, keep hidden when unset, protot
   assert.equal(els.optKeepDest.value, "/kept/dir");
   assert.equal(els.keepOutputsBtn.classList.contains("hidden"), false);
 
-  // F14: prototype property names must not match focusSettingField.
+  // Prototype property names must not match focusSettingField.
   focusSettingField(els, "toString");
   focusSettingField(els, "constructor");
   assert.equal(els.optWork.focused, false);
@@ -132,18 +132,18 @@ test("F03/F04/F14: loopback replan skips loadRun, keep hidden when unset, protot
     isLoopback: true,
   });
 
-  // F03: loopback replan keeps success banner and does NOT auto-call loadRun (would 403).
+  // Loopback replan keeps success banner and does NOT auto-call loadRun (would 403).
   await runners.runReplan();
   assert.deepEqual(loaded, []);
   assert.match(banners.at(-1) || "", /Replanned into run-02/);
   assert.match(banners.at(-1) || "", /Re-open Review/);
 
-  // F14: nullable cleanModeSelect defaults to "video".
+  // Nullable cleanModeSelect defaults to "video+audio".
   await runners.runClean();
-  assert.equal(calls.at(-1)?.req.clean_mode, "video");
+  assert.equal(calls.at(-1)?.req.clean_mode, "video+audio");
 });
 
-test("F05 parity: stages.js sends model keys only for categorize-clips and work only when not loopback", async () => {
+test("stages.js sends model keys only for categorize-clips and work only when not loopback", async () => {
   const els = {
     optWork: Object.assign(makeEl("input"), { value: "/w" }),
     optWhisper: Object.assign(makeEl("input"), { value: "/w.bin" }),
@@ -180,7 +180,7 @@ test("F05 parity: stages.js sends model keys only for categorize-clips and work 
   assert.equal(calls[2].req.work, "/w");
 });
 
-test("F12 & branch coverage: render.js shows inline error and reverts invalid boundary times", async () => {
+test("render.js shows inline error and reverts invalid boundary times", async () => {
   globalThis.document = /** @type {any} */ ({
     createElement: (tag) => makeEl(String(tag)),
     getElementById: (id) => makeEl(id),

@@ -199,8 +199,7 @@ necessarily the tool: the tool runs in a session of its own, so it may still be 
 The kit cannot tell a Stop from a crash, so it treats them alike. The next drainer,
 holding the lock, records each such job in the history with exit code `-4` and the
 summary `stopped before it finished`, removes its file, and announces it once: handed to
-the app under its job id when the app may take it, else one notification titled with the
-item's name. The record's start and end times are both the time it
+the app under its job id when the app may take it, or silent otherwise. The record's start and end times are both the time it
 was recorded, since the run's real start is not kept. Its `record` (and `record_base`)
 is the one the stopped drainer's `running.json` named, when that file names the same job id (it is read
 before the stale file is removed), and `null` otherwise. It never runs the job: a person
@@ -216,8 +215,9 @@ recorded again by each later drainer but never notified again.
 
 **Which way a result went.** After announcing each job's result, a run's or a stranded
 job's, the drainer writes `announced <job id>: <answer>` to its stderr, where the answer
-is `app` (handed to the app), `runner` (posted as the runner's own notification), or
-`none` (both failed). A notification that never showed can then be traced to its route.
+is `app` (handed to the app) or `none` (the app could not take it or the hand-off failed;
+it never falls back to `osascript`). A notification that never showed can then be traced
+to its route.
 
 **A stopped queue.** Only an error outside any one job (taking the lock, listing the
 queue, appending the history) stops the drain. The lock is released, one notification

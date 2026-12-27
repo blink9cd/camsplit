@@ -6,6 +6,7 @@ shell string. The paths are invented and nothing is run.
 
 from __future__ import annotations
 
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -18,6 +19,7 @@ from _dk_fixtures import ManifestCase  # noqa: E402
 from _dk_settings_fixtures import (  # noqa: E402
     ALL,
     CHOICE,
+    FILE,
     FOLDER,
     NUMBER,
     SWITCH,
@@ -66,6 +68,16 @@ class SettingsArgvTests(unittest.TestCase):
     def test_a_folder(self) -> None:
         self.assertEqual(
             self.argv(FOLDER, "/invented/my work"), ["--work", "/invented/my work"]
+        )
+
+    def test_a_file(self) -> None:
+        self.assertEqual(
+            self.argv(FILE, "/invented/cookies.txt"),
+            ["--cookies", "/invented/cookies.txt"],
+        )
+        self.assertEqual(
+            self.argv(FILE, "~/cookies.txt"),
+            ["--cookies", os.path.expanduser("~/cookies.txt")],
         )
 
     def test_a_text(self) -> None:

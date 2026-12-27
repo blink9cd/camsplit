@@ -63,16 +63,18 @@ public enum BarLabelDrawing {
   }
 }
 
-/// A `MenuBarExtra`'s label: the bar image, with `spoken` set as the SwiftUI image's own
-/// accessibility label, since the menu bar reads the view's label, not the image's
-/// description.
+/// A `MenuBarExtra`'s label: the bar image, with optional native count text beside it so
+/// macOS tints the count for the menu bar's live wallpaper contrast even when a colored dot
+/// disables template rendering on the glyph, and `spoken` as the accessibility label.
 public struct BarLabelImage: View {
   private let image: NSImage
+  private let count: String?
   private let spoken: String
 
   /// The label showing `image`, read as `spoken`.
   public init(image: NSImage, spoken: String) {
     self.image = image
+    self.count = nil
     self.spoken = spoken
   }
 
@@ -80,12 +82,20 @@ public struct BarLabelImage: View {
   public init(
     state: BarState, template: @escaping @Sendable () -> NSImage, spoken: String
   ) {
-    self.init(
-      image: BarLabelDrawing.image(for: state, template: template, spoken: spoken),
-      spoken: spoken)
+    let iconOnly = BarState(count: nil, dot: state.dot)
+    self.image = BarLabelDrawing.image(for: iconOnly, template: template, spoken: spoken)
+    self.count = state.count
+    self.spoken = spoken
   }
 
   public var body: some View {
-    Image(nsImage: image).accessibilityLabel(Text(verbatim: spoken))
+    HStack(spacing: BarCountFit.countGap) {
+      Image(nsImage: image)
+      if let count {
+        Text(verbatim: count)
+      }
+    }
+    .accessibilityElement(children: .ignore)
+    .accessibilityLabel(Text(verbatim: spoken))
   }
 }

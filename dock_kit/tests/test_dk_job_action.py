@@ -203,7 +203,7 @@ class DrainActionTests(DrainCase):
         self.assertEqual(refused.action, "sync")
         self.assertEqual(ran.action, dk_actions.RUN)
         self.assertEqual(self.tool.items(), ["Album Two"])
-        self.assertEqual(self.notifier.posted[0], ("Album One", refused.summary))
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(self.history(), [refused, ran])
         self.assertEqual(list((self.state / "running").iterdir()), [])
 

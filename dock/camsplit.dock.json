@@ -513,6 +513,28 @@
         "signal": "SIGINT",
         "grace_seconds": 60
       }
+    },
+    "library": {
+      "label": "Library / Re-date",
+      "symbol": "film.stack",
+      "scope": "global",
+      "requires_setting": true,
+      "command": [
+        "{python}",
+        "./dock.py",
+        "library",
+        "{settings}"
+      ],
+      "timeout_seconds": 3600,
+      "stop": {
+        "signal": "SIGINT",
+        "grace_seconds": 5
+      },
+      "summary": {
+        "pattern": "^reviewed (?P<reviewed>\\d+)$",
+        "sums": {},
+        "template": "{reviewed} library session closed"
+      }
     }
   },
   "app": {
@@ -536,9 +558,9 @@
     {"key": "keep_clock_scratch", "label": "Keep raw clock crops", "group": "Output", "kind": "switch", "args": {"flag": "--keep-clock-scratch"}},
     {"key": "keep_dest", "label": "Keep destination folder", "group": "Output", "kind": "folder", "args": {"option": "--dock-keep-dest"}},
     {"key": "keep_no_retire", "label": "Keep work area active after Keep", "group": "Output", "kind": "switch", "args": {"flag": "--dock-no-retire"}},
-    {"key": "clean_mode", "label": "Clean clips", "group": "Clean", "kind": "choice", "choices": ["off", "video", "video+audio"], "args": {"map": {"off": [], "video": ["--dock-clean", "video"], "video+audio": ["--dock-clean", "video+audio"]}}, "default_hint": "off"},
+    {"key": "clean_mode", "label": "Clean clips", "group": "Clean", "kind": "choice", "choices": ["video+audio", "video", "off"], "args": {"map": {"video+audio": [], "video": ["--dock-clean", "video"], "off": ["--dock-clean", "off"]}}, "default_hint": "video+audio"},
     {"key": "clean_deinterlace", "label": "Deinterlace", "group": "Clean", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": ["--dock-deinterlace", "auto"], "on": ["--dock-deinterlace", "on"], "off": ["--dock-deinterlace", "off"]}}, "default_hint": "auto"},
-    {"key": "clean_band_lines", "label": "Head-switching band lines", "group": "Clean", "kind": "number", "integer": true, "min": 0, "max": 64, "args": {"option": "--dock-band-lines"}, "default_hint": "8"},
+    {"key": "clean_band_lines", "label": "Head-switching band lines", "group": "Clean", "kind": "number", "integer": true, "min": 0, "max": 64, "args": {"option": "--dock-band-lines"}, "default_hint": "12"},
     {"key": "clean_chroma_shift", "label": "Chroma shift pixels", "group": "Clean", "kind": "number", "integer": true, "min": 0, "max": 16, "args": {"option": "--dock-chroma-shift"}, "default_hint": "4"},
     {"key": "clean_denoise", "label": "Denoise", "group": "Clean", "kind": "choice", "choices": ["light", "none"], "args": {"map": {"light": ["--dock-denoise", "light"], "none": ["--dock-denoise", "none"]}}, "default_hint": "light"},
     {"key": "transcript", "label": "Transcript", "group": "Transcript and caption", "kind": "choice", "choices": ["auto", "on", "off"], "args": {"map": {"auto": [], "on": ["--transcript"], "off": ["--no-transcript"]}}, "default_hint": "auto"},

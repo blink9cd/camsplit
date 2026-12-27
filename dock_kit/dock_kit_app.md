@@ -157,7 +157,10 @@ finished in between, since they ended after `since` and were never opened in the
 
 The pane under a selected run holds one fixed row of buttons, the same for every run and in
 one order: Show in Finder, the run-again button when `run` gives an `again_label`, each
-action other than `run` in the manifest's order, Stop, and Remove. An action a picture names is not in the row: its button sits under
+action other than `run` in the manifest's order (grouped into a dropdown menu when `group`
+is set, with optional `subgroup` section headers inside the menu), Stop, and Remove. An
+action declaring `offered_on: "*"` is offered on every finished `item` row. An action a
+picture names is not in the row: its button sits under
 its picture instead (see Pictures, below). Each shows its SF Symbol and its label: `folder`,
 the action's own `symbol` (`circle` without one), `stop.fill`, and `xmark`. A button that
 does not apply to the run is grayed rather than hidden, so the row never shifts as the
@@ -311,18 +314,20 @@ unless `collapsed_groups` names it, with a control per entry in declaration orde
 | `number` | A field; text that reads as a number is stored as one |
 | `text` | A one-line field |
 | `folder` | A field beside a `Choose…` button, which opens a folder-only panel |
+| `file` | A field beside a `Choose…` button, which opens a file-only panel |
 
 A blank field shows its `default_hint` in gray, as a prompt and never as a value. Each
 group ends in a Reset button that blanks every value of the group and saves at once.
 
 Each value is checked as it is typed, with the reasons the kit's drainer gives before each
-job (`SettingCheck.reason`), and a folder must also be a folder that exists here. A value
+job (`SettingCheck.reason`); a `folder` must exist as a directory and a `file` must exist
+as a regular file (or symlink to one). A value
 that fails shows its label and reason in red under its control (`Work folder is
-required`). A text, number, or folder field is written only on Return, when it loses
+required`). A text, number, folder, or file field is written only on Return, when it loses
 focus, or when the window closes, as the days field is, and only when its value passes,
 so typing 250 into a field bounded at 100 never stores 2 or 25 on the way; a refused value
-is not written, and the file keeps the last good value. A switch, a menu, and a folder
-chosen with `Choose…` are written at once. A stored value that fails, written by hand,
+is not written, and the file keeps the last good value. A switch, a menu, and a folder or
+file chosen with `Choose…` are written at once. A stored value that fails, written by hand,
 shows its reason the same way, and a menu keeps a row for a stored word its manifest no
 longer lists.
 
@@ -355,10 +360,10 @@ What `DockCore` holds for this, each tested there:
 
 | Type | Job |
 | --- | --- |
-| `SettingSpec`, `SettingKind` | One declared setting as `dock-app.json` carries it: `key`, `label`, `group`, `kind` (`switch`, `choice`, `number`, `folder`, `text`), and the optional `choices`, `min`, `max`, `integer`, `pattern`, `default_hint`, and `required`. Its `args` are the kit's, so the app does not read them. |
+| `SettingSpec`, `SettingKind` | One declared setting as `dock-app.json` carries it: `key`, `label`, `group`, `kind` (`switch`, `choice`, `number`, `folder`, `file`, `text`), and the optional `choices`, `min`, `max`, `integer`, `pattern`, `default_hint`, and `required`. Its `args` are the kit's, so the app does not read them. |
 | `AppSettings.toolSettings`, `AppSettings.collapsedGroups` | The manifest's `settings` and `collapsed_groups`, each empty when it declares none. |
 | `SettingValue` | A stored value: `on` (a switch), `number`, or `text` (a choice, a folder, or a text value). A whole number is written as a JSON integer. |
-| `ToolSettingsFile` | The file's name, its 64 KiB cap, `read` (no values for a missing, oversized, or misshapen file; a null value is blank), `data` (`{"schema": 1, "values": {...}}`, keys sorted, ASCII only, a newline at the end), `known` (only the declared keys), and `path(stateDir:)`. |
+| `ToolSettingsFile`, `ToolSettingsRead`, `ToolSettingsWriteError` | The file's name, its 64 KiB cap, `load` (returning `ToolSettingsRead`: `.loaded([:])` for absent, `.loaded(values)` for valid, `.unreadable` for oversized or misshapen), `read` (no values for a missing, oversized, or misshapen file; a null value is blank), `data` (`{"schema": 1, "values": {...}}`, keys sorted, ASCII only, a newline at the end), `checkedData` (enforcing the 64 KiB cap and throwing `ToolSettingsWriteError.tooLarge`), `known` (only the declared keys), `path(stateDir:)`, and `backupFileName` (sibling backup name when moving an unreadable file aside). |
 | `SettingCheck` | `reason`, the kit's reasons word for word, held to them by the shared `setting-checks.json` fixture; `missingFolderReason`, the one reason the live layer adds; and `groups`. |
 | `SettingForm` | The form, field by field: the value a field's text stands for (`value(fromText:kind:)`; a number field's text is a number only when it is plain decimal text, so `0x10`, `inf`, and `nan` stay text and read as no number), the text a stored value shows as (`text(of:)`), a switch's and a menu's selection (`isOn`, `choice`, `value(ofChoice:)`, the `Default` row being `defaultChoice`, and `staleChoice`, a stored word the menu no longer lists), why a typed value is not saved (`reason`, which asks the live layer whether a folder exists only once the kit's check passes), the values a change or a Reset leaves (`changed`, `reset`, both keeping only declared keys), a chosen folder's text (`folderText`), and the groups open at first (`expandedGroups`). The same check reads a stored value (`reason(_:value:folderExists:)`), and `line` is the red line under a field. |
 | `SettingNotice` | The main window's notice: `make`, the first declared setting whose stored value fails `SettingForm.reason`, its `key` and its `text` (the form's line, a period added unless it ends with one, then `advice`), or nil when all pass; and `buttonTitle`. |

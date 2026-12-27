@@ -272,7 +272,7 @@ def run_split(
 ) -> Path:
     """Run split on *tape* into *work*; return the clips folder it made."""
     argv = [*base, "split", "--input", str(tape), "--work", str(work),
-            "--progress-lines", *settings]  # fmt: skip
+            "--no-clean", "--progress-lines", *settings]  # fmt: skip
     finished = run_child(argv, "split")
     if finished.code != 0:
         raise JobFailed(f"split: {_split_reason(tape, finished)}")

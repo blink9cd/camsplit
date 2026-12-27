@@ -302,6 +302,88 @@ class DateHoldGateTests(unittest.TestCase):
         kept, rejected = cs_hold_gate.filter_held_dates([bnd], None, DecideConfig())
         self.assertEqual((kept, rejected), ([bnd], []))
 
+    def test_date_hold_gate_uses_min_hold_across_transition_span(self) -> None:
+        # Unsnapped midpoint at 1153.0 sits in a held shot (0.95), while the real cut at
+        # 1152.084 inside the transition interval (1149.5, 1156.5) has hold=0.315.
+        frames = _frames(
+            (1149.5, 1152.084, 1153.0, 1156.5),
+            (5.0, 40.4, 5.0, 5.0),
+            (0.95, 0.315, 0.95, 0.95),
+        )
+        bnd = Boundary(
+            1153.0, 1153.0, "date", "medium", "date change 1989-03-10 to 1992-06-07"
+        )
+        kept, rejected = cs_hold_gate.filter_held_dates(
+            [bnd], frames, DecideConfig(), spans=[(1149.5, 1156.5)]
+        )
+        self.assertEqual(kept, [bnd])
+        self.assertEqual(rejected, [])
+
+    def test_date_hold_gate_rejects_when_entire_transition_span_is_held(self) -> None:
+        frames = _frames(
+            (1149.5, 1152.0, 1153.0, 1156.5),
+            (5.0, 8.0, 5.0, 5.0),
+            (0.90, 0.82, 0.95, 0.88),
+        )
+        bnd = Boundary(
+            1153.0, 1153.0, "date", "medium", "date change 1989-03-10 to 1992-06-07"
+        )
+        kept, rejected = cs_hold_gate.filter_held_dates(
+            [bnd], frames, DecideConfig(), spans=[(1149.5, 1156.5)]
+        )
+        self.assertEqual(kept, [])
+        self.assertEqual(len(rejected), 1)
+        self.assertIn(cs_hold_gate.REASON_DATE_HELD, rejected[0].reason)
+
+    def test_date_hold_gate_refuses_mismatched_spans_length(self) -> None:
+        frames = _frames((10.0,), (5.0,), (0.9,))
+        bnd = Boundary(
+            10.0, 10.0, "date", "medium", "date change 1990-03-18 to 1980-03-18"
+        )
+        with self.assertRaises(ValueError):
+            cs_hold_gate.filter_held_dates([bnd], frames, DecideConfig(), spans=[])
+
+    def test_date_hold_gate_ignores_distant_low_hold_in_wide_ocr_dropout_span(
+        self,
+    ) -> None:
+        # Wide 60 s OCR-dropout span with a stray low-hold frame 20 s away from midpoint
+        # must still reject when hold at the midpoint is high.
+        frames = _frames(
+            (430.5, 445.0, 463.0, 495.5),
+            (5.0, 20.0, 5.0, 5.0),
+            (0.95, 0.30, 0.96, 0.95),
+        )
+        bnd = Boundary(
+            463.0, 463.0, "date", "medium", "date change 1988-02-25 to 1989-12-25"
+        )
+        kept, rejected = cs_hold_gate.filter_held_dates(
+            [bnd], frames, DecideConfig(), spans=[(430.5, 495.5)]
+        )
+        self.assertEqual(kept, [])
+        self.assertEqual(len(rejected), 1)
+        self.assertIn(cs_hold_gate.REASON_DATE_HELD, rejected[0].reason)
+
+    def test_date_hold_gate_checks_snapped_boundary_at_its_own_frame(self) -> None:
+        # A snapped boundary whose snapped frame itself has high hold is rejected even if
+        # another frame inside the transition span had low hold.
+        frames = _frames(
+            (53.5, 55.9, 60.0, 62.5),
+            (5.0, 25.0, 5.0, 5.0),
+            (0.95, 0.94, 0.40, 0.95),
+        )
+        bnd = Boundary(
+            55.9,
+            55.9,
+            "date",
+            "medium",
+            "date change 1994-01-16 to 1994-01-10, at the strongest change",
+        )
+        kept, rejected = cs_hold_gate.filter_held_dates(
+            [bnd], frames, DecideConfig(), spans=[(53.5, 62.5)]
+        )
+        self.assertEqual(kept, [])
+        self.assertEqual(len(rejected), 1)
+
 
 if __name__ == "__main__":  # pragma: no cover - direct test entry point
     unittest.main()

@@ -22,6 +22,8 @@ import _fakes  # noqa: E402 - same bootstrap
 import camsplit  # noqa: E402 - same bootstrap
 import cs_analyze  # noqa: E402 - same bootstrap
 import cs_area  # noqa: E402 - same bootstrap
+import cs_clean  # noqa: E402 - same bootstrap
+import cs_clean_run  # noqa: E402 - same bootstrap
 import cs_commands  # noqa: E402 - same bootstrap
 import cs_cut  # noqa: E402 - same bootstrap
 import cs_frames  # noqa: E402 - same bootstrap
@@ -82,7 +84,7 @@ class ParserShapeTests(unittest.TestCase):
         self.assertEqual(_dests("analyze"), THRESHOLDS | ANALYZE_OWN)
 
     def test_split_has_analyzes_options_the_encode_options_and_progress(self) -> None:
-        own = ANALYZE_OWN | {"progress_lines"}
+        own = ANALYZE_OWN | {"progress_lines", "no_clean"}
         self.assertEqual(_dests("split"), THRESHOLDS | own | ENCODE)
 
     def test_cut_has_the_tape_the_plan_and_the_encode_options(self) -> None:
@@ -180,13 +182,18 @@ class CutCliTests(CutCliCase):
 
 
 class SplitCliTests(_cli_case.AnalyzeCliCase):
-    """analyze_tape faked by the base, cut_tape faked here."""
+    """analyze_tape faked by the base, cut_tape and clean_or_raise faked here."""
 
     def setUp(self) -> None:
         super().setUp()
         self.cuts: list[tuple[Path, Path, cs_cut.EncodeSettings]] = []
         self.cut_failing: set[Path] = set()
+        self.cleans: list[tuple[Path, cs_clean.CleanSettings]] = []
+        self.clean_failing: set[Path] = set()
         self.enterContext(mock.patch.object(cs_cut, "cut_tape", self._fake_cut))
+        self.enterContext(
+            mock.patch.object(cs_clean_run, "clean_or_raise", self._fake_clean)
+        )
 
     def _fake_cut(
         self,
@@ -205,13 +212,22 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
             on_clip(2, 2)
         return plan.parent / "clips"
 
+    def _fake_clean(
+        self, clips_dir: Path, settings: cs_clean.CleanSettings, *, tool_version: str
+    ) -> Path:
+        """Record the clean call; fail a chosen run, else return its clean folder."""
+        self.cleans.append((clips_dir, settings))
+        if clips_dir.parent in self.clean_failing:
+            raise ProcessError("clean failed on 1 of 2 clip(s): broken")
+        return clips_dir.parent / "clean"
+
     def split(self, *extra: str) -> tuple[int, str, str]:
         """Run `split` on both tapes with `extra` options."""
         return run_main(
             ["split", "--input", str(self.a), "--input", str(self.b), *extra]
         )
 
-    def test_each_tape_is_analyzed_then_cut_from_its_new_plan(self) -> None:
+    def test_each_tape_is_analyzed_cut_and_cleaned_by_default(self) -> None:
         code, out, _ = self.split()
         self.assertEqual(code, 0)
         run_a, run_b = (self.work / s / "run-01" for s in ("a", "b"))
@@ -219,16 +235,39 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
             [(t, p) for t, p, _ in self.cuts],
             [(self.a, run_a / "plan.json"), (self.b, run_b / "plan.json")],
         )
+        want_clean = [
+            (run_a / "clips", cs_clean.CleanSettings()),
+            (run_b / "clips", cs_clean.CleanSettings()),
+        ]
+        self.assertEqual(self.cleans, want_clean)
+        self.assertIn(f"OK {self.a} -> {run_a / 'clean'} (2 clips)", out)
+        self.assertIn(f"OK {self.b} -> {run_b / 'clean'} (2 clips)", out)
+
+    def test_no_clean_and_zero_clips_skip_cleaning(self) -> None:
+        code, out, _ = self.split("--no-clean")
+        self.assertEqual((code, self.cleans), (0, []))
+        run_a, run_b = (self.work / s / "run-01" for s in ("a", "b"))
         self.assertIn(f"OK {self.a} -> {run_a / 'clips'} (2 clips)", out)
         self.assertIn(f"OK {self.b} -> {run_b / 'clips'} (2 clips)", out)
+        with mock.patch.object(cs_commands, "_clip_count", return_value=0):
+            code0, out0, _ = self.split()
+        self.assertEqual((code0, self.cleans), (0, []))
+        self.assertIn("(0 clips)", out0)
+
+    def test_a_tape_failing_its_clean_is_reported_and_the_next_still_runs(self) -> None:
+        self.clean_failing.add(self.work / "a" / "run-01")
+        code, out, _ = self.split()
+        self.assertEqual(code, 1)
+        self.assertIn(f"FAIL {self.a}: clean failed on 1 of 2", out)
+        self.assertIn(f"OK {self.b} ->", out)
 
     def test_without_progress_lines_only_the_tape_lines_are_printed(self) -> None:
         _, out, _ = self.split()
         run_a, run_b = (self.work / s / "run-01" for s in ("a", "b"))
         self.assertEqual(
             out,
-            f"OK {self.a} -> {run_a / 'clips'} (2 clips)\n"
-            f"OK {self.b} -> {run_b / 'clips'} (2 clips)\n",
+            f"OK {self.a} -> {run_a / 'clean'} (2 clips)\n"
+            f"OK {self.b} -> {run_b / 'clean'} (2 clips)\n",
         )
 
     def test_progress_lines_count_eight_steps_before_each_tapes_line(self) -> None:
@@ -239,8 +278,8 @@ class SplitCliTests(_cli_case.AnalyzeCliCase):
         run_a, run_b = (self.work / s / "run-01" for s in ("a", "b"))
         self.assertEqual(
             out.splitlines(),
-            [*steps, *cuts, f"OK {self.a} -> {run_a / 'clips'} (2 clips)",
-             *steps, *cuts, f"OK {self.b} -> {run_b / 'clips'} (2 clips)"],
+            [*steps, *cuts, f"OK {self.a} -> {run_a / 'clean'} (2 clips)",
+             *steps, *cuts, f"OK {self.b} -> {run_b / 'clean'} (2 clips)"],
         )  # fmt: skip
 
     def test_analyze_announces_nothing(self) -> None:
@@ -388,6 +427,7 @@ class SplitLiveTests(unittest.TestCase):
     rows: list[dict[str, str]]
     first_of_two: cs_junk.JunkSample
     tape_fps: float
+    cleaned_clips: list[Path]
 
     @classmethod
     def setUpClass(cls) -> None:
@@ -414,6 +454,7 @@ class SplitLiveTests(unittest.TestCase):
         cls.plan = cs_plan.load_plan(run / cs_analyze.PLAN_NAME)
         folder = run / "clips"
         cls.clips = sorted(folder.glob("*.mp4"))
+        cls.cleaned_clips = sorted((run / "clean").glob("*.mp4"))
         cls.leftovers = sorted(p.name for p in folder.glob("*.part.mp4"))
         cls.probed = [cs_probe.probe(clip) for clip in cls.clips]
         with (run / "splits.csv").open(encoding="utf-8", newline="") as handle:
@@ -425,9 +466,9 @@ class SplitLiveTests(unittest.TestCase):
         self.assertTrue(self.unchanged)
 
     def test_four_clips_are_published_and_no_part_file_is_left(self) -> None:
-        self.assertEqual(
-            [c.name for c in self.clips], [f"demo_clip0{i}.mp4" for i in range(1, 5)]
-        )
+        want = [f"demo_clip0{i}.mp4" for i in range(1, 5)]
+        self.assertEqual([c.name for c in self.clips], want)
+        self.assertEqual([c.name for c in self.cleaned_clips], want)
         self.assertEqual(self.leftovers, [])
         self.assertEqual(
             [r["file"] for r in self.rows], [f"clips/{c.name}" for c in self.clips]

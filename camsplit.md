@@ -6,13 +6,15 @@ commands are `synth`, which writes the synthetic test tapes every stage is check
 against; `analyze`, which finds every recording boundary on a tape and writes the plan to
 cut it by, with a review page; `replan`, which decides again from a run's saved signals;
 `reclock`, which re-runs stamp location and clock reading on a tape's saved signals;
-`cut`, which encodes one clip per recording a plan names; `split`, which runs `analyze`
-and then `cut` on each tape; `evaluate`, which scores a plan against your own hand-made
+`cut`, which encodes one clip per recording a plan names; `split`, which runs `analyze`,
+`cut`, and `clean` (unless `--no-clean`) on each tape; `evaluate`, which scores a plan against your own hand-made
 split of the same tape, a reviewed boundary list for it, or both; `categorize`, which
 sorts the cut clips into dated and undated folders by their date stamp and writes a text
 record beside each; `compare`, which renders an excerpt of a clip before and after each
 candidate cleanup filter, so the filters can be chosen by eye; `clean`, which cleans
-every clip of a clips folder into a new folder beside it; and `keep`, which copies chosen
+every clip of a clips folder into a new folder beside it; `recategorize`, which re-dates
+and reorganizes clips in an existing categorized folder; `compile`, which merges dated
+clips into chronological day, month, and year MP4 videos; and `keep`, which copies chosen
 outputs out of a work area without overwriting and marks the work area ready for
 retirement.
 
@@ -26,9 +28,9 @@ license of each live in `pyproject.toml`, the one place they are kept.
 
 The commands also need `ffmpeg` and `ffprobe` on `PATH`, and `analyze` and `split` need
 `tesseract` as well, as does `categorize`; `cs_proc.require_tool` names a missing one
-and exits 2. `synth`, `cut`, and `split` encode with `ffmpeg`'s `libx264` and `aac`
-encoders, and `clean` and a `compare` picture run with its `libx264` (a `compare
---audio` run encodes no picture).
+and exits 2. `synth`, `cut`, `split`, `clean` (unless `--no-audio`), and `compile`
+encode with `ffmpeg`'s `libx264` and `aac` encoders, and a `compare` picture run with
+its `libx264` (a `compare --audio` run encodes no picture).
 
 `categorize` also makes a local Whisper transcript of each clip when `whisper-cli` and two
 model files are installed. When one is missing, each clip's text record says which and
@@ -148,6 +150,8 @@ python camsplit.py split --input-dir tapes/1998 --recursive
 python camsplit.py evaluate --input area/inputs/tape.mp4 --hand-dir area/inputs/hand --plan area/work/tape/run-01/plan.json
 python camsplit.py evaluate --input area/inputs/tape.mp4 --truth area/reviewed/tape.boundaries.json --plan area/work/tape/run-01/plan.json
 python camsplit.py categorize --clips-dir area/work/tape/run-01/clips
+python camsplit.py recategorize --categorized-dir area/work/categorized/run-01 --dry-run
+python camsplit.py compile --categorized-dir area/work/categorized/run-01
 python camsplit.py compare --input area/inputs/tape.mp4 --start 60 --seconds 10
 python camsplit.py clean --clips-dir area/work/tape/run-01/clips
 python camsplit.py keep --work area/work --from categorized/run-01 --dest keepers
@@ -168,17 +172,21 @@ positional arguments:
                 report.html
     replan      decide again from a run's signals.json; write a new plan.json
     cut         encode one clip per planned recording; write splits.csv
-    split       analyze each tape, then cut it into clips
+    split       analyze each tape, cut it into clips, and clean them
     evaluate    score a plan against hand-split clips, a reviewed list, or
                 both
     categorize  sort clips into dated and undated folders by their date stamp
     compare     render a clip's excerpt before and after each cleanup filter
-    clean       clean every clip of a clips folder into a new clean folder
-                beside it
-    keep        copy chosen work outputs into a destination folder and retire
-                the work area
-    reclock     re-run stamp location and clock reading on a tape's saved
-                signals.json
+    clean         clean every clip of a clips folder into a new clean folder
+                  beside it
+    compile       compile categorized clips into day, month, and year MP4
+                  videos
+    keep          copy chosen work outputs into a destination folder and
+                  retire the work area
+    recategorize  re-date and reorganize clips in an existing categorized run
+                  folder
+    reclock       re-run stamp location and clock reading on a tape's saved
+                  signals.json
 
 options:
   -h, --help    show this help message and exit
@@ -678,6 +686,53 @@ free `WORK/<slug>/run-NN` folder, and keeps only the clock log in `.scratch` unl
 `--keep-clock-scratch` is given. It accepts `--input`, `--signals`, `--work`,
 `--keep-clock-scratch`, and the same decision threshold options as `replan`.
 
+## recategorize
+
+`recategorize` re-dates and reorganizes clips in an existing `--categorized-dir` folder
+(`categorized/run-NN`) without launching Whisper, Ollama, Tesseract, or `clean`
+(`src/cs_recategorize.py`, `src/cs_recategorize_plan.py`, `src/cs_recategorize_cli.py`).
+In-place runs write an atomic backup of `categorize.json` inside the `notes/` subfolder
+(or `categorize.bak.json` when no `notes/` folder exists), move only changed `.mp4` and
+`.txt` files, rewrite sidecar headers while preserving `Title text:`, `Scene:`, and
+`Transcript:` lines verbatim, prune empty year folders, keep `categorize.json`
+synchronized with disk paths, and persist merged overrides to `overrides.json` inside
+`notes/` for future `categorize --resume` runs.
+
+| Option | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `--categorized-dir` | yes | — | Existing `categorized/run-NN` folder containing `categorize.json` |
+| `--overrides` | no | `None` | JSON file mapping raw clip filenames, compact tags (`T3-1 c31`), or on-disk names to verified dates or `{"undated": true}` |
+| `--shift` | no | `[]` | Repeatable `<tape>[ cN\| cN..cM]:<+N\|-N>` year-shift rule (clamps Feb 29 to Feb 28 in non-leap years) |
+| `--out-dir` | no | `None` | Write a separate categorized folder instead of updating in place |
+| `--dry-run` | no | `False` | Preview `old -> new` paths without moving files or writing `categorize.json` |
+
+## compile
+
+`compile` merges dated clips from `--categorized-dir` into chronological day-long,
+month-long, and/or year-long MP4 videos (`src/cs_compile.py`, `src/cs_compile_load.py`,
+`src/cs_compile_cards.py`, `src/cs_compile_media.py`, `src/cs_compile_cli.py`). By default
+it emits `<out-dir>/by_day/<YYYY-MM-DD>.mp4` and `<out-dir>/by_year/<YYYY>.mp4` (`--group day+year`; `month` is
+opt-in via `--group month` or `--group all`), inserts a 2-second date title card whenever
+the calendar date changes (`--overlay date-card`), and embeds MP4 chapter markers titled
+`<YYYY-MM-DD> — <summary>` (disable with `--no-chapters`). Outputs are written atomically
+into `--out-dir` (default `<categorized-dir>/compilations`) alongside `compile.json`;
+undated clips are skipped and recorded in `compile.json`.
+
+| Option | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `--categorized-dir` | yes | — | Categorized output folder holding `categorize.json` and dated clips |
+| `--group` | no | `day+year` | Compilations to emit: `day`, `month`, `year`, `day+year`, or `all` |
+| `--year` | no | `[]` | Include only clips from this `YYYY` year (repeatable) |
+| `--month` | no | `[]` | Include only clips from this `YYYY-MM` month (repeatable) |
+| `--day` | no | `[]` | Include only clips from this `YYYY-MM-DD` calendar day (repeatable) |
+| `--out-dir` | no | `<categorized-dir>/compilations` | Destination folder for compiled MP4s and `compile.json` |
+| `--overlay` | no | `date-card` | Date presentation: `date-card` (2 s card on day changes), `corner-date` (3 s corner overlay), or `none` |
+| `--no-chapters` | no | `False` | Omit embedded MP4 chapter markers |
+| `--normalize` | no | `auto` | Stream handling: `auto` (stream-copy only if identical and `--overlay none`), `reencode`, or `copy` |
+| `--crf` | no | `18` | x264 quality (`0` to `51`; lower is better) |
+| `--preset` | no | `medium` | x264 speed preset (`ultrafast` to `placebo`) |
+| `--audio-bitrate` | no | `192k` | AAC audio bitrate for normalized outputs (e.g. `192k`) |
+
 ## Signals file
 
 `analyze` writes `signals.json` (`src/cs_signals.py`) into each run folder: the `Signals`
@@ -817,12 +872,14 @@ beside it.
 
 `split` takes every `analyze` option (including `--input-dir` and `--recursive`) and every
 `cut` encoding option (`--crf`, `--preset`, `--audio-bitrate`), and for each tape runs
-`analyze` into a new run folder and then `cut` by the `plan.json` just written there, so
-the run folder ends up holding the signals, the plan, the report, `clips/`, and `splits.csv`. Every program
-and every work folder is checked before any tape is read, as for `analyze`. A tape that fails either
+`analyze` into a new run folder, `cut` by the `plan.json` just written there, and `clean`
+(video and audio, with the `clean` defaults and `split`'s `--crf`/`--preset`) unless
+`--no-clean` skips cleaning, so the run folder ends up holding the signals, the plan, the
+report, `clips/`, `splits.csv`, and `clean/`. Every program
+and every work folder is checked before any tape is read, as for `analyze`. A tape that fails any
 step prints `FAIL <tape>: <reason>` and the next tape still runs; a tape that passes
-prints `OK <tape> -> <clips folder> (<n> clips)`. The exit code is 0 when every tape
-passed and 1 when any failed.
+prints `OK <tape> -> <clean folder> (<n> clips)` (or `<clips folder>` with `--no-clean`).
+The exit code is 0 when every tape passed and 1 when any failed.
 
 `--progress-lines` (off by default) prints one line per step as it starts, for a
 progress bar: `tape: step <n> of 8` for audio, features, cuts, stamp, clock, plan,
@@ -861,11 +918,12 @@ usage: camsplit.py split [-h] [--input INPUT] [--input-dir DIR] [--recursive]
                          [--snow-noise-strong VALUE] [--snow-noise-weak VALUE]
                          [--hiss-flatness-min VALUE] [--hiss-rms-db-min VALUE]
                          [--unstable-motion-min VALUE] [--crf CRF]
-                         [--preset PRESET] [--audio-bitrate RATE]
+                         [--preset PRESET] [--audio-bitrate RATE] [--no-clean]
                          [--progress-lines]
 
-Run analyze, then cut by the plan it writes, on each tape. Tapes are only
-read; a tape that fails is reported and the rest still run.
+Run analyze, cut by the plan it writes, and clean the clips (video and audio,
+unless --no-clean) on each tape. Tapes are only read; a tape that fails is
+reported and the rest still run.
 
 options:
   -h, --help            show this help message and exit
@@ -889,6 +947,7 @@ options:
   --cut-pair-threshold RATIO
                         the pairs detector's sensitivity to a change split
                         over two frames (default: 6.0)
+  --no-clean            skip cleaning the cut clips after cut (default: False)
   --progress-lines      prints one line per step as it starts, for a progress
                         bar (default: False)
 
@@ -1029,7 +1088,8 @@ encoding:
 Prerequisites: ffmpeg (with libx264 and aac), ffprobe, and tesseract on PATH;
 split exits 2 naming a missing one before any tape is read. Each tape's
 results go to a new WORK/<slug>/run-NN folder: analyze's signals.json,
-plan.json, and report.html, then cut's clips folder and splits.csv.
+plan.json, and report.html, then cut's clips folder and splits.csv, and
+clean's clean folder (unless --no-clean).
 ```
 
 ## evaluate
@@ -1923,7 +1983,7 @@ in range or one of the listed words, so no text typed on the command line reache
 | Step | Option | Default | Filter |
 | --- | --- | --- | --- |
 | Deinterlace | `--deinterlace {auto,on,off}` | `auto` | `bwdif=mode=send_frame:parity=<tff or bff>:deint=all` |
-| Head-switching band | `--band-lines LINES`, 0 to 64 | `8` | `drawbox=x=0:y=ih-LINES:w=iw:h=LINES:color=black:t=fill` |
+| Head-switching band | `--band-lines LINES`, 0 to 64 | `12` | `drawbox=x=0:y=ih-LINES:w=iw:h=LINES:color=black:t=fill` |
 | Chroma shift | `--chroma-shift PIXELS`, 0 to 16 | `4` | `chromashift=cbh=-PIXELS:crh=-PIXELS` |
 | Denoise | `--denoise {light,none}` | `light` | `hqdn3d=2:1.5:3:2.25` |
 
@@ -1932,9 +1992,10 @@ step off is `null`, which still re-encodes. The band is painted black over the b
 `LINES` lines, where a VHS head switch leaves a ragged stripe; a value as tall as the
 clip's picture fails that clip. The chroma shift moves the color planes left, back over
 the detail a worn tape's color smears to the right of. The defaults were chosen by eye
-on `compare` pages of one real tape: 12 lines of 480 hid the band no better than 8, a
-shift of 4 was judged against 2 and 6, and the light `hqdn3d` against stronger and
-chroma-heavy settings, which gained nothing visible and risk color trails. Slower
+on `compare` pages and calibrated across archival VHS tapes: 12 lines of 480 covers
+measured 3 to 10 px head-switching bands with margin, a shift of 4 was judged against
+2 and 6, and the light `hqdn3d` against stronger and chroma-heavy settings, which
+gained nothing visible and risk color trails. Slower
 denoisers (`bm3d`, `nlmeans`) are left out, at hours per tape, and so are auto levels
 and stabilizing, which showed no gain.
 
@@ -1957,8 +2018,8 @@ clip's rate and length are unchanged.
 
 The video is encoded as `cut` encodes a clip: H.264 at `--crf` (default 18, 0 to 51)
 and `--preset` (default `medium`), `yuv420p`, with `+faststart`. Every audio stream
-comes through: copied as it is, packet for packet, so a transcript made from the
-cleaned clip hears the source, or with `--audio` filtered (*The audio*, below); a clip
+comes through: filtered through the chosen audio chain by default (*The audio*, below),
+or copied as it is, packet for packet, when `--no-audio` is passed; a clip
 with no audio cleans too. Each clip is encoded into a `.part.mp4`
 that `clean` created empty and exclusively, then probed: it must have the source's
 width and height, sound when the source has it, and lie within one frame (plus 2 ms)
@@ -1975,9 +2036,10 @@ clip and is left as it is.
 
 ### The audio
 
-`--audio` runs every audio stream of each clip through one fixed chain, in this order,
-and encodes it as AAC at 192k, the format and bitrate `cut` gives every clip, so a
-cleaned clip stays the size of its source and plays everywhere:
+By default (and with `--audio`), `clean` runs every audio stream of each clip through
+one fixed chain, in this order, and encodes it as AAC at 192k, the format and bitrate
+`cut` gives every clip, so a cleaned clip stays the size of its source and plays
+everywhere (`--no-audio` copies every audio stream unchanged instead):
 
 ```text
 highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm
@@ -2012,23 +2074,22 @@ last:
   "schema": 2,
   "tool_version": "0.1.0",
   "source": "clips",
-  "settings": {"deinterlace": "auto", "band_lines": 8, "chroma_shift": 4,
+  "settings": {"deinterlace": "auto", "band_lines": 12, "chroma_shift": 4,
                "denoise": "light", "crf": 18, "preset": "medium",
-               "audio": {"codec": "copy", "filter": null, "bitrate": null}},
+               "audio": {"codec": "aac", "filter": "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm", "bitrate": "192k"}},
   "clips": [
     {"file": "<slug>_clip01.mp4", "status": "OK", "reason": null,
      "idet": {"tff": 3, "bff": 2810, "progressive": 40, "undetermined": 61,
               "verdict": "interlaced"},
      "deinterlace": {"applied": true, "parity": "bff", "why": "idet read it interlaced"},
-     "filter": "bwdif=mode=send_frame:parity=bff:deint=all,drawbox=x=0:y=ih-8:w=iw:h=8:color=black:t=fill,chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25"}
+     "filter": "bwdif=mode=send_frame:parity=bff:deint=all,drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25"}
   ],
   "skipped": [{"file": "notes.txt", "reason": "not a .mp4 clip"}]
 }
 ```
 
-`source` is the clips folder's name. `settings.audio` is the copy shown, or, with
-`--audio`,
-`{"codec": "aac", "filter": "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm", "bitrate": "192k"}`.
+`source` is the clips folder's name. `settings.audio` is the AAC chain shown by default,
+or, with `--no-audio`, `{"codec": "copy", "filter": null, "bitrate": null}`.
 A failed clip has `"status": "FAIL"` and its
 `reason`; its `idet`, `deinterlace` and `filter` are whatever was known when it failed,
 each null before then.
@@ -2053,13 +2114,13 @@ clips folder exits 2. The `clean --help` output:
 usage: camsplit.py clean [-h] --clips-dir DIR [--deinterlace {auto,on,off}]
                          [--band-lines LINES] [--chroma-shift PIXELS]
                          [--denoise {light,none}] [--crf CRF]
-                         [--preset PRESET] [--audio]
+                         [--preset PRESET] [--audio | --no-audio]
 
 Clean each clip of a clips folder: deinterlace it when idet reads it
 interlaced, mask the head-switching band along the bottom, shift the chroma
-left, and take the grain down, re-encoding the video and copying the audio
-unchanged unless --audio asks for the chosen audio chain. The clips are only
-read; a clip that fails is reported and the rest still run.
+left, and take the grain down, re-encoding the video and filtering the audio
+through the chosen audio chain unless --no-audio copies it unchanged. The
+clips are only read; a clip that fails is reported and the rest still run.
 
 options:
   -h, --help            show this help message and exit
@@ -2068,7 +2129,7 @@ options:
                         bwdif per clip: auto when idet reads the clip
                         interlaced, or on, or off (default: auto)
   --band-lines LINES    lines of head-switching band to mask in black at the
-                        bottom, 0 to 64; 0 masks none (default: 8)
+                        bottom, 0 to 64; 0 masks none (default: 12)
   --chroma-shift PIXELS
                         pixels to shift the color left, 0 to 16; 0 shifts none
                         (default: 4)
@@ -2081,13 +2142,15 @@ options:
                         smaller (default: medium)
   --audio               filter every audio stream through the chosen chain
                         (highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm)
-                        into AAC at 192k; omitted, the audio is copied
-                        unchanged (default: False)
+                        into AAC at 192k (default: True)
+  --no-audio            copy every audio stream unchanged instead of filtering
+                        it
 
-Prerequisites: ffmpeg, built with libx264, and ffprobe on PATH; clean exits 2
-naming a missing one. The cleaned clips keep their names, in a new clean
-folder beside the clips folder (clean-2 when clean is taken), with clean.json
-beside them. Exits 1 when any clip failed or changed during the run.
+Prerequisites: ffmpeg, built with libx264 and the aac encoder, and ffprobe on
+PATH; clean exits 2 naming a missing one. The cleaned clips keep their names,
+in a new clean folder beside the clips folder (clean-2 when clean is taken),
+with clean.json beside them. Exits 1 when any clip failed or changed during
+the run.
 ```
 
 ## keep
@@ -2205,16 +2268,16 @@ skip writing the marker.
   `cs_clean_record.py` writes `clean.json`; and `cs_clean_cli.py` holds the command's
   parser and its runner. `cs_names.py`, which both share, cuts folder paths out of a
   failure reason and escapes control characters in what is printed.
-  `cs_stage_commands.py` adds `compare`'s, `clean`'s, `keep`'s, and `reclock`'s parsers,
-  so `camsplit.py` makes one call for all four.
+  `cs_stage_commands.py` adds `compare`'s, `clean`'s, `compile`'s, `keep`'s,
+  `recategorize`'s, and `reclock`'s parsers, so `camsplit.py` makes one call for all six.
   The remaining `src/` modules group by responsibility:
   - Workspace, discovery, and options: `cs_area.py` enforces the `inputs` and `work`
     layout; `cs_discover.py` walks `--input-dir` folders recursively for tapes;
     `cs_scratch.py` handles scratch work-area routing, `.scratch-caches`, and
     `.scratch-done` markers; `cs_resume.py` detects completed `analyze` and `split` runs
     for `--resume`; `cs_options.py` defines decision and junk thresholds shared by
-    `analyze`, `replan`, `reclock`, and `split`; and `cs_progress.py` emits
-    `--progress-lines` output.
+    `analyze`, `replan`, `reclock`, and `split`; `cs_command_help.py` holds command help
+    text and epilogs; and `cs_progress.py` emits `--progress-lines` output.
   - Signal extraction and stamp reading: `cs_frames.py` decodes low-resolution frame
     features; `cs_audio.py` measures per-window loudness and spectral flatness;
     `cs_audio_step.py` computes log-STFT audio spectral step across candidate cuts;
@@ -2242,16 +2305,23 @@ skip writing the marker.
     records between stages; `cs_categorize_tools.py` locates required programs and
     applies the transcript rule; `cs_categorize_resume.py` manages per-clip
     `progress.jsonl` checkpointing and `--resume` reuse; `cs_categorize_overrides.py`
-    validates `--date-overrides` JSON files; `cs_categorize_names.py` builds clean clip
+    validates `--date-overrides` JSON files; `cs_categorize_validate.py` validates
+    `--categorized-dir` and input paths; `cs_categorize_names.py` builds clean clip
     names (`--clean-names`) and mirrored `notes/` sidecar paths (`--separate-notes`);
     `cs_ollama_server.py` manages the private
     loopback Ollama server; `cs_ollama_api.py` sends loopback-only caption requests; and
     `cs_scene.py` masks frames, prompts the vision model, and cleans the caption.
-  - `keep`, `reclock`, and interactive review: `cs_keep.py` and `cs_keep_cli.py` copy
-    chosen outputs out of `--work` without overwriting and write `.scratch-done`;
-    `cs_reclock.py` and `cs_reclock_cli.py` re-run stamp location and clock reading on
-    saved signals; and `cs_review.py` and `cs_review_edits.py` validate and apply
-    boundary edits, clip rebuilds, and atomic plan/report saves.
+  - `recategorize`, `compile`, `keep`, `reclock`, and interactive review:
+    `cs_recategorize.py`, `cs_recategorize_plan.py`, and `cs_recategorize_cli.py` plan and
+    apply in-place or `--out-dir` date overrides and year shifts without re-running OCR,
+    captions, or transcription; `cs_compile.py`, `cs_compile_load.py`,
+    `cs_compile_cards.py`, `cs_compile_media.py`, and `cs_compile_cli.py` group dated
+    clips, render date cards or corner overlays, and mux chronological day/month/year MP4
+    compilations with chapters; `cs_keep.py` and `cs_keep_cli.py` copy chosen outputs out
+    of `--work` without overwriting and write `.scratch-done`; `cs_reclock.py` and
+    `cs_reclock_cli.py` re-run stamp location and clock reading on saved signals; and
+    `cs_review.py` and `cs_review_edits.py` validate and apply boundary edits, clip
+    rebuilds, and atomic plan/report saves.
   `cs_publish.py` publishes every output file and never overwrites one: the bytes are
   finished and synced under a temporary name, then hard-linked to the final name, which
   fails rather than replace a file already there. On a volume without hard links
@@ -2431,7 +2501,7 @@ named are `analyze`'s.
 
 | Kind | Confidence | When |
 | --- | --- | --- |
-| `gap` | high | A junk run (a snow, blue, or black field) of at least `--min-gap` between two recordings. The boundary spans the run, and no clip holds it. A black run shorter than `--fade-gap` that the clock ticks on through is a fade inside one recording instead, and a snow run the stamp's date is still read in, with no stamp change across it, is picture; both are rejected (below). |
+| `gap` | high | A junk run (a snow, blue, gray, or black field) of at least `--min-gap` between two recordings. The boundary spans the run, and no clip holds it. A black run shorter than `--fade-gap` that the clock ticks on through is a fade inside one recording instead, and a snow run the stamp's date is still read in, with no stamp change across it, is picture; both are rejected (below). |
 | `cut+clock` | high | A hard cut with a clock jump, forward past `--jump-forward` or backward past `--jump-backward`, within `--clock-window` of it. |
 | `cut+date` | high | A hard cut the clock cannot judge, with a different stable date on each side of it within `--clock-window`. |
 | `cut` | medium | A hard cut with no clock reading on one side of it within `--clock-window`. The reason says the clock is unreadable, or `cut, date-only stamp` when neither side has a clock reading and a stable date lies on both sides and is the same, or on one side only: a date never rejects a cut. |
@@ -2662,7 +2732,9 @@ numbered on without a hole. Each dropped span is recorded in `plan.json`'s `drop
 with its start, end, and a reason naming `--min-clip`, and `report.html` lists it in a
 "Dropped spans" section with a frame at each edge. To keep such spans, run again with
 `--min-clip 0`, which keeps every span of positive length. A span shorter than
-`--short-clip` that is kept is flagged `short`.
+`--short-clip` (default 2.0 s) whose trimmed content is at least 20% junk samples
+(`SHORT_JUNK_SHARE_MIN`) is also dropped and listed in `dropped` rather than kept as a
+short clip. A span shorter than `--short-clip` that is kept is flagged `short`.
 
 ## Exit codes
 
@@ -2674,6 +2746,18 @@ with its start, end, and a reason naming `--min-clip`, and `report.html` lists i
 
 For `clean`, exit 1 is any clip that printed `FAIL` or changed during the run, and exit 2
 is also a clips folder that is missing, holds no `.mp4` clip, or sits in an input folder.
+For `reclock`, exit 1 is an `ffmpeg` or `tesseract` failure or an input that changed
+during the run, and exit 2 is a missing or mismatched `--input` / `--signals` file or a
+refused `--work` folder.
+For `recategorize`, exit 1 is a file-system error while moving clips or writing sidecars,
+and exit 2 is a missing or malformed `categorize.json`, an invalid `--overrides` or
+`--shift` rule, a symlinked or escaping path, or an existing `--out-dir`.
+For `compile`, exit 1 is an `ffmpeg` or `ffprobe` failure while probing, normalizing, or
+muxing a compilation, and exit 2 is a missing or malformed `categorize.json`, no matching
+dated clips, an incompatible stream set under `--normalize copy`, a symlinked or escaping
+path, or an existing output file.
+For `keep`, exit 1 is a copy or retire write failure, and exit 2 is a missing `--work` or
+`--from` path, a source escaping `--work`, a symlink, or an existing destination file.
 
 ## Dock app
 
@@ -2741,7 +2825,10 @@ saying why, without `ffmpeg`, `ollama`, or the pulled model, and its first reque
 the model, which takes about a minute.
 
 **Native-tool stress.** The calls that hand a program input camsplit did not make run
-under a memory bound as well as a timeout, through `cs_proc.run_bounded`: `tesseract`
+under a memory bound as well as a timeout, through `cs_proc.run_bounded`: `ffprobe`
+reading a tape or clip (`cs_probe.PROBE_MEMORY_LIMIT`), `ffmpeg` grabbing stamp-location
+frames (`cs_locate.LOCATE_MEMORY_LIMIT`), encoding cut clips (`cs_cut.ENCODE_MEMORY_LIMIT`),
+and grabbing report thumbnails (`cs_report.THUMB_MEMORY_LIMIT`), `tesseract`
 reading the stamp's line images (`cs_clock.OCR_MEMORY_LIMIT`) and a clip's frames for
 its title (`cs_titles.OCR_MEMORY_LIMIT`), the title read's `ffmpeg` frame grab
 (`cs_titles.FRAME_MEMORY_LIMIT`), the transcript's `ffmpeg` extract and
@@ -2749,8 +2836,10 @@ its title (`cs_titles.OCR_MEMORY_LIMIT`), the title read's `ffmpeg` frame grab
 `ffmpeg` and `ffprobe` call of a picture `compare`, whose default runner is
 `cs_compare_parts.run_compare` (`COMPARE_MEMORY_LIMIT`), with the clip probe of both
 kinds of `compare` and of `clean`, the rest of `compare --audio`'s, through
-`cs_compare_parts.run_compare_audio` (`COMPARE_AUDIO_MEMORY_LIMIT`), and `clean`'s
-`ffmpeg` calls, through `cs_clean_run.run_clean` (`CLEAN_MEMORY_LIMIT`). The raw stream
+`cs_compare_parts.run_compare_audio` (`COMPARE_AUDIO_MEMORY_LIMIT`), `clean`'s
+`ffmpeg` calls, through `cs_clean_run.run_clean` (`CLEAN_MEMORY_LIMIT`), and `compile`'s
+`ffprobe` and `ffmpeg` calls (`cs_probe.PROBE_MEMORY_LIMIT` and
+`cs_compile_media.COMPILE_MEMORY_LIMIT`). The raw stream
 `ffmpeg` decodes a whole tape into, its feature and stamp planes and its sound, is read
 as it comes through `bounded_run`'s streaming entry point, under
 `cs_proc.STREAM_MEMORY_LIMIT`. Past its bound a program's whole process tree is killed,
@@ -2776,10 +2865,10 @@ where camsplit is developed; that stress harness and its tests are not shipped h
   `tesseract` cannot read, has no clock readings: its hard cuts become `cut` boundaries
   of medium confidence, and recordings joined without a cut or a gap are not split.
 - **The thresholds are calibrated on little footage**: the synthetic tape and four of the
-  owner's tapes, three of them with a hand split to score against. On those four the
-  defaults match 146 of 148 real recording changes in their reviewed boundary
-  lists, with 30 false boundaries. A tape unlike those may need the options moved;
-  its report is where to check.
+  owner's tapes, three of them with a hand split to score against. The initial defaults
+  matched 146 of 148 real recording changes in their reviewed boundary lists, with later
+  picture-hold, motion, flat-gray gap, and held-date gates added to curb false boundaries.
+  A tape unlike those may need the options moved; its report is where to check.
 - **Gentle transitions are missed.** A recording change that ramps over more than two
   frames stays under both of the `pairs` detector's thresholds, and with no gap and no
   readable clock nothing else marks it. Lowering `--cut-threshold` finds more of them

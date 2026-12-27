@@ -16,7 +16,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
 import cs_clean_cli  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_compare_cli  # noqa: E402 - same bootstrap
+import cs_compile_cli  # noqa: E402 - same bootstrap
 import cs_keep_cli  # noqa: E402 - same bootstrap
+import cs_recategorize_cli  # noqa: E402 - same bootstrap
 import cs_reclock_cli  # noqa: E402 - same bootstrap
 import cs_stage_commands  # noqa: E402 - same bootstrap
 
@@ -24,7 +26,9 @@ import cs_stage_commands  # noqa: E402 - same bootstrap
 RUNNERS = {
     "compare": cs_compare_cli.run_compare,
     "clean": cs_clean_cli.run_clean,
+    "compile": cs_compile_cli.run_compile,
     "keep": cs_keep_cli.run_keep,
+    "recategorize": cs_recategorize_cli.run_recategorize,
     "reclock": cs_reclock_cli.run_reclock,
 }
 

@@ -18,7 +18,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _dk_seams import COUNTS_SUMMARY  # noqa: E402 - puts the kit and its siblings on sys.path
+import _dk_seams  # noqa: E402, F401 - puts the kit and its siblings on sys.path
 from test_dk_drain import DrainCase  # noqa: E402 - the drainer suites' shared case
 import dk_drain  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_history  # noqa: E402 - on sys.path once _dk_seams is imported
@@ -58,7 +58,7 @@ class StrandedJobTest(StrandedCase):
         self.assertEqual(record.exit_code, dk_drain.STOPPED_EXIT)
         self.assertEqual(record.summary, STOPPED_SUMMARY)
         self.assertEqual(self.history(), [record])
-        self.assertEqual(self.notifier.posted, [("Stopped", STOPPED_SUMMARY)])
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(self.running(), [])
 
     def test_its_item_need_not_exist_any_more(self) -> None:
@@ -77,7 +77,7 @@ class StrandedJobTest(StrandedCase):
             [("Stopped One", -4), ("Stopped Two", -4), ("Waiting", 0)],
         )
         self.assertEqual(self.tool.items(), ["Waiting"])
-        self.assertEqual(self.notifier.posted[-1], ("Waiting", COUNTS_SUMMARY))
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(self.running(), [])
 
     def test_a_later_drain_does_not_record_it_again(self) -> None:
@@ -190,8 +190,8 @@ class StrandedFaultTest(StrandedCase):
             (record,) = self.drain()
         self.assertEqual(record.exit_code, dk_drain.STOPPED_EXIT)
         self.assertEqual(self.running(), [])
-        # Already gone is as good as removed: it is still notified, once.
-        self.assertEqual(self.notifier.posted, [("Vanishing", STOPPED_SUMMARY)])
+        # Already gone is as good as removed; without an allowed app it stays silent.
+        self.assertEqual(self.notifier.posted, [])
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite's direct entry point

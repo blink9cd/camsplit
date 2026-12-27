@@ -2,7 +2,7 @@
 
 A manifest may hold a top-level `settings` list, each entry one setting the tool takes:
 its `key`, the form's `label`, the `group` it sits in, its `kind` (`switch`, `choice`,
-`number`, `folder` or `text`), and `args`, how a set value becomes argv. A `choice` names
+`number`, `folder`, `file` or `text`), and `args`, how a set value becomes argv. A `choice` names
 its `choices`, a `number` may give `min`, `max` and `integer`, a `text` a full-match
 `pattern`; any setting may give `default_hint` (display text only) and, except a switch,
 `required`. A top-level `collapsed_groups` list names groups that open collapsed.
@@ -37,7 +37,7 @@ from dk_manifest_fields import (
 #: The command part the set values' argv parts replace, in declaration order.
 SETTINGS_PLACEHOLDER: Final = "{settings}"
 
-SettingKind = Literal["switch", "choice", "number", "folder", "text"]
+SettingKind = Literal["switch", "choice", "number", "folder", "file", "text"]
 
 #: The most settings one manifest declares.
 MAX_SETTINGS: Final = 64
@@ -150,7 +150,7 @@ def _setting(value: object, label: str) -> SettingSpec:
 
 
 def _kind(value: object, label: str) -> SettingKind:
-    """*value* as one of the five kinds."""
+    """*value* as one of the six kinds."""
     if not isinstance(value, str) or value not in _KINDS:
         raise ManifestError(f"{label}.kind must be one of {', '.join(sorted(_KINDS))}")
     return cast("SettingKind", value)

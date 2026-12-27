@@ -246,3 +246,52 @@ func deniedOpenFileExtensionIsRefused(_ ext: String) {
     try decodeSettings(withExtra(#""open_file_extensions": ["\#(ext)"]"#))
   }
 }
+
+@Test func documentKindAndAcceptExtensionsDecodeForFileDocuments() throws {
+  let defaults = try decodeSettings(withMenu(nil))
+  #expect(defaults.documentKind == "folder")
+  #expect(defaults.newTitle == "New")
+  #expect(defaults.acceptExtensions.isEmpty)
+
+  let fileDoc = try decodeSettings(
+    withExtra(
+      #""document_kind": "file", "new_title": "Open Resume", "accept_extensions": [".pdf", ".docx", ".txt"]"#
+    ))
+  #expect(fileDoc.documentKind == "file")
+  #expect(fileDoc.newTitle == "Open Resume")
+  #expect(fileDoc.acceptExtensions == [".pdf", ".docx", ".txt"])
+}
+
+@Test(arguments: [
+  "", String(repeating: "x", count: 41), #"tab\there"#, #"line\nbreak"#, #"bad\u202etitle"#,
+])
+func malformedNewTitleIsRefused(_ title: String) {
+  #expect(throws: DecodingError.self) {
+    try decodeSettings(withExtra(#""new_title": "\#(title)""#))
+  }
+}
+
+@Test func fileDocumentKindWithoutAcceptExtensionsIsRefused() {
+  #expect(throws: DecodingError.self) {
+    try decodeSettings(withExtra(#""document_kind": "file""#))
+  }
+  #expect(throws: DecodingError.self) {
+    try decodeSettings(withExtra(#""document_kind": "file", "accept_extensions": []"#))
+  }
+}
+
+@Test func unknownDocumentKindOrMalformedAcceptExtensionsAreRefused() {
+  #expect(throws: DecodingError.self) {
+    try decodeSettings(withExtra(#""document_kind": "archive""#))
+  }
+  #expect(throws: DecodingError.self) {
+    try decodeSettings(withExtra(#""accept_extensions": [".PDF"]"#))
+  }
+  #expect(throws: DecodingError.self) {
+    try decodeSettings(withExtra(#""accept_extensions": [".pdf", ".pdf"]"#))
+  }
+  let seventeen = (0..<17).map { #"".e\#($0)""# }.joined(separator: ",")
+  #expect(throws: DecodingError.self) {
+    try decodeSettings(withExtra(#""accept_extensions": [\#(seventeen)]"#))
+  }
+}

@@ -41,12 +41,16 @@ class RecordTests(unittest.TestCase):
                 "source": "clips",
                 "settings": {
                     "deinterlace": "auto",
-                    "band_lines": 8,
+                    "band_lines": 12,
                     "chroma_shift": 4,
                     "denoise": "light",
                     "crf": 18,
                     "preset": "medium",
-                    "audio": {"codec": "copy", "filter": None, "bitrate": None},
+                    "audio": {
+                        "codec": "aac",
+                        "filter": cs_clean.AUDIO_CHAIN,
+                        "bitrate": "192k",
+                    },
                 },
                 "clips": [
                     {
@@ -84,13 +88,13 @@ class RecordTests(unittest.TestCase):
         self.assertEqual(cs_clean_record.SCHEMA, 2)
         self.assertEqual(cs_clean_record.clean_doc(RUN)["schema"], 2)
 
-    def test_an_audio_run_records_the_chain_the_codec_and_the_bitrate(self) -> None:
-        run = CleanRun("1", "clips", CleanSettings(audio=True), (), ())
+    def test_a_no_audio_run_records_copy_with_null_filter_and_bitrate(self) -> None:
+        run = CleanRun("1", "clips", CleanSettings(audio=False), (), ())
         settings = cs_clean_record.clean_doc(run)["settings"]
         assert isinstance(settings, dict)
         self.assertEqual(
             settings["audio"],
-            {"codec": "aac", "filter": cs_clean.AUDIO_CHAIN, "bitrate": "192k"},
+            {"codec": "copy", "filter": None, "bitrate": None},
         )
 
     def test_the_bytes_are_that_record_as_utf8_json_with_a_final_newline(self) -> None:

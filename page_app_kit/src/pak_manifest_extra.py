@@ -42,21 +42,29 @@ __all__ = [
     "DENIED_OPEN_FILE_EXTENSIONS",
     "FIXED_MENU_ITEMS",
     "FIXED_MENU_KEYS",
+    "MAX_ACCEPT_EXTENSIONS",
     "MAX_MENU_ITEMS",
     "MAX_MENU_TITLE",
     "MAX_OPEN_FILE_EXTENSIONS",
+    "MAX_QUICK_ACTION_TITLE",
+    "MAX_QUICK_ACTION_UTIS",
     "MAX_ROOT_CLIMB",
     "MAX_WEB_EXTRA",
     "ManifestError",
     "MenuItem",
+    "QuickActionSpec",
     "check_bundle_paths",
     "check_keys",
+    "check_menu_title",
     "decode_json",
+    "describe_file_document",
     "is_within",
     "json_object",
     "nonempty_string",
+    "parse_accept_extensions",
     "parse_menu_items",
     "parse_open_file_extensions",
+    "parse_quick_action",
     "parse_root",
     "parse_settings_menu",
     "parse_web_extra",
@@ -78,6 +86,14 @@ FIXED_MENU_KEYS: Final = ("a", "c", "h", "m", "n", "o", "q", "v", "w", "x", "z")
 MAX_WEB_EXTRA: Final = 16
 #: The most extensions ``open_file_extensions`` may allow.
 MAX_OPEN_FILE_EXTENSIONS: Final = 16
+#: The most extensions ``accept_extensions`` may allow.
+MAX_ACCEPT_EXTENSIONS: Final = 16
+#: The longest Finder Quick Action menu title and most UTIs allowed.
+MAX_QUICK_ACTION_TITLE: Final = 64
+MAX_QUICK_ACTION_UTIS: Final = 16
+#: One Uniform Type Identifier (e.g. ``com.adobe.pdf`` or ``public.plain-text``).
+_UTI: Final = re.compile(r"[A-Za-z0-9][A-Za-z0-9.-]{0,127}")
+_QUICK_ACTION_KEYS: Final = frozenset({"title", "utis"})
 #: Launchable, script, installer, bundle, and internet-location extensions that
 #: ``open_file_extensions`` never allows. The Swift app holds the same list as
 #: ``AppSettings.deniedOpenFileExtensions``, and ``test_pak_native_drift`` holds them equal.
@@ -136,6 +152,14 @@ class MenuItem:
     title: str
     #: One lowercase letter not in ``FIXED_MENU_KEYS``, pressed with Command; empty for none.
     key: str
+
+
+@dataclass(frozen=True)
+class QuickActionSpec:
+    """Optional Finder Quick Action registration: menu title and Uniform Type Identifiers."""
+
+    title: str
+    utis: tuple[str, ...]
 
 
 def decode_json(raw: bytes) -> object:
@@ -222,10 +246,8 @@ def parse_root(value: object, folder: Path) -> Path:
 
 
 def _too_high(text: str) -> ManifestError:
-    """The refusal for a root more than two levels above the manifest's folder."""
-    return ManifestError(
-        f"root may climb at most two levels above the manifest's folder: {text!r}"
-    )
+    """Refusal for a root more than two levels above the manifest's folder."""
+    return ManifestError(f"root may climb at most two levels above manifest: {text!r}")
 
 
 def is_within(path: Path, folder: Path) -> bool:
@@ -253,6 +275,20 @@ def parse_menu_items(value: object) -> tuple[MenuItem, ...]:
     return items
 
 
+def check_menu_title(value: object, where: str) -> str:
+    """*value* as a menu title: 1 to 40 characters, no control or format character."""
+    if (
+        not isinstance(value, str)
+        or not 1 <= len(value) <= MAX_MENU_TITLE
+        or any(unicodedata.category(c) in _REFUSED_CATEGORIES for c in value)
+    ):
+        raise ManifestError(
+            f"{where} must be 1 to {MAX_MENU_TITLE} characters, "
+            "no control or format character"
+        )
+    return value
+
+
 def _menu_item(value: object, where: str) -> MenuItem:
     """One menu item: its id, its title of 1 to 40 characters, and its key."""
     entry = json_object(value, where)
@@ -262,16 +298,7 @@ def _menu_item(value: object, where: str) -> MenuItem:
         raise ManifestError(f"{where}.item must match {_MENU_ID.pattern}: {item!r}")
     if item in FIXED_MENU_ITEMS:
         raise ManifestError(f"{where}.item {item!r} is one of the fixed menu items")
-    title = entry["title"]
-    if (
-        not isinstance(title, str)
-        or not 1 <= len(title) <= MAX_MENU_TITLE
-        or any(unicodedata.category(char) in _REFUSED_CATEGORIES for char in title)
-    ):
-        raise ManifestError(
-            f"{where}.title must be 1 to {MAX_MENU_TITLE} characters, none a control "
-            "or format character"
-        )
+    title = check_menu_title(entry["title"], f"{where}.title")
     key = entry["key"]
     if not isinstance(key, str) or _MENU_KEY.fullmatch(key) is None:
         raise ManifestError(f'{where}.key must be one lowercase letter or "": {key!r}')
@@ -397,3 +424,77 @@ def parse_open_file_extensions(value: object) -> tuple[str, ...]:
             raise ManifestError(f"open_file_extensions names {entry!r} twice")
         extensions.append(entry)
     return tuple(extensions)
+
+
+def parse_accept_extensions(value: object, *, required: bool) -> tuple[str, ...]:
+    """``accept_extensions``: up to 16 unique lowercase extensions for file documents."""
+    if not isinstance(value, list):
+        raise ManifestError("accept_extensions must be a list of extensions")
+    if len(value) > MAX_ACCEPT_EXTENSIONS:
+        raise ManifestError(
+            f"accept_extensions may hold at most {MAX_ACCEPT_EXTENSIONS} extensions"
+        )
+    extensions: list[str] = []
+    for index, entry in enumerate(value):
+        if not isinstance(entry, str) or _OPEN_FILE_EXTENSION.fullmatch(entry) is None:
+            raise ManifestError(
+                f"accept_extensions[{index}] must match "
+                f"{_OPEN_FILE_EXTENSION.pattern}: {entry!r}"
+            )
+        if entry in extensions:
+            raise ManifestError(f"accept_extensions names {entry!r} twice")
+        extensions.append(entry)
+    if required and not extensions:
+        raise ManifestError(
+            "accept_extensions must be a nonempty list when document.kind is 'file'"
+        )
+    return tuple(extensions)
+
+
+def parse_quick_action(value: object) -> QuickActionSpec | None:
+    """``quick_action``: optional Finder Quick Action title and Uniform Type Identifiers."""
+    if value is None:
+        return None
+    entry = json_object(value, "quick_action")
+    check_keys(entry, _QUICK_ACTION_KEYS, frozenset(), "quick_action")
+    title = entry["title"]
+    if (
+        not isinstance(title, str)
+        or not 1 <= len(title) <= MAX_QUICK_ACTION_TITLE
+        or not title.strip()
+        or "/" in title
+        or any(unicodedata.category(char) in _REFUSED_CATEGORIES for char in title)
+    ):
+        raise ManifestError(
+            f"quick_action.title must be 1 to {MAX_QUICK_ACTION_TITLE} characters, "
+            "non-blank, with no slash or control/format character"
+        )
+    raw_utis = entry["utis"]
+    if not isinstance(raw_utis, list) or not raw_utis:
+        raise ManifestError("quick_action.utis must be a nonempty list of UTIs")
+    if len(raw_utis) > MAX_QUICK_ACTION_UTIS:
+        raise ManifestError(
+            f"quick_action.utis may hold at most {MAX_QUICK_ACTION_UTIS} UTIs"
+        )
+    utis: list[str] = []
+    for index, uti in enumerate(raw_utis):
+        if not isinstance(uti, str) or _UTI.fullmatch(uti) is None:
+            raise ManifestError(
+                f"quick_action.utis[{index}] must match {_UTI.pattern}: {uti!r}"
+            )
+        if uti in utis:
+            raise ManifestError(f"quick_action.utis names {uti!r} twice")
+        utis.append(uti)
+    return QuickActionSpec(title=title, utis=tuple(utis))
+
+
+def describe_file_document(
+    accept_extensions: tuple[str, ...], quick_action: QuickActionSpec | None
+) -> list[str]:
+    """Report lines for optional file-document extensions and Quick Action."""
+    lines: list[str] = []
+    if accept_extensions:
+        lines.append(f"accept extensions: {', '.join(accept_extensions)}")
+    if quick_action is not None:
+        lines.append(f"quick action: {quick_action.title}")
+    return lines

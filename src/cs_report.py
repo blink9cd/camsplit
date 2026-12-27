@@ -233,7 +233,7 @@ def _thumb_argv(ffmpeg: str, tape: Path, t: float, out: Path) -> list[str]:
     return [
         ffmpeg, "-v", "error", "-ss", f"{t:.3f}",
         *cs_probe.input_args(tape), "-i", cs_proc.ffmpeg_file(tape),
-        "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-1",
+        "-frames:v", "1", "-vf", f"scale={THUMB_WIDTH}:-2",
         "-n", cs_proc.ffmpeg_file(out),
     ]  # fmt: skip
 

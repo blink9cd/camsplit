@@ -169,6 +169,13 @@ func repliesAndPanelsFromSettingsWindowRouteBackToSettings() async throws {
   #expect(
     AppDelegate.routeMenu(item: "new", settingsMenu: true, settingsOwnsClose: true)
       == .postToMain)
+
+  #expect(AppDelegate.shouldReopenMainForMenu("open"))
+  #expect(AppDelegate.shouldReopenMainForMenu("new"))
+  #expect(AppDelegate.shouldReopenMainForMenu("doctor"))
+  #expect(!AppDelegate.shouldReopenMainForMenu("close"))
+  #expect(!AppDelegate.shouldReopenMainForMenu("settings"))
+  #expect(!AppDelegate.shouldReopenMainForMenu("custom"))
 }
 
 @MainActor

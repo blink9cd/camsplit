@@ -91,6 +91,70 @@ class OfferedOnTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertIn(message, _refused(action_with("undo", offered_on=value)))
 
+    def test_star_expands_to_all_item_actions_in_manifest_order(self) -> None:
+        document = action_with("undo", offered_on="*")
+        document["sweep"] = {
+            "scope": "global",
+            "label": "Sweep",
+            "command": ["/bin/tool", "sweep"],
+            "timeout_seconds": 30,
+            "summary": {
+                "pattern": "^ok (?P<n>\\d+)",
+                "template": "{n} ok",
+                "sums": {},
+            },
+        }
+        parsed = _parsed(document)
+        self.assertEqual(parsed["undo"].offered_on, ("run", "undo", "sync"))
+
+    def test_star_respects_manifest_order_with_run_first(self) -> None:
+        document: dict[str, Any] = {
+            "sync": copy.deepcopy(ACTIONS["sync"]),
+            "undo": {**copy.deepcopy(ACTIONS["undo"]), "offered_on": "*"},
+            "run": copy.deepcopy(ACTIONS["run"]),
+        }
+        parsed = _parsed(document)
+        self.assertEqual(parsed["undo"].offered_on, ("run", "sync", "undo"))
+
+    def test_star_checks_offer_when_fields_across_all_item_actions(self) -> None:
+        document = action_with("sync", offered_on="*")
+        self.assertIn(
+            "actions.sync.offer_when.field names neither a group nor a sum of "
+            "undo's summary: unsynced",
+            _refused(document),
+        )
+
+    def test_star_refused_on_run(self) -> None:
+        self.assertIn(
+            "actions.run.offered_on",
+            _refused(action_with("run", offered_on="*")),
+        )
+
+    def test_star_refused_on_global_action(self) -> None:
+        document = copy.deepcopy(ACTIONS)
+        document["sweep"] = {
+            "scope": "global",
+            "label": "Sweep",
+            "command": ["/bin/tool", "sweep"],
+            "timeout_seconds": 30,
+            "summary": {
+                "pattern": "^ok (?P<n>\\d+)",
+                "template": "{n} ok",
+                "sums": {},
+            },
+            "offered_on": "*",
+        }
+        self.assertIn(
+            "actions.sweep.offered_on is not for a global action",
+            _refused(document),
+        )
+
+    def test_star_inside_list_is_refused(self) -> None:
+        self.assertIn(
+            "actions.undo.offered_on[0] names no action: *",
+            _refused(action_with("undo", offered_on=["*"])),
+        )
+
 
 class OfferFieldAcrossActionsTests(unittest.TestCase):
     """An offer's field is a group or sum of every listed action's summary."""

@@ -1,4 +1,4 @@
-"""dk_handoff: each result goes to the installed app, or to osascript when it cannot.
+"""dk_handoff: each result goes to the installed app when allowed, or stays silent.
 
 No test here runs `open` or `osascript`: every `announce` call gets a recording runner,
 and the drainer case runs with the fake seams of ``_dk_seams``. The app's two files are
@@ -21,7 +21,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from _dk_phase2_fixtures import APP as APP_SECTION, write_icons  # noqa: E402 - shared sections
-from _dk_seams import COUNTS_SUMMARY, load_manifest  # noqa: E402 - puts the kit on sys.path
+from _dk_seams import load_manifest  # noqa: E402 - puts the kit on sys.path
 from _dk_state import StateCase  # noqa: E402 - the temporary state folder
 from test_dk_drain import DrainCase  # noqa: E402 - the drainer suites' shared case
 import dk_handoff  # noqa: E402 - on sys.path once _dk_seams is imported
@@ -35,8 +35,6 @@ SCHEME = "lyricstool-dock"
 #: The bundle id the sample manifest's app is installed under.
 KIT_BUNDLE_ID = "local.dockkit.lyricstool"
 URL = f"{SCHEME}://finished/{JOB_ID}"
-TITLE = "Album One"
-MESSAGE = "2 got lyrics"
 #: The summary a stranded job is recorded and announced with.
 STOPPED_SUMMARY = "stopped before it finished"
 
@@ -62,11 +60,6 @@ class Recorder:
 def open_argv() -> list[str]:
     """The argv the hand-off runs for JOB_ID."""
     return ["/usr/bin/open", "-g", URL]
-
-
-def osascript_argv() -> list[str]:
-    """The argv the runner's own notification runs."""
-    return dk_notify.notification_argv(TITLE, MESSAGE)
 
 
 class UrlTest(unittest.TestCase):
@@ -175,9 +168,7 @@ class AppCase(StateCase):
 
     def announce(self, run: Recorder, job_id: str = JOB_ID) -> str:
         """Announce the standard result through *run*; what announce answers."""
-        return dk_handoff.announce(
-            self.manifest, self.state, TITLE, MESSAGE, job_id, run
-        )
+        return dk_handoff.announce(self.manifest, self.state, job_id, run)
 
 
 class HandOffTest(AppCase):
@@ -196,43 +187,43 @@ class HandOffTest(AppCase):
 
 
 class NoAppTest(AppCase):
-    """Without a usable app, or with one not allowed to notify, osascript posts it."""
+    """Without a usable app, or with one not allowed to notify, nothing is posted."""
 
-    def assert_runner_posts(self) -> None:
-        """Announce, and check osascript alone posted it."""
+    def assert_silent(self) -> None:
+        """Announce, and check nothing ran (no osascript fallback)."""
         run = Recorder()
-        self.assertEqual(self.announce(run), dk_handoff.RUNNER)
-        self.assertEqual(run.calls, [osascript_argv()])
+        self.assertEqual(self.announce(run), dk_handoff.NONE)
+        self.assertEqual(run.calls, [])
 
-    def test_no_app_file_posts_by_osascript(self) -> None:
+    def test_no_app_file_stays_silent(self) -> None:
         (self.state / dk_handoff.APP_FILE).unlink()
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_no_notifications_file_posts_by_osascript(self) -> None:
+    def test_no_notifications_file_stays_silent(self) -> None:
         (self.state / dk_handoff.NOTIFICATIONS_FILE).unlink()
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_notifications_not_allowed_posts_by_osascript(self) -> None:
+    def test_notifications_not_allowed_stays_silent(self) -> None:
         self.write_allowed({"allowed": False})
-        self.assert_runner_posts()
+        self.assert_silent()
 
     def test_allowed_must_be_exactly_true(self) -> None:
         for document in ({"allowed": 1}, {"allowed": "true"}, {}, [True], True):
             with self.subTest(document=document):
                 self.write_allowed(document)
-                self.assert_runner_posts()
+                self.assert_silent()
 
-    def test_a_malformed_notifications_file_posts_by_osascript(self) -> None:
+    def test_a_malformed_notifications_file_stays_silent(self) -> None:
         (self.state / dk_handoff.NOTIFICATIONS_FILE).write_bytes(b"{not json")
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_malformed_app_file_posts_by_osascript(self) -> None:
+    def test_a_malformed_app_file_stays_silent(self) -> None:
         for raw in (b"{not json", b"\xff\xfe", b"[" * 100_000):
             with self.subTest(raw=raw[:8]):
                 (self.state / dk_handoff.APP_FILE).write_bytes(raw)
-                self.assert_runner_posts()
+                self.assert_silent()
 
-    def test_an_app_file_of_the_wrong_shape_posts_by_osascript(self) -> None:
+    def test_an_app_file_of_the_wrong_shape_stays_silent(self) -> None:
         bundle = str(self.bundle)
         for document in (
             [bundle, SCHEME],
@@ -244,14 +235,14 @@ class NoAppTest(AppCase):
         ):
             with self.subTest(document=document):
                 self.write_app(document)
-                self.assert_runner_posts()
+                self.assert_silent()
 
-    def test_an_app_file_over_the_cap_posts_by_osascript(self) -> None:
+    def test_an_app_file_over_the_cap_stays_silent(self) -> None:
         padding = "x" * dk_handoff.MAX_FILE_BYTES
         self.write_app({"bundle": str(self.bundle), "scheme": SCHEME, "pad": padding})
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_an_app_file_that_is_a_link_posts_by_osascript(self) -> None:
+    def test_an_app_file_that_is_a_link_stays_silent(self) -> None:
         real = self.home / "elsewhere.json"
         app_file = self.state / dk_handoff.APP_FILE
         real.write_bytes(app_file.read_bytes())
@@ -260,51 +251,51 @@ class NoAppTest(AppCase):
             app_file.symlink_to(real)
         except OSError as error:  # pragma: no cover - a host that cannot make links
             self.skipTest(f"cannot make a link here: {error}")
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_bundle_that_is_a_file_posts_by_osascript(self) -> None:
+    def test_a_bundle_that_is_a_file_stays_silent(self) -> None:
         shutil.rmtree(self.bundle)
         self.bundle.write_text("", encoding="utf-8", newline="\n")
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_missing_bundle_posts_by_osascript(self) -> None:
+    def test_a_missing_bundle_stays_silent(self) -> None:
         shutil.rmtree(self.bundle)
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_relative_bundle_posts_by_osascript(self) -> None:
+    def test_a_relative_bundle_stays_silent(self) -> None:
         self.write_app({"bundle": "Tool.app", "scheme": SCHEME})
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_bundle_folder_not_named_app_posts_by_osascript(self) -> None:
+    def test_a_bundle_folder_not_named_app_stays_silent(self) -> None:
         folder = self.home / "Applications" / "Tool"
         folder.mkdir()
         self.write_app({"bundle": str(folder), "scheme": SCHEME})
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_bundle_path_holding_nul_posts_by_osascript(self) -> None:
+    def test_a_bundle_path_holding_nul_stays_silent(self) -> None:
         self.write_app({"bundle": f"{self.bundle}\u0000", "scheme": SCHEME})
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_bundle_that_cannot_be_checked_posts_by_osascript(self) -> None:
+    def test_a_bundle_that_cannot_be_checked_stays_silent(self) -> None:
         with mock.patch.object(Path, "is_dir", side_effect=PermissionError("denied")):
-            self.assert_runner_posts()
+            self.assert_silent()
 
-    def test_a_scheme_not_the_manifests_posts_by_osascript(self) -> None:
+    def test_a_scheme_not_the_manifests_stays_silent(self) -> None:
         # A planted app.json naming `https` would make each finished job run
-        # `open -g https://finished/<id>` and silence the runner's own post.
+        # `open -g https://finished/<id>`.
         for scheme in ("https", "other-tool-dock"):
             with self.subTest(scheme=scheme):
                 self.write_app({"bundle": str(self.bundle), "scheme": scheme})
-                self.assert_runner_posts()
+                self.assert_silent()
 
-    def test_another_apps_bundle_posts_by_osascript(self) -> None:
+    def test_another_apps_bundle_stays_silent(self) -> None:
         contents = self.bundle / "Contents"
         contents.mkdir(exist_ok=True)
         plist = plistlib.dumps({"CFBundleIdentifier": "local.other.app"})
         (contents / "Info.plist").write_bytes(plist)
-        self.assert_runner_posts()
+        self.assert_silent()
 
-    def test_a_linked_bundle_posts_by_osascript(self) -> None:
+    def test_a_linked_bundle_stays_silent(self) -> None:
         real = self.home / "Applications" / "Real.app"
         (real / "Contents").mkdir(parents=True)
         plist = plistlib.dumps({"CFBundleIdentifier": KIT_BUNDLE_ID})
@@ -312,46 +303,47 @@ class NoAppTest(AppCase):
         link = self.home / "Applications" / "Link.app"
         link.symlink_to(real, target_is_directory=True)
         self.write_app({"bundle": str(link), "scheme": SCHEME})
-        self.assert_runner_posts()
+        self.assert_silent()
 
     def test_a_bad_job_id_never_reaches_open(self) -> None:
         run = Recorder()
-        self.assertEqual(self.announce(run, job_id="../escape"), dk_handoff.RUNNER)
-        self.assertEqual(run.calls, [osascript_argv()])
+        self.assertEqual(self.announce(run, job_id="../escape"), dk_handoff.NONE)
+        self.assertEqual(run.calls, [])
 
 
-class FallbackTest(AppCase):
-    """A hand-off that fails falls back to osascript, and nothing is ever raised."""
+class FailureTest(AppCase):
+    """A hand-off that fails answers NONE without falling back to osascript."""
 
-    def assert_falls_back(self, failure: int | BaseException) -> None:
-        """A first `open` answering *failure* is followed by osascript's post."""
+    def assert_fails_silently(self, failure: int | BaseException) -> None:
+        """A failing `open` answers NONE and never invokes osascript."""
         run = Recorder(failure)
-        self.assertEqual(self.announce(run), dk_handoff.RUNNER)
-        self.assertEqual(run.calls, [open_argv(), osascript_argv()])
+        self.assertEqual(self.announce(run), dk_handoff.NONE)
+        self.assertEqual(run.calls, [open_argv()])
 
-    def test_open_exiting_one_falls_back(self) -> None:
-        self.assert_falls_back(1)
+    def test_open_exiting_one_returns_none(self) -> None:
+        self.assert_fails_silently(1)
 
-    def test_open_missing_falls_back(self) -> None:
-        self.assert_falls_back(OSError("no such program"))
+    def test_open_missing_returns_none(self) -> None:
+        self.assert_fails_silently(OSError("no such program"))
 
-    def test_open_timing_out_falls_back(self) -> None:
-        self.assert_falls_back(
+    def test_open_timing_out_returns_none(self) -> None:
+        self.assert_fails_silently(
             subprocess.TimeoutExpired(open_argv(), dk_notify.TIMEOUT_S)
         )
 
-    def test_an_argv_the_os_refuses_falls_back(self) -> None:
-        self.assert_falls_back(ValueError("embedded null byte"))
+    def test_an_argv_the_os_refuses_returns_none(self) -> None:
+        self.assert_fails_silently(ValueError("embedded null byte"))
 
-    def test_both_failing_answers_none(self) -> None:
-        run = Recorder(1, 1)
+    def test_open_failing_never_invokes_osascript(self) -> None:
+        run = Recorder(1, 0)
         self.assertEqual(self.announce(run), dk_handoff.NONE)
-        self.assertEqual(run.calls, [open_argv(), osascript_argv()])
+        self.assertEqual(run.calls, [open_argv()])
 
-    def test_osascript_failing_without_an_app_answers_none(self) -> None:
+    def test_missing_app_never_invokes_runner(self) -> None:
         (self.state / dk_handoff.APP_FILE).unlink()
-        run = Recorder(OSError("no osascript"))
+        run = Recorder(OSError("should not run"))
         self.assertEqual(self.announce(run), dk_handoff.NONE)
+        self.assertEqual(run.calls, [])
 
 
 class DrainHandOffTest(DrainCase):
@@ -390,17 +382,17 @@ class DrainHandOffTest(DrainCase):
             self.notifier.posted, [("-g", f"{SCHEME}://finished/{record.job_id}")]
         )
 
-    def test_an_app_recorded_under_another_scheme_leaves_the_runners_post(self) -> None:
+    def test_an_app_recorded_under_another_scheme_stays_silent(self) -> None:
         # A planted `https` scheme must never become `open -g https://finished/<id>`.
         self.install_app(scheme="https")
         self.queue("Album One")
         self.drain()
-        self.assertEqual(self.notifier.posted, [("Album One", COUNTS_SUMMARY)])
+        self.assertEqual(self.notifier.posted, [])
 
-    def test_without_an_app_the_drainer_posts_by_osascript(self) -> None:
+    def test_without_an_app_the_drainer_stays_silent(self) -> None:
         self.queue("Album One")
         self.drain()
-        self.assertEqual(self.notifier.posted, [("Album One", COUNTS_SUMMARY)])
+        self.assertEqual(self.notifier.posted, [])
 
     def test_a_stranded_job_is_handed_to_an_allowed_app(self) -> None:
         self.install_app()
@@ -410,12 +402,12 @@ class DrainHandOffTest(DrainCase):
             self.notifier.posted, [("-g", f"{SCHEME}://finished/{job.job_id}")]
         )
 
-    def test_a_stranded_job_without_an_app_posts_by_osascript(self) -> None:
+    def test_a_stranded_job_without_an_app_stays_silent(self) -> None:
         self.strand("Stopped")
         self.drain()
-        self.assertEqual(self.notifier.posted, [("Stopped", STOPPED_SUMMARY)])
+        self.assertEqual(self.notifier.posted, [])
 
-    def test_a_stranded_job_the_app_may_not_take_posts_by_osascript(self) -> None:
+    def test_a_stranded_job_the_app_may_not_take_stays_silent(self) -> None:
         self.install_app()
         allowed = json.dumps({"allowed": False})
         (self.state / dk_handoff.NOTIFICATIONS_FILE).write_text(
@@ -423,7 +415,7 @@ class DrainHandOffTest(DrainCase):
         )
         self.strand("Stopped")
         self.drain()
-        self.assertEqual(self.notifier.posted, [("Stopped", STOPPED_SUMMARY)])
+        self.assertEqual(self.notifier.posted, [])
 
 
 if __name__ == "__main__":

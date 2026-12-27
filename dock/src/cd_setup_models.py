@@ -362,6 +362,13 @@ def _setup_ollama_model(
     ollama_models: Path, caption_model: str, seams: SetupSeams
 ) -> SetupResult:
     """Pull *caption_model* into *ollama_models* when Ollama is installed."""
+    if "\x00" in str(ollama_models):
+        return SetupResult(
+            caption_model,
+            "failed",
+            "invalid Ollama models path",
+            fix_action="open-settings:ollama_models",
+        )
     try:
         cd_doctor.validate_local_caption_model(caption_model)
     except CamsplitError as error:

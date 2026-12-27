@@ -162,13 +162,16 @@ export function renderReviewView(els, state, isBusy, onChange) {
     const editRow = document.createElement("div");
     editRow.className = "time-edit-row";
     const staged = state.boundaryEdits.get(b.index);
+    const editDisabled = state.deleted.has(b.index) || state.toggled.has(b.index);
     const startInput = document.createElement("input");
     startInput.type = "text";
     startInput.value = staged ? String(staged.start) : b.start_clock;
+    startInput.disabled = editDisabled;
     startInput.setAttribute("aria-label", `Boundary ${b.index + 1} start`);
     const endInput = document.createElement("input");
     endInput.type = "text";
     endInput.value = staged ? String(staged.end) : b.end_clock;
+    endInput.disabled = editDisabled;
     endInput.setAttribute("aria-label", `Boundary ${b.index + 1} end`);
     const errorNote = document.createElement("p");
     errorNote.className = "dim error hidden";

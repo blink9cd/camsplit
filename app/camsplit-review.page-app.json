@@ -117,6 +117,58 @@
       "timeout_seconds": 3600,
       "cancelable": false
     },
+    "load-library": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "load-library",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 30,
+      "cancelable": false
+    },
+    "preview-recategorize": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "preview-recategorize",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 60,
+      "cancelable": false
+    },
+    "apply-recategorize": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "apply-recategorize",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 300,
+      "cancelable": false
+    },
+    "compile-library": {
+      "command": [
+        "{python}",
+        "-I",
+        "./cs_app/cs_app.py",
+        "--action",
+        "compile-library",
+        "--request",
+        "{request}"
+      ],
+      "timeout_seconds": 3600,
+      "cancelable": true
+    },
     "doctor": {
       "command": [
         "{python}",

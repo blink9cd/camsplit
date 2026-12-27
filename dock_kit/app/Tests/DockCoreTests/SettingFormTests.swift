@@ -22,6 +22,7 @@ private func spec(
   #expect(SettingForm.value(fromText: "", kind: .text) == nil)
   #expect(SettingForm.value(fromText: "", kind: .number) == nil)
   #expect(SettingForm.value(fromText: "", kind: .folder) == nil)
+  #expect(SettingForm.value(fromText: "", kind: .file) == nil)
 }
 
 @Test func aNumberFieldsTextIsANumberWhenItReadsAsOne() {
@@ -33,6 +34,7 @@ private func spec(
 
 @Test func aTextOrFolderFieldsTextIsKeptAsTyped() {
   #expect(SettingForm.value(fromText: " /w ", kind: .folder) == .text(" /w "))
+  #expect(SettingForm.value(fromText: " /c.txt ", kind: .file) == .text(" /c.txt "))
   #expect(SettingForm.value(fromText: "23", kind: .text) == .text("23"))
 }
 
@@ -64,36 +66,107 @@ private func spec(
 
 @Test func aTypedValueIsCheckedAsTheKitChecksIt() throws {
   let gap = try spec("gap", "number", ["min": 0])
-  #expect(SettingForm.reason(gap, text: "abc") { _ in true } == "must be a number")
-  #expect(SettingForm.reason(gap, text: "-1") { _ in true } == "must be at least 0")
-  #expect(SettingForm.reason(gap, text: "2") { _ in true } == nil)
-  #expect(SettingForm.reason(gap, text: "") { _ in true } == nil)
+  #expect(
+    SettingForm.reason(gap, text: "abc", folderExists: { _ in true }, fileExists: { _ in true })
+      == "must be a number")
+  #expect(
+    SettingForm.reason(gap, text: "-1", folderExists: { _ in true }, fileExists: { _ in true })
+      == "must be at least 0")
+  #expect(
+    SettingForm.reason(gap, text: "2", folderExists: { _ in true }, fileExists: { _ in true })
+      == nil)
+  #expect(
+    SettingForm.reason(gap, text: "", folderExists: { _ in true }, fileExists: { _ in true }) == nil
+  )
   let note = try spec("note", "text", ["required": true])
-  #expect(SettingForm.reason(note, text: "") { _ in true } == "is required")
+  #expect(
+    SettingForm.reason(note, text: "", folderExists: { _ in true }, fileExists: { _ in true })
+      == "is required")
+  #expect(
+    SettingForm.reason(note, text: "ok", folderExists: { _ in true }, fileExists: { _ in true })
+      == nil)
 }
 
 @Test func aFolderMustAlsoExist() throws {
   let work = try spec("work", "folder")
   var asked: [String] = []
-  let missing = SettingForm.reason(work, text: "/w") {
-    asked.append($0)
-    return false
-  }
+  let missing = SettingForm.reason(
+    work, text: "/w",
+    folderExists: {
+      asked.append($0)
+      return false
+    },
+    fileExists: { _ in true })
   #expect(missing == SettingCheck.missingFolderReason)
   #expect(asked == ["/w"])
-  #expect(SettingForm.reason(work, text: "/w") { _ in true } == nil)
+  #expect(
+    SettingForm.reason(work, text: "/w", folderExists: { _ in true }, fileExists: { _ in true })
+      == nil)
   // A path the check refuses, or a blank one, is never looked for.
   asked = []
   #expect(
-    SettingForm.reason(work, text: "w") {
-      asked.append($0)
-      return true
-    } == "must be a full path")
+    SettingForm.reason(
+      work, text: "w",
+      folderExists: {
+        asked.append($0)
+        return true
+      },
+      fileExists: { _ in true }) == "must be a full path")
   #expect(
-    SettingForm.reason(work, text: "") {
+    SettingForm.reason(
+      work, text: "",
+      folderExists: {
+        asked.append($0)
+        return false
+      },
+      fileExists: { _ in true }) == nil)
+  #expect(asked.isEmpty)
+}
+
+@Test func aFileMustAlsoExist() throws {
+  let cookies = try spec("cookies", "file")
+  var asked: [String] = []
+  let missing = SettingForm.reason(
+    cookies, text: "/c.txt",
+    folderExists: { _ in true },
+    fileExists: {
       asked.append($0)
       return false
-    } == nil)
+    })
+  #expect(missing == SettingCheck.missingFileReason)
+  #expect(asked == ["/c.txt"])
+  #expect(
+    SettingForm.reason(
+      cookies, text: "/c.txt", folderExists: { _ in true }, fileExists: { _ in true }) == nil)
+  // Tilde expands before checking existence.
+  asked = []
+  #expect(
+    SettingForm.reason(
+      cookies, text: "~/cookies.txt",
+      folderExists: { _ in true },
+      fileExists: {
+        asked.append($0)
+        return true
+      }) == nil)
+  #expect(asked == [SettingCheck.expandTilde("~/cookies.txt")])
+  // A path the check refuses, or a blank one, is never looked for.
+  asked = []
+  #expect(
+    SettingForm.reason(
+      cookies, text: "cookies.txt",
+      folderExists: { _ in true },
+      fileExists: {
+        asked.append($0)
+        return true
+      }) == "must be a full path")
+  #expect(
+    SettingForm.reason(
+      cookies, text: "",
+      folderExists: { _ in true },
+      fileExists: {
+        asked.append($0)
+        return false
+      }) == nil)
   #expect(asked.isEmpty)
 }
 

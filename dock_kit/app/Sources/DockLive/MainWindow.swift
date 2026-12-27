@@ -99,8 +99,9 @@ struct StatusBar: View {
   let model: StatusModel
 
   var body: some View {
-    let line = model.statusProblem ?? model.statusLine
+    let line = model.statusBarText
     let note = model.notificationNote
+    let canDismiss = model.statusProblem != nil || model.statusLine != nil
     if line != nil || note != nil {
       VStack(alignment: .leading, spacing: 2) {
         if let line {
@@ -112,9 +113,11 @@ struct StatusBar: View {
                 .controlSize(.small)
                 .accessibilityIdentifier("statusbar.reset-settings")
             }
-            Button("Dismiss") { model.dismissStatusBar() }
-              .controlSize(.small)
-              .accessibilityIdentifier("statusbar.dismiss")
+            if canDismiss {
+              Button("Dismiss") { model.dismissStatusBar() }
+                .controlSize(.small)
+                .accessibilityIdentifier("statusbar.dismiss")
+            }
           }
         }
         if let note {

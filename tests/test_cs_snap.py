@@ -176,6 +176,24 @@ class DecideSnapTests(unittest.TestCase):
         self.assertEqual(date_marks(scores({93: 16.0}), VOTE_2S), midpoint())
         self.assertEqual(date_marks(scores({93: 17.6}), VOTE_2S), snapped(9.3))
 
+    def test_low_hold_frame_above_fallback_floor_snaps_under_default_floor(
+        self,
+    ) -> None:
+        # Strength 0.667 (< 0.7) with hold=0.315 (< 0.5) snaps directly to frame 93.
+        base = scores({93: 16.0})
+        hold = [0.9] * N
+        hold[93] = 0.315
+        frames = base._replace(hold=tuple(hold))
+        self.assertEqual(date_marks(frames, VOTE_2S), snapped(9.3))
+
+    def test_high_hold_frame_below_0_7_does_not_snap_under_default_floor(self) -> None:
+        # Strength 0.667 with high hold=0.80 stays at the midpoint (then rejected if held).
+        base = scores({93: 16.0})
+        hold = [0.4] * N
+        hold[93] = 0.80
+        frames = base._replace(hold=tuple(hold))
+        self.assertEqual(date_marks(frames, VOTE_2S), midpoint())
+
     def test_the_fallback_rule_is_the_detector_s_own(self) -> None:
         # One source: the rule analyze's detector runs at, from cs_cuts' constants.
         want = PairRule(

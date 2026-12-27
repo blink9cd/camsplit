@@ -7,24 +7,34 @@ import MenubarKitCore
 import SwiftUI
 
 /// A click target around `content` that closes the menu and opens the file at `path`, a
-/// status page or a log. With no path it is inert: the content alone, no button and no
-/// highlight, so a row reads the same whether or not it opens anything.
+/// status page or a log, or runs `onOpen`. With neither it is inert: the content alone, no
+/// button and no highlight, so a row reads the same whether or not it opens anything.
 public struct OpensPage<Content: View>: View {
-  private let path: String?
+  private let onOpen: (@MainActor () -> Void)?
   private let content: Content
   @Environment(\.closeMenu) private var closeMenu
 
   /// `content`, opening `path` on a click while there is one.
   public init(path: String?, @ViewBuilder content: () -> Content) {
-    self.path = path
+    if let path {
+      self.onOpen = { MenuActions.open(path) }
+    } else {
+      self.onOpen = nil
+    }
+    self.content = content()
+  }
+
+  /// `content`, closing the menu and running `onOpen` on a click while there is one.
+  public init(onOpen: (@MainActor () -> Void)?, @ViewBuilder content: () -> Content) {
+    self.onOpen = onOpen
     self.content = content()
   }
 
   public var body: some View {
-    if let path {
+    if let onOpen {
       Button {
         closeMenu()
-        MenuActions.open(path)
+        onOpen()
       } label: {
         // The whole row answers the click, its gaps included, not only its text.
         content.contentShape(Rectangle())

@@ -1,8 +1,7 @@
-"""Hand each finished result to the installed Dock app, or post it through ``osascript``.
+"""Hand each finished result to the installed Dock app when it may post notifications.
 
 The app, once installed, can post a notification whose click opens the run, so the
-runner hands it each finished job instead of posting its own. Two files in the state
-folder decide whether it may:
+runner hands it each finished job. Two files in the state folder decide whether it may:
 
 - ``app.json``, written by ``install-app``: ``{"bundle": "<absolute .app path>",
   "scheme": "<name>-dock"}``.
@@ -13,8 +12,8 @@ The runner hands off only when the app counts as installed by the Quick Action's
 check (`dk_app_open.installed_scheme`: ``app.json`` records the manifest's own scheme and
 an absolute ``.app`` folder, no link, whose Info.plist names the manifest's own bundle
 id) and ``allowed`` is exactly ``true``; otherwise, and whenever the hand-off fails, it
-posts its own notification through ``dk_notify``, so a refused permission or a removed
-app never leaves a result unannounced. Extra keys in either file are ignored.
+returns ``NONE`` without posting via ``osascript``, so a refused or missing notification
+permission is always respected. Extra keys in either file are ignored.
 
 The hand-off runs ``/usr/bin/open -g <scheme>://finished/<job id>`` as an argv list,
 never through a shell; ``-g`` keeps the app in the background. Nothing from the item
@@ -75,9 +74,7 @@ SCHEME_PATTERN: Final = re.compile(
 MAX_FILE_BYTES: Final = 64 * 1024
 #: What ``announce`` answers: the app was handed the result.
 APP: Final = "app"
-#: What ``announce`` answers: the runner posted its own notification.
-RUNNER: Final = "runner"
-#: What ``announce`` answers: neither the hand-off nor the notification went through.
+#: What ``announce`` answers: the app could not take the result or hand-off failed.
 NONE: Final = "none"
 
 
@@ -111,21 +108,18 @@ def handoff_argv(url: str) -> list[str]:
 def announce(
     manifest: Manifest,
     state: Path,
-    title: str,
-    message: str,
     job_id: str,
     run: dk_notify.Runner,
 ) -> str:
-    """Hand *job_id* to *manifest*'s app when it may take it, else post *message*.
+    """Hand *job_id* to *manifest*'s app when it may take it; never falls back to osascript.
 
-    The runner's own notification goes under *title*. Answers ``APP`` when the app was
-    handed it, ``RUNNER`` when osascript posted it, and ``NONE`` when both failed.
-    Never raises.
+    Answers ``APP`` when the app was handed it, and ``NONE`` when the app is unavailable,
+    not allowed to notify, or ``open`` failed. Never raises.
     """
     url = _handoff_url(manifest, state, job_id)
     if url is not None and _ran(handoff_argv(url), run):
         return APP
-    return RUNNER if dk_notify.notify(title, message, run) else NONE
+    return NONE
 
 
 def _handoff_url(manifest: Manifest, state: Path, job_id: str) -> str | None:
@@ -143,7 +137,7 @@ def _handoff_url(manifest: Manifest, state: Path, job_id: str) -> str | None:
     try:
         return url_for(scheme, job_id)
     except ValueError:
-        # A job id the spool would never make: post it the runner's way instead.
+        # A job id the spool would never make: refuse to hand off.
         return None
 
 
@@ -203,5 +197,5 @@ def _ran(argv: list[str], run: dk_notify.Runner) -> bool:
     try:
         return run(argv) == 0
     except (OSError, ValueError, subprocess.SubprocessError):
-        # A missing program, an argv the OS refuses, or a timeout: the caller falls back.
+        # A missing program, an argv the OS refuses, or a timeout: report False.
         return False

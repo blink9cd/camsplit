@@ -21,7 +21,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import _dk_seams  # noqa: E402, F401 - puts the kit and its siblings on sys.path
-from _dk_settings_fixtures import FOLDER, NUMBER, SWITCH, TEXT  # noqa: E402
+from _dk_settings_fixtures import FILE, FOLDER, NUMBER, SWITCH, TEXT  # noqa: E402
 import dk_settings_spec  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_settings_values  # noqa: E402 - on sys.path once _dk_seams is imported
 
@@ -185,20 +185,26 @@ class CheckValueTests(unittest.TestCase):
     def test_every_fixture_case(self) -> None:
         cases = json.loads(_CHECKS.read_text(encoding="utf-8"))
         kinds = {case["setting"]["kind"] for case in cases if case["reason"] is None}
-        self.assertEqual(kinds, {"switch", "choice", "number", "folder", "text"})
+        self.assertEqual(
+            kinds, {"switch", "choice", "number", "folder", "file", "text"}
+        )
         for case in cases:
             with self.subTest(setting=case["setting"]["key"], value=case["value"]):
                 exists = bool(case["folder_exists"])
+                file_exists = bool(case.get("file_exists", False))
                 value = case["value"]
                 if (
                     sys.platform == "win32"
-                    and case["setting"]["kind"] == "folder"
+                    and case["setting"]["kind"] in ("folder", "file")
                     and isinstance(value, str)
                     and value.startswith("/")
                 ):
                     value = str(Path(value).resolve())
                 reason = dk_settings_values.check_value(
-                    spec_for(case["setting"]), value, lambda _path: exists
+                    spec_for(case["setting"]),
+                    value,
+                    lambda _path: exists,
+                    lambda _path: file_exists,
                 )
                 self.assertEqual(reason, case["reason"])
 
@@ -234,6 +240,39 @@ class CheckValueTests(unittest.TestCase):
                 dk_settings_values.check_value(spec, folder + "\x00bad"),
                 "must be one line",
             )
+
+    def test_the_real_file_check_by_default(self) -> None:
+        spec = spec_for(FILE)
+        with TemporaryDirectory() as folder:
+            real_file = Path(folder) / "cookies.txt"
+            real_file.write_text("x", encoding="utf-8", newline="\n")
+            self.assertIsNone(dk_settings_values.check_value(spec, str(real_file)))
+            # A directory is not a regular file.
+            self.assertEqual(
+                dk_settings_values.check_value(spec, folder),
+                "is not a file that exists",
+            )
+            missing = os.path.join(folder, "missing.txt")
+            self.assertEqual(
+                dk_settings_values.check_value(spec, missing),
+                "is not a file that exists",
+            )
+            # NUL must be refused before os.path.isfile, which would raise ValueError.
+            self.assertEqual(
+                dk_settings_values.check_value(spec, str(real_file) + "\x00bad"),
+                "must be one line",
+            )
+            # Tilde expands before checking existence.
+            seen: list[str] = []
+
+            def record(path: str) -> bool:
+                seen.append(path)
+                return True
+
+            self.assertIsNone(
+                dk_settings_values.check_value(spec, "~/cookies.txt", is_file=record)
+            )
+            self.assertEqual(seen, [os.path.expanduser("~/cookies.txt")])
 
     def test_value_length_cap_and_surrogates(self) -> None:
         note = spec_for(

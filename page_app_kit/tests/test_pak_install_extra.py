@@ -10,6 +10,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import os
+import plistlib
 import sys
 import tempfile
 import unittest
@@ -112,6 +113,21 @@ class DryBundleExtraTest(ExtraInstallCase):
         settings = self.build() / "Contents" / "Resources" / "page-app.json"
         baked = json.loads(settings.read_text(encoding="utf-8"))
         self.assertEqual(baked["menu_items"], _MENU)
+
+    def test_install_emits_cfbundle_document_types_for_file_kind(self) -> None:
+        client = self.kit.manifest_path.parent
+        doc = {
+            **client_document(),
+            "document": {"kind": "file", "new_title": "New Document"},
+            "accept_extensions": [".pdf", ".docx", ".txt"],
+        }
+        write_document(client, doc)
+        bundle = self.build()
+        plist = plistlib.loads((bundle / "Contents" / "Info.plist").read_bytes())
+        self.assertEqual(
+            plist["CFBundleDocumentTypes"][0]["CFBundleTypeExtensions"],
+            ["pdf", "docx", "txt"],
+        )
 
 
 class ExtraRefusalTest(ExtraInstallCase):

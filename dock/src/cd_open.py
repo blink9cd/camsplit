@@ -124,10 +124,39 @@ def review(
     real_run = _resolve_inside(work, run_dir)
     if real_run is None or not _is_regular_file(real_run / "plan.json"):
         return _refuse(tape)
+    cat_candidate = _resolve_inside(work, work / record["categorize_run"])
+    library_dir = (
+        cat_candidate
+        if cat_candidate is not None and (cat_candidate / "categorize.json").is_file()
+        else None
+    )
     return cd_review_server.serve_review(
         real_run,
         tape,
         opener,
         open_bin=OPEN_BIN,
         global_defaults=global_defaults,
+        library_dir=library_dir,
+    )
+
+
+def library(
+    work: Path,
+    opener: Opener = system_opener,
+    *,
+    global_defaults: Mapping[str, object] | None = None,
+) -> int:
+    """Open the Review App directly to the Library / Re-date tab for *work*."""
+    import cd_review_tape
+
+    dirs = cd_review_tape.list_categorized_dirs(work)
+    lib_dir: Path | None = Path(dirs[0]) if dirs else None
+    return cd_review_server.serve_review(
+        None,
+        None,
+        opener,
+        open_bin=OPEN_BIN,
+        global_defaults=global_defaults,
+        library_dir=lib_dir,
+        initial_tab="library",
     )

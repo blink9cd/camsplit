@@ -47,7 +47,8 @@ func shellAction(_ script: String, timeout: Double = 30, cancelable: Bool = true
 /// Settings as the install bakes them, with `python` as the interpreter.
 func liveSettings(
   python: String = "/bin/sh", actions: [String: TestAction], settingsMenu: Bool = false,
-  openFileExtensions: [String] = []
+  openFileExtensions: [String] = [], documentKind: String = "folder",
+  acceptExtensions: [String] = [], newTitle: String? = nil
 ) throws -> AppSettings {
   var table: [String: Any] = [:]
   for (name, action) in actions {
@@ -56,10 +57,12 @@ func liveSettings(
       "cancelable": action.cancelable,
     ]
   }
-  let object: [String: Any] = [
+  var object: [String: Any] = [
     "name": "example-page", "display_name": "Example Page", "python": python, "actions": table,
     "settings_menu": settingsMenu, "open_file_extensions": openFileExtensions,
+    "document_kind": documentKind, "accept_extensions": acceptExtensions,
   ]
+  if let newTitle { object["new_title"] = newTitle }
   let data = try JSONSerialization.data(withJSONObject: object)
   return try JSONDecoder().decode(AppSettings.self, from: data)
 }

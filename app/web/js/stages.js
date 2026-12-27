@@ -134,9 +134,9 @@ export function createStageRunners(ctx) {
   return {
     runClean: () => {
       const mode =
-        els.cleanModeSelect && els.cleanModeSelect.value === "video+audio"
-          ? "video+audio"
-          : "video";
+        els.cleanModeSelect && els.cleanModeSelect.value === "video"
+          ? "video"
+          : "video+audio";
       const tape = els.tapeInput.value.trim();
       return invokeStage("clean-clips", { clean_mode: mode, ...(tape ? { tape } : {}) }, true);
     },
@@ -165,7 +165,8 @@ export function createStageRunners(ctx) {
         showBanner("Choose a Keep destination folder in Paths & Models first.", true);
         return Promise.resolve(null);
       }
-      return invokeStage("keep-outputs", { dest, retire: true }, false);
+      const tape = els.tapeInput ? els.tapeInput.value.trim() : "";
+      return invokeStage("keep-outputs", { dest, retire: true, ...(tape ? { tape } : {}) }, false);
     },
   };
 }

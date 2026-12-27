@@ -17,9 +17,9 @@ system or environment access.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, Protocol
+from typing import Final, Protocol, TypeVar
 
 from dk_manifest_fields import (
     ManifestError,
@@ -38,6 +38,8 @@ from dk_view_spec import PictureSpec
 RUN: Final = "run"
 #: The actions a button is offered on when its manifest does not say.
 DEFAULT_OFFERED_ON: Final = (RUN,)
+#: Shorthand `offered_on` value meaning every `item`-scoped action in manifest order.
+OFFERED_ON_ALL: Final = "*"
 #: How many actions `offered_on` may list, and how many entries `because` may hold.
 MAX_OFFERED_ON: Final = 32
 MAX_BECAUSE: Final = 8
@@ -73,15 +75,29 @@ class LinkedAction(CalloutAction, Protocol):
         """The images it shows, each naming an action."""
 
 
-def parse_offered_on(
-    value: object, declared: Collection[str], label: str
-) -> tuple[str, ...]:
-    """*value* as 1 to MAX_OFFERED_ON names of *declared* actions, none twice.
+_ActionT = TypeVar("_ActionT", bound=LinkedAction)
 
-    `null` reads as left out: DEFAULT_OFFERED_ON.
+
+def parse_offered_on(
+    value: object,
+    declared: Collection[str],
+    label: str,
+    *,
+    action: str = "",
+) -> tuple[str, ...]:
+    """*value* as 1 to MAX_OFFERED_ON names of *declared* actions, none twice, or `"*"`.
+
+    `null` reads as left out: DEFAULT_OFFERED_ON. `"*"` is returned as a sentinel for
+    `expand_offered_on` to replace once every action's scope is known; refused on `run`.
     """
     if value is None:
         return DEFAULT_OFFERED_ON
+    if value == OFFERED_ON_ALL:
+        if action == RUN:
+            raise ManifestError(
+                f"{label} may not be {OFFERED_ON_ALL!r} on the {RUN} action"
+            )
+        return (OFFERED_ON_ALL,)
     names: list[str] = []
     for entry, where in bounded_list(value, MAX_OFFERED_ON, label, "action names"):
         name = nonempty_string(entry, where)
@@ -91,6 +107,20 @@ def parse_offered_on(
             raise ManifestError(f"{where} repeats {name}")
         names.append(name)
     return tuple(names)
+
+
+def expand_offered_on(
+    actions: Mapping[str, _ActionT],
+    with_offered_on: Callable[[_ActionT, tuple[str, ...]], _ActionT],
+) -> dict[str, _ActionT]:
+    """Replace any `"*"` sentinel in *actions* with all `item`-scoped action names."""
+    item_names = tuple(name for name, action in actions.items() if not action.is_global)
+    return {
+        name: with_offered_on(action, item_names)
+        if action.offered_on == (OFFERED_ON_ALL,)
+        else action
+        for name, action in actions.items()
+    }
 
 
 def parse_because(value: object, label: str) -> tuple[OfferBecause, ...]:

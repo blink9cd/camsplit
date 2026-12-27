@@ -64,9 +64,11 @@ public final class PageWindow: NSObject, WKNavigationDelegate {
   public var navigationRefused: (@MainActor (URL) -> Void)?
 
   /// A window titled `title` over the page in `webRoot`, styled according to `style`, posting
-  /// each message's body to `onMessage`.
+  /// each message's body to `onMessage`, and optionally routing native file URL drops to
+  /// `onFileDrop`.
   public init(
     title: String, webRoot: URL, style: WindowStyle = .main,
+    onFileDrop: (@MainActor ([String]) -> Void)? = nil,
     onMessage: @escaping @MainActor (Any) -> Void
   ) {
     self.style = style
@@ -98,7 +100,17 @@ public final class PageWindow: NSObject, WKNavigationDelegate {
     window.contentMinSize = minSize
     // Closing hides the window: the page and its state stay, and the Dock icon reopens it.
     window.isReleasedWhenClosed = false
-    window.contentView = webView
+    if let onFileDrop {
+      webView.unregisterDraggedTypes()
+      let host = FileDropHostView(frame: NSRect(origin: .zero, size: size), onFileDrop: onFileDrop)
+      webView.autoresizingMask = [.width, .height]
+      host.addSubview(webView)
+      host.highlightOverlay.frame = host.bounds
+      host.addSubview(host.highlightOverlay, positioned: .above, relativeTo: webView)
+      window.contentView = host
+    } else {
+      window.contentView = webView
+    }
     window.center()
     window.setFrameAutosaveName(autosave)
   }
@@ -222,5 +234,89 @@ private final class MessageRelay: NSObject, WKScriptMessageHandler {
         protocol: frame.securityOrigin.protocol, host: frame.securityOrigin.host)
     else { return }
     onMessage(message.body)
+  }
+}
+
+/// Non-interactive overlay drawing the file-drop highlight border above the web view.
+@MainActor
+final class DragHighlightOverlayView: NSView {
+  override init(frame: NSRect) {
+    super.init(frame: frame)
+    wantsLayer = true
+    autoresizingMask = [.width, .height]
+    isHidden = true
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    nil
+  }
+}
+
+/// Content view wrapper accepting AppKit `.fileURL` drags and delivering raw filesystem paths.
+@MainActor
+final class FileDropHostView: NSView {
+  private let onFileDrop: @MainActor ([String]) -> Void
+  /// Non-interactive overlay added above the web view to draw the drag-hover border.
+  let highlightOverlay: DragHighlightOverlayView
+  /// Whether a file drag is currently hovering over the view.
+  private(set) var isDragHighlighted = false
+
+  init(frame: NSRect, onFileDrop: @escaping @MainActor ([String]) -> Void) {
+    self.onFileDrop = onFileDrop
+    self.highlightOverlay = DragHighlightOverlayView(frame: NSRect(origin: .zero, size: frame.size))
+    super.init(frame: frame)
+    registerForDraggedTypes([.fileURL])
+  }
+
+  @available(*, unavailable)
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+    let hasFiles = !Self.filePaths(from: sender.draggingPasteboard).isEmpty
+    setDragHighlighted(hasFiles)
+    return hasFiles ? .copy : []
+  }
+
+  override func draggingExited(_ sender: (any NSDraggingInfo)?) {
+    setDragHighlighted(false)
+  }
+
+  override func draggingEnded(_ sender: any NSDraggingInfo) {
+    setDragHighlighted(false)
+  }
+
+  override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+    setDragHighlighted(false)
+    let paths = Self.filePaths(from: sender.draggingPasteboard)
+    guard !paths.isEmpty else { return false }
+    onFileDrop(paths)
+    return true
+  }
+
+  override func concludeDragOperation(_ sender: (any NSDraggingInfo)?) {
+    setDragHighlighted(false)
+  }
+
+  private func setDragHighlighted(_ highlighted: Bool) {
+    isDragHighlighted = highlighted
+    highlightOverlay.wantsLayer = true
+    highlightOverlay.layer?.borderWidth = highlighted ? 3 : 0
+    highlightOverlay.layer?.borderColor = highlighted ? NSColor.controlAccentColor.cgColor : nil
+    highlightOverlay.isHidden = !highlighted
+  }
+
+  private static func filePaths(from pasteboard: NSPasteboard) -> [String] {
+    let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+    guard
+      let urls = pasteboard.readObjects(forClasses: [NSURL.self], options: options) as? [URL]
+    else { return [] }
+    return urls.filter(\.isFileURL).map(\.path)
   }
 }

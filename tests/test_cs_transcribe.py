@@ -79,6 +79,20 @@ class CheckModelsTests(unittest.TestCase):
         self.vad.write_bytes(b"v")
         cs_transcribe.check_models(self.model, self.vad)
 
+    def test_whisper_argv_prefixes_leading_dash_paths(self) -> None:
+        argv = cs_transcribe.whisper_argv(
+            "whisper-cli",
+            Path("-model.bin"),
+            Path("-vad.bin"),
+            "en",
+            Path("-out"),
+            Path("-audio.wav"),
+        )
+        self.assertEqual(argv[argv.index("-m") + 1], "./-model.bin")
+        self.assertEqual(argv[argv.index("--vad-model") + 1], "./-vad.bin")
+        self.assertEqual(argv[argv.index("-of") + 1], "./-out")
+        self.assertEqual(argv[argv.index("-f") + 1], "./-audio.wav")
+
     def test_missing_model_names_file_and_settings(self) -> None:
         self.vad.write_bytes(b"v")
         with self.assertRaises(MissingToolError) as caught:

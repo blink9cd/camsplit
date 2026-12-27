@@ -33,6 +33,15 @@ NO_PREVIOUS_MOTION = 0.0
 NEUTRAL_CHROMA = 128.0
 """Neutral U and V value in 8-bit YUV, used to identify achromatic gray fields."""
 
+STRIPE_Y_MIN = 215.0
+"""Minimum luma for bright vertical-stripe digitizer loss-of-sync frames."""
+
+STRIPE_NOISE_MIN = 15.0
+"""Minimum horizontal neighbor noise for bright vertical-stripe loss-of-sync frames."""
+
+STRIPE_CHROMA_MAX = 12.0
+"""Maximum chroma deviation from neutral for bright vertical-stripe loss-of-sync frames."""
+
 
 @dataclass(frozen=True)
 class JunkConfig:
@@ -102,6 +111,18 @@ def is_weak_snow(
     return feature.noise >= cfg.snow_noise_weak and is_hiss(audio, cfg)
 
 
+def is_bright_stripes(
+    feature: FrameFeatures, audio: AudioSample | None, cfg: JunkConfig
+) -> bool:
+    """A bright, achromatic, high-horizontal-noise digitizer loss-of-sync stripe frame."""
+    return (
+        feature.y_mean > STRIPE_Y_MIN
+        and feature.noise >= STRIPE_NOISE_MIN
+        and abs(feature.u_mean - NEUTRAL_CHROMA) <= STRIPE_CHROMA_MAX
+        and abs(feature.v_mean - NEUTRAL_CHROMA) <= STRIPE_CHROMA_MAX
+    )
+
+
 def is_unstable(
     feature: FrameFeatures, audio: AudioSample | None, cfg: JunkConfig
 ) -> bool:
@@ -123,6 +144,7 @@ RULES: tuple[tuple[Rule, JunkKind], ...] = (
     (is_gray, "gray"),
     (is_strong_snow, "snow"),
     (is_weak_snow, "snow"),
+    (is_bright_stripes, "snow"),
     (is_unstable, "unstable"),
 )
 """The rules in priority order; a sample no rule matches is content."""

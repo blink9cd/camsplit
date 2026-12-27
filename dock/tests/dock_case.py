@@ -203,9 +203,22 @@ class JobCase(unittest.TestCase):
             "exit": code,
         }
 
-    def routed(self, *split: str, categorize: Sequence[str] = ()) -> cd_route.Routed:
+    def cleaned(self, *, folder: str = "clean") -> Script:
+        """Clean's script: a clean folder holding the clip, then its arrow line."""
+        out = self.split_run / folder
+        return {
+            "files": {str(out / CLIP): "cleaned"},
+            "stdout": [f"-> {out}"],
+        }
+
+    def routed(
+        self,
+        *split: str,
+        categorize: Sequence[str] = (),
+        clean: str | None = None,
+    ) -> cd_route.Routed:
         """Settings routed with this case's work folder."""
-        return cd_route.Routed(self.work, list(split), list(categorize))
+        return cd_route.Routed(self.work, list(split), list(categorize), clean=clean)
 
     def job(self, routed: cd_route.Routed | None = None) -> Outcome:
         """Run the job on the tape under the gate interpreter; capture its streams."""

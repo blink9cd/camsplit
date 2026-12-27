@@ -52,7 +52,7 @@ STAGE_COMMANDS: Final = (
 )
 #: The subcommands taking one tape, and the global subcommands taking no tape.
 ITEM_COMMANDS: Final = ("run", "show", "report", "review", *STAGE_COMMANDS)
-GLOBAL_COMMANDS: Final = ("doctor", "setup-models")
+GLOBAL_COMMANDS: Final = ("doctor", "setup-models", "library")
 COMMANDS: Final = (*ITEM_COMMANDS, *GLOBAL_COMMANDS)
 #: The one option of the dock's own, and how many parts lead the argv: the
 #: subcommand, `--item`, and its value.
@@ -91,6 +91,7 @@ def build_parser() -> argparse.ArgumentParser:
     add_command(commands, "keep")
     add_global_command(commands, "doctor")
     add_global_command(commands, "setup-models")
+    add_global_command(commands, "library")
     return parser
 
 
@@ -159,9 +160,12 @@ def _optional_mode(
 
 
 def _global_defaults(routed: cd_route.Routed) -> dict[str, object]:
-    """Extract server-pinned work/model/keep defaults from *routed* for doctor, setup, and review."""
+    """Extract server-pinned work/model/clean/categorize/keep defaults from *routed*."""
     cat = routed.categorize
-    defaults: dict[str, object] = {"keep_retire": routed.keep_retire}
+    defaults: dict[str, object] = {
+        "keep_retire": routed.keep_retire,
+        "clean_mode": routed.clean if routed.clean is not None else "off",
+    }
     if routed.work is not None:
         defaults["work"] = str(routed.work)
     if routed.keep_dest is not None:
@@ -171,10 +175,44 @@ def _global_defaults(routed: cd_route.Routed) -> dict[str, object]:
         ("vad_model", "--vad-model"),
         ("ollama_models", "--ollama-models"),
         ("caption_model", "--caption-model"),
+        ("language", "--language"),
     ):
         found = _extract_option(cat, opt)
         if found is not None:
             defaults[key] = found
+    tx = _optional_mode(cat, "--transcript", "--no-transcript")
+    if tx != "auto":
+        defaults["transcript"] = tx
+    sc = _optional_mode(cat, "--scene", "--no-scene")
+    if sc != "auto":
+        defaults["scene"] = sc
+    if "--link" in cat:
+        defaults["link"] = True
+    if "--resume" in cat:
+        defaults["resume"] = True
+    conf_raw = _extract_option(cat, "--min-confidence")
+    if conf_raw is not None:
+        try:
+            defaults["min_confidence"] = float(conf_raw)
+        except ValueError:
+            pass
+    for key, opt, is_int in (
+        ("deinterlace", "--deinterlace", False),
+        ("denoise", "--denoise", False),
+        ("preset", "--preset", False),
+        ("band_lines", "--band-lines", True),
+        ("chroma_shift", "--chroma-shift", True),
+        ("crf", "--crf", True),
+    ):
+        val = _extract_option(routed.clean_args, opt)
+        if val is not None:
+            if is_int:
+                try:
+                    defaults[key] = int(val)
+                except ValueError:
+                    pass
+            else:
+                defaults[key] = val
     return defaults
 
 
@@ -233,6 +271,15 @@ def main(
         print(error, file=sys.stderr)
         return cd_job.USAGE
     if args.command in GLOBAL_COMMANDS:
+        if args.command == "library":
+            if routed.work is None:
+                print("work folder: not set", file=sys.stderr)
+                return cd_job.USAGE
+            return cd_open.library(
+                routed.work,
+                opener,
+                global_defaults=_global_defaults(routed),
+            )
         return _run_global(args.command, routed)
     if args.command == "run":
         return cd_job.run_job(args.item, routed, camsplit_py, python)

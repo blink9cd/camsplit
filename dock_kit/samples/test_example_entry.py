@@ -98,7 +98,7 @@ class LiveDrainTest(EntryCase):
             self.manifest, self.state, sys.executable, seams
         )
         self.assertEqual((record_.exit_code, record_.summary), (0, _SUMMARY))
-        self.assertEqual(list(posted[0][-2:]), ["Sample Album", _SUMMARY])
+        self.assertEqual(posted, [])
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite's direct entry point

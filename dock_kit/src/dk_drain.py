@@ -299,22 +299,12 @@ def _record_stopped(
     except FileNotFoundError:
         # Already gone, which is all removing it was for.
         pass
-    _announce(manifest, state, job, STOPPED_SUMMARY, seams)
+    _announce(manifest, state, job, seams)
 
 
-def _announce(
-    manifest: Manifest, state: Path, job: dk_spool.Job, summary: str, seams: Seams
-) -> None:
-    """Announce *job*'s *summary* (``dk_handoff.announce``), and say which way it went."""
-    action = manifest.actions.get(job.action)
-    title = (
-        job.item.name
-        if job.item is not None
-        else (job.action if action is None else action.label)
-    )
-    answer = dk_handoff.announce(
-        manifest, state, title, summary, job.job_id, seams.notify
-    )
+def _announce(manifest: Manifest, state: Path, job: dk_spool.Job, seams: Seams) -> None:
+    """Announce *job* through ``dk_handoff.announce``, and say which way it went."""
+    answer = dk_handoff.announce(manifest, state, job.job_id, seams.notify)
     write_through(f"announced {job.job_id}: {answer}\n")
 
 
@@ -350,9 +340,8 @@ def _run_job(
         )
         record = _with_record(record, outcome.record, outcome.record_base)
         dk_history.append(state, record)
-        # The title is the item's own name, never its path, which would name the home
-        # folder. The installed app gets the result when it may post it (dk_handoff).
-        _announce(manifest, state, job, outcome.summary, seams)
+        # The installed app gets the result when it may post it (dk_handoff).
+        _announce(manifest, state, job, seams)
         dk_spool.finish(job)
     finally:
         dk_running.clear_stop(state)

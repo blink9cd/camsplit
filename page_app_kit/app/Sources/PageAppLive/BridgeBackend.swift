@@ -86,19 +86,24 @@ extension BridgeHandler {
         timeoutSeconds: spec.timeoutSeconds)
     }
     let requests = requests
+    let runID = UUID()
+    activeRunID = runID
     let handle = runner.start(command) { [weak self] outcome in
       requests.remove(file)
-      // The runner reports on a later main-actor turn, so `running` is set by now, and the
-      // handle's flag already holds when a cancel ended the run.
+      // The runner normally reports on a later main-actor turn, when `running` is set and
+      // the handle's flag already holds if a cancel ended the run.
       let canceled = self?.running?.handle.isCanceled ?? false
       let facts = outcomeFacts(outcome, canceled: canceled, timeoutSeconds: spec.timeoutSeconds)
       self?.finish(id: id, facts: facts, source: source)
     }
-    running = (handle, spec)
+    if activeRunID == runID {
+      running = (handle, spec)
+    }
   }
 
   /// Release the gate and send the run's reply to `source`.
   private func finish(id: String, facts: OutcomeFacts, source: WindowRole) {
+    activeRunID = nil
     running = nil
     gate.end()
     receive(source, shapeReply(id: id, outcome: facts))

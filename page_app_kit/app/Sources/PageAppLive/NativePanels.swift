@@ -129,16 +129,27 @@ public final class AppKitPanels: NativePanels {
     extensions: [String], directories: Bool, from role: WindowRole = .main,
     done: @escaping @MainActor (String?) -> Void
   ) {
+    guard let types = Self.resolveContentTypes(extensions: extensions, directories: directories)
+    else {
+      done(nil)
+      return
+    }
     let panel = NSOpenPanel()
     panel.canChooseDirectories = directories
     panel.canChooseFiles = true
     panel.allowsMultipleSelection = false
-    // An extension the system has no type for is skipped rather than failing the panel.
-    var types = extensions.compactMap { UTType(filenameExtension: $0) }
-    // On macOS, setting allowedContentTypes without .folder disables selecting directories.
-    if directories, !types.isEmpty { types.append(.folder) }
     if !types.isEmpty { panel.allowedContentTypes = types }
     present(panel, for: role) { done($0 ? panel.url?.path : nil) }
+  }
+
+  /// Resolve `extensions` to `UTType`s for `NSOpenPanel`; returns `nil` (fail closed) when
+  /// `extensions` is non-empty yet resolves to no `UTType`.
+  static func resolveContentTypes(extensions: [String], directories: Bool) -> [UTType]? {
+    var types = extensions.compactMap { UTType(filenameExtension: $0) }
+    if !extensions.isEmpty, types.isEmpty { return nil }
+    // On macOS, setting allowedContentTypes without .folder disables selecting directories.
+    if directories, !types.isEmpty { types.append(.folder) }
+    return types
   }
 
   public func chooseDestination(

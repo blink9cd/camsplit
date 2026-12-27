@@ -80,7 +80,11 @@ rules above, and optionally:
 | `progress` | `pattern` and `template`: each stdout line `pattern` matches fills `template` (the summary's field rules) as the running text; the last match wins. When `pattern` names groups `done` and `total` (`^track (?P<done>\\d+) of (?P<total>\\d+)$`), each capturing one to nine ASCII digits with `total` above 0 and `done` no more than it, the app's strip also draws a bar under the running job from those two groups; the text is never read back for it. |
 | `stop` | `signal` (`SIGINT` or `SIGTERM`, the default) and `grace_seconds` (positive, finite, no more than `timeout_seconds`): the signal a stop sends first, and how long the action is given before it is killed. Without one, `SIGTERM` and 30 seconds, cut to the time limit. |
 | `confirm` | The text shown before the action runs; its one field is `{item_name}`, and a literal brace is written doubled. |
-| `offered_on` | 1 to 32 names of actions in this manifest, none twice: the action's button is offered on a finished row of any of them. Without one, `["run"]`: it is offered on `run` rows only. An unknown name is refused as `actions.<name>.offered_on[<i>] names no action: <name>`. |
+| `offered_on` | Either `"*"` (every `item`-scoped action in this manifest) or 1 to 32 names of actions in this manifest, none twice: the action's button is offered on a finished row of any of them. Without one, `["run"]`: it is offered on `run` rows only. An unknown name is refused as `actions.<name>.offered_on[<i>] names no action: <name>`. |
+| `offer_without_record` | Optional (`true` or `false`, default `false`): on an `item` action, keeps the button enabled on finished rows that did not record a run folder, so follow-up actions never dead-end. |
+| `group` | Optional: one line of at most 40 characters naming a dropdown menu in the pane's button row or global toolbar that gathers sibling actions together. |
+| `group_symbol` | Optional: SF Symbol for the dropdown menu button when `group` is set (same rules as `symbol`). |
+| `subgroup` | Optional (requires `group`): one line of at most 40 characters naming a labeled section inside that `group` dropdown menu; actions sharing a `subgroup` are rendered under a section header. |
 | `offer_when` | `field` (a group or sum of the summary of every action in `offered_on`, so `run`'s without one: the rule reads the values of the row it is offered on, so a field is named alike in each) and `above` (a whole number, zero or more): the action is offered after a run whose `field` exceeds `above`. Optionally `reason`, one line of at most 200 characters: what the app's grayed button says on hover when the rule fails (`No track got lyrics in this run`); without one it says `Not offered for this run`. Optionally `because`, 1 to 8 objects of exactly `field`, `above` and `reason`, each with the rule's own shapes and the same summary rule as `field`: when the rule fails, the first whose `field` exceeds its `above` gives the hover reason instead, so a button grayed for two causes can name each. |
 | `symbol` | The SF Symbol on the action's button in the app's fixed row (`arrow.uturn.backward`): at most 64 characters, lowercase letters, digits and dots only, starting with a letter or digit, so `.` and `..` are refused. Without one the button shows `circle`. |
 | `again_label` | On `run` alone, refused elsewhere: one line of at most 40 characters titling a button on every finished row (`Fix album again`) that runs `run` on the item again, exactly as dropping it does, its `confirm` included. It is enabled on the item's newest finished row whatever that job was, even an undo or a run that changed nothing. Without one there is no such button, and the status document leaves the key out. |
@@ -294,7 +298,7 @@ offers a field for each and the kit adds the set values to the tool's argv. The 
 | `key` | `[a-z][a-z0-9_]{0,39}`, no two alike: the value's key in the values file. |
 | `label` | The field's label: one line of at most 80 characters. |
 | `group` | The title of the group the field sits in: one line of at most 60 characters. Groups appear in the order their first setting does. |
-| `kind` | `switch`, `choice`, `number`, `folder` or `text`. |
+| `kind` | `switch`, `choice`, `number`, `folder`, `file`, or `text`. |
 | `args` | How a set value becomes argv, by kind, below. |
 | `choices` | A `choice` only, and required there: 1 to 32 distinct words of `[A-Za-z0-9._:+-]{1,40}`. |
 | `min`, `max` | A `number` only: inclusive finite bounds, `min` no higher than `max`. |
@@ -311,7 +315,7 @@ setting`. `args` takes exactly one shape per kind, each flag or option matching
 | --- | --- | --- |
 | `switch` | `{"flag": "--link"}` | The flag when on; nothing when off. |
 | `choice` | `{"map": {"auto": [], "on": ["--scene"], "off": ["--no-scene"]}}` | That choice's own parts: 0 to 4 flags or argv-safe words. The map names every choice exactly once. |
-| `number`, `folder`, `text` | `{"option": "--crf"}` | The option, then the value as one whole part (`--crf 23`). A whole number prints without a fraction. |
+| `number`, `folder`, `file`, `text` | `{"option": "--crf"}` | The option, then the value as one whole part (`--crf 23`). A whole number prints without a fraction. |
 
 **Blank means the tool's default.** A setting left blank (no value, `null` or `""`) adds
 no argv parts, so the tool's own default applies. The manifest never restates a default
@@ -334,7 +338,7 @@ sorted. A switch's value is true or false, a choice's, folder's or text's a stri
 number's a JSON number. A key no setting declares is ignored, so removing a setting never
 fails a job. Each value is checked against its declaration: a choice it lists, a number
 in bounds (and whole when `integer`), a folder that is a full path to a folder that
-exists, a text value of one line that matches `pattern`, and a value present when
+exists, a file that is a full path to a regular file that exists (with leading `~` expanded against the home folder), a text value of one line that matches `pattern`, and a value present when
 `required`. When `tool-settings.json` is unreadable or corrupt, the Dock app surfaces an
 in-app **Reset Settings** recovery button (in Settings and on the status bar) that moves the
 entry aside with `rename` and writes empty defaults at mode `0600`; Python callers have

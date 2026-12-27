@@ -12,8 +12,8 @@ python cs_app.py --action doctor --request samples/doctor.request.json
 
 | Option | Required | Meaning |
 | --- | --- | --- |
-| `--action` | yes | One of `load-run`, `update-plan`, `cut-plan`, `clean-clips`, `categorize-clips`, `replan-run`, `compare-clip`, `keep-outputs`, `doctor`, or `setup-models`. |
-| `--request` | yes | Path to a regular, non-symlinked JSON object file (at most 64 KiB). |
+| `--action` | yes | One of `load-run`, `update-plan`, `cut-plan`, `clean-clips`, `categorize-clips`, `replan-run`, `compare-clip`, `keep-outputs`, `doctor`, `setup-models`, `load-library`, `preview-recategorize`, `apply-recategorize`, or `compile-library`. |
+| `--request` | yes | Path to a regular, non-symlinked JSON object file (at most 2 MiB). |
 
 ## Exit codes
 

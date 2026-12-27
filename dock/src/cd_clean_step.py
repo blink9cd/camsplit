@@ -125,6 +125,23 @@ def latest_clean_for_clips(clips: Path) -> Path | None:
     return None
 
 
+def resolve_sort_dir(clips: Path, failed_cls: type[Exception]) -> Path:
+    """Return latest matching clean dir, or raw *clips* if no clean dir exists.
+
+    Raises *failed_cls* if one or more `clean*` folders exist beside *clips* yet
+    none is complete and matching *clips* (failed, incomplete, or outdated).
+    """
+    clean_dir = latest_clean_for_clips(clips)
+    if clean_dir is not None:
+        return clean_dir
+    if clean_candidates(clips.parent):
+        raise failed_cls(
+            f"incomplete, failed, or outdated clean folder beside {clips.name}; "
+            "re-run Clean before categorizing"
+        )
+    return clips
+
+
 def reusable_clean_dir(
     clips: Path, mode: str, clean_args: Sequence[str] = ()
 ) -> Path | None:
@@ -148,10 +165,9 @@ def reusable_clean_dir(
 def clean_argv(
     base: Sequence[str], clips: Path, mode: str, clean_args: Sequence[str] = ()
 ) -> list[str]:
-    """Build argv for `camsplit clean` with optional `--audio` and clean settings."""
+    """Build argv for `camsplit clean` with audio mode and clean settings."""
     argv = [*base, "clean", "--clips-dir", str(clips)]
-    if mode == "video+audio":
-        argv.append("--audio")
+    argv.append("--audio" if mode == "video+audio" else "--no-audio")
     argv.extend(clean_args)
     return argv
 

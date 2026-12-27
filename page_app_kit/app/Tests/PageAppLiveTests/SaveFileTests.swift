@@ -203,3 +203,28 @@ private func leftIntact(_ scratch: borrowing LiveScratch, _ destination: String)
   #expect(failure?.description.contains("may not be on disk") == true)
   #expect(try String(contentsOfFile: destination, encoding: .utf8) == "<svg/>")
 }
+
+@Test func aCopyCreatesTheDestinationWithOwnerOnlyPermissions() throws {
+  let scratch = try LiveScratch()
+  let source = scratch.path("out.svg")
+  try Data("<svg/>".utf8).write(to: URL(filePath: source))
+  let destination = scratch.path("private.svg")
+  try SaveCopy.copy(source, to: destination)
+  var status = stat()
+  #expect(lstat(destination, &status) == 0)
+  #expect(status.st_mode & 0o777 == 0o600)
+}
+
+@Test func aCopyTruncatesLongStagingNamesAndSucceeds() throws {
+  let scratch = try LiveScratch()
+  let source = scratch.path("out.svg")
+  try Data("<svg/>".utf8).write(to: URL(filePath: source))
+  let longName = String(repeating: "a", count: 245) + ".svg"
+  let staging = SaveCopy.stagingName(for: longName)
+  #expect(staging.utf8.count <= 255)
+  let unicodeStaging = SaveCopy.stagingName(for: String(repeating: "é", count: 150))
+  #expect(unicodeStaging.utf8.count <= 255)
+  let destination = scratch.path(longName)
+  try SaveCopy.copy(source, to: destination)
+  #expect(try String(contentsOfFile: destination, encoding: .utf8) == "<svg/>")
+}

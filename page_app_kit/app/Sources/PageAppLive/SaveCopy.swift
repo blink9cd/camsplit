@@ -14,8 +14,24 @@ enum SaveCopy {
 
   /// How much one read takes.
   private static let chunkSize = 1 << 20
-  /// The mode a copy is created with, before the umask.
-  private static let createMode: mode_t = 0o666
+  /// The mode a copy is created with: owner read/write only.
+  private static let createMode: mode_t = 0o600
+  /// Maximum UTF-8 byte length kept from the destination filename in the staging name,
+  /// leaving headroom under `NAME_MAX` (255) for `.<stem>.<uuid>.partial`.
+  private static let maxStemBytes = 180
+
+  /// Build a staging filename beside `destination` that stays within `NAME_MAX`.
+  static func stagingName(for name: String, token: String = UUID().uuidString) -> String {
+    var stem = ""
+    var bytes = 0
+    for scalar in name.unicodeScalars {
+      let count = scalar.utf8.count
+      if bytes + count > maxStemBytes { break }
+      stem.unicodeScalars.append(scalar)
+      bytes += count
+    }
+    return ".\(stem).\(token).partial"
+  }
 
   /// Why `source` cannot be saved, or nil when it is a regular file. A link is refused, not
   /// followed: the page names files inside its project, and a link could point anywhere.
@@ -51,8 +67,7 @@ enum SaveCopy {
     }
     let folder = (destination as NSString).deletingLastPathComponent
     let name = (destination as NSString).lastPathComponent
-    let temporary = (folder as NSString).appendingPathComponent(
-      ".\(name).\(UUID().uuidString).partial")
+    let temporary = (folder as NSString).appendingPathComponent(stagingName(for: name))
     do {
       try copyBytes(source, to: temporary, calls: calls)
     } catch {

@@ -80,10 +80,7 @@ class DrainOrderTest(DrainCase):
         )
         self.assertEqual(ran, 2)
         self.assertEqual(self.tool.items(), ["Album One", "Album Two"])
-        self.assertEqual(
-            self.notifier.posted,
-            [("Album One", COUNTS_SUMMARY), ("Album Two", COUNTS_SUMMARY)],
-        )
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(
             [record.item for record in self.history()], [str(first), str(second)]
         )
@@ -124,7 +121,7 @@ class DrainOrderTest(DrainCase):
         self.notifier = FakeNotifier(code=1)
         self.queue("One", "Two")
         self.assertEqual(len(self.drain()), 2)
-        self.assertEqual(len(self.notifier.posted), 2)
+        self.assertEqual(self.notifier.posted, [])
 
 
 class DrainFailureTest(DrainCase):
@@ -139,7 +136,7 @@ class DrainFailureTest(DrainCase):
         self.assertEqual(slow.exit_code, -1)
         self.assertEqual(slow.summary, "timed out after 3600 s")
         self.assertEqual(fast.exit_code, 0)
-        self.assertEqual(self.notifier.posted[0], ("Slow", "timed out after 3600 s"))
+        self.assertEqual(self.notifier.posted, [])
 
     def test_a_fractional_timeout_is_shown_as_written(self) -> None:
         self.manifest = load_manifest(self.home / "other", timeout_seconds=2.5)
@@ -173,10 +170,7 @@ class DrainFailureTest(DrainCase):
         refused = records[1]
         self.assertEqual(refused.exit_code, dk_drain.REFUSED_EXIT)
         self.assertEqual(refused.summary, "refused: this tool takes folders, not files")
-        self.assertEqual(
-            self.notifier.posted[1],
-            ("notes.txt", "refused: this tool takes folders, not files"),
-        )
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(dk_spool.pending_names(self.state), [])
 
     def test_an_item_gone_since_it_was_queued_is_refused(self) -> None:
@@ -330,7 +324,7 @@ class DrainLockTest(DrainCase):
         self.assertEqual(
             (failed.exit_code, failed.summary), (-2, "could not run: RuntimeError")
         )
-        self.assertEqual(self.notifier.posted[0], ("Album", failed.summary))
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(after.exit_code, 0)
         self.assertFalse(run_lock.is_held(self.state / "drain.lock", private=True))
         self.assertEqual(list((self.state / "running").iterdir()), [])

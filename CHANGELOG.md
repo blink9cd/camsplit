@@ -2,6 +2,43 @@
 
 Notable changes to this project, newest first.
 
+## 0.6.0 - 2026-12-27
+
+### Added
+
+- `recategorize` command (`src/cs_recategorize.py`, `src/cs_recategorize_plan.py`,
+  `src/cs_recategorize_cli.py`): re-dates and reorganizes clips in an existing
+  `categorized/run-NN` folder via `--overrides` and `--shift` (with `--dry-run` and
+  `--out-dir`) without re-running Whisper, Ollama, Tesseract, or `clean`, preserving
+  sidecar `Title text:`, `Scene:`, and `Transcript:` lines and backing up
+  `categorize.json` atomically.
+- `compile` command (`src/cs_compile.py`, `src/cs_compile_load.py`,
+  `src/cs_compile_cards.py`, `src/cs_compile_media.py`, `src/cs_compile_cli.py`): merges
+  dated clips from a categorized folder into chronological day, month, and/or year MP4
+  compilations (`--group`, `--year`, `--month`, `--day`) with 2-second date title cards or
+  3-second corner overlays (`--overlay`) and embedded MP4 chapter markers.
+- **Library / Re-date** tab in the Review UI and `library` global action in the Dock app
+  (`load-library`, `preview-recategorize`, `apply-recategorize`, and `compile-library`
+  backend actions) to preview/apply date overrides and build compilations from the
+  browser.
+- Hand-run walkthroughs for `recategorize` (`samples/recategorize.md`) and `compile`
+  (`samples/compile.md`).
+
+### Changed
+
+- `split` now runs `clean` by default (video + audio, 12-line head-switching band) into
+  `clean/` beside `clips/`; pass `--no-clean` to skip.
+- `clean` now filters audio by default (`highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm`
+  into AAC at 192 kbps; pass `--no-audio` to copy audio unchanged) and masks 12
+  head-switching band lines by default (`--band-lines 12`).
+
+### Fixed
+
+- Static-picture and date-jump boundary detection fixes, plus hardening across `compile`
+  (symlink and path containment checks, stream-compatibility checks, constant-memory PNG
+  date-card piping, and bounded process-tree memory limits), `recategorize`, `categorize
+  --resume`, core media and Ollama helpers, the Review loopback server, and the Dock app.
+
 ## 0.5.1 - 2026-12-26
 
 ### Fixed

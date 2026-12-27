@@ -120,6 +120,7 @@ class SplitStepTests(ProgressCase):
             cs_commands._split_one(
                 self.tape, self.work, SETTINGS, self.stages(fakes),
                 tool_version=VERSION, enc=cs_cut.EncodeSettings(), progress=counter,
+                clean=False,
             )  # fmt: skip
         return lines
 

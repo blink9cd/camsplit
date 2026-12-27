@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Backend CLI for Camsplit Review's PageAppLive actions.
 
-Reads one JSON request file (capped at 64 KiB, refusing symlinks), dispatches the named
+Reads one JSON request file (capped at 2 MiB, refusing symlinks), dispatches the named
 action (``load-run``, ``update-plan``, ``cut-plan``, ``clean-clips``,
 ``categorize-clips``, ``replan-run``, ``compare-clip``, ``keep-outputs``, ``doctor``,
-or ``setup-models``), and prints one schema-1 JSON reply envelope (``{schema, exit, report, warnings, result}``)
-to stdout.
+``setup-models``, ``load-library``, ``preview-recategorize``, ``apply-recategorize``,
+or ``compile-library``), and prints one schema-1 JSON reply envelope
+(``{schema, exit, report, warnings, result}``) to stdout.
 """
 
 from __future__ import annotations
@@ -30,8 +31,8 @@ import cs_commands  # noqa: E402 - camsplit src/
 import csa_actions  # noqa: E402 - beside this file in src/
 import stdio_utf8  # noqa: E402 - on sys.path via cs_stdio_path
 
-#: Maximum JSON request file size accepted (64 KiB).
-MAX_REQUEST_BYTES: Final = 64 * 1024
+#: Maximum JSON request file size accepted (2 MiB, matching loopback server).
+MAX_REQUEST_BYTES: Final = 2 * 1024 * 1024
 #: Chunk size for bounded request reads.
 _READ_CHUNK_BYTES: Final = 16 * 1024
 EPILOG: Final = (
@@ -97,7 +98,7 @@ def _read_request(path: Path) -> dict[str, object]:
         os.close(fd)
     raw = b"".join(chunks)
     if len(raw) > MAX_REQUEST_BYTES:
-        raise csa_actions.BadRequest("request file exceeds 64 KiB")
+        raise csa_actions.BadRequest("request file exceeds 2 MiB")
     try:
         parsed = json.loads(raw.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError) as exc:

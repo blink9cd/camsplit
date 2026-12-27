@@ -66,6 +66,7 @@ from pak_homebrew import (
     validate_portable_options,
 )
 from pak_manifest import Manifest, ManifestError, baked_settings
+from pak_quick_action import build_document_types_plist
 from pak_record import (
     APP_FILE,
     APPLICATIONS_DIRNAME,
@@ -247,9 +248,11 @@ def _stage(
         encoding="utf-8",
         newline="\n",
     )
-    plist = app_bundle.info_plist(
-        layout, ui_element=False, extra={"CFBundleIconFile": app_icon.ICON_FILE_KEY}
-    )
+    extra_plist: dict[str, object] = {
+        "CFBundleIconFile": app_icon.ICON_FILE_KEY,
+        **build_document_types_plist(manifest),
+    }
+    plist = app_bundle.info_plist(layout, ui_element=False, extra=extra_plist)
     bundle = app_bundle.assemble(
         layout,
         out_dir,

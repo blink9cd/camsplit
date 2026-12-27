@@ -1,5 +1,6 @@
 import { createBridge } from "./bridge.js";
 import { collectElements, requireEl } from "./elements.js";
+import { initLibraryController } from "./library.js";
 import { renderDoctorRows, renderReviewView } from "./render.js";
 import {
   buildEditPayload,
@@ -255,7 +256,7 @@ async function runCut() {
     const hasWarnings = saved.warnings.length > 0;
     warnSuffix = hasWarnings ? ` Warning: ${saved.warnings.join("; ")}` : "";
     showBanner(`Cutting clips…${warnSuffix}`, hasWarnings);
-    const cleanMode = els.cleanModeSelect ? els.cleanModeSelect.value : "off";
+    const cleanMode = els.cleanModeSelect ? els.cleanModeSelect.value : "video+audio";
     const doCategorize = Boolean(els.categorizeToggle && els.categorizeToggle.checked);
     const reply = await bridge.call("cut-plan", {
       run_dir: reviewState.runDir,
@@ -264,16 +265,22 @@ async function runCut() {
       preset: els.presetSelect.value,
       audio_bitrate: els.bitrateInput.value.trim(),
       ...collectOptionalPaths(els, !isLoopbackBrowser),
-      ...(cleanMode !== "off" ? { clean_mode: cleanMode } : {}),
+      clean_mode: cleanMode,
       ...(doCategorize ? { categorize: true } : {}),
     });
+    const producedDir =
+      reply.result && (reply.result.output_dir || reply.result.clips_dir)
+        ? reply.result.output_dir || reply.result.clips_dir
+        : null;
+    if (producedDir) {
+      lastClipsDir = producedDir;
+      if (!isLoopbackBrowser) {
+        els.revealBtn.classList.remove("hidden");
+      }
+    }
     if (reply.exit !== 0) {
       showBanner(`${reply.report || "Cut failed."}${warnSuffix}`, true);
       return;
-    }
-    lastClipsDir = reply.result.output_dir || reply.result.clips_dir;
-    if (!isLoopbackBrowser) {
-      els.revealBtn.classList.remove("hidden");
     }
     showBanner(
       `Cut ${reply.result.clip_count} clips into ${lastClipsDir}.${warnSuffix}`,
@@ -419,24 +426,12 @@ els.pickTapeBtn.addEventListener("click", async () => {
 });
 els.applyEditsBtn.addEventListener("click", () => void runSaveEdits());
 els.cutBtn.addEventListener("click", () => void runCut());
-if (els.cleanClipsBtn) {
-  els.cleanClipsBtn.addEventListener("click", () => void stages.runClean());
-}
-if (els.categorizeClipsBtn) {
-  els.categorizeClipsBtn.addEventListener("click", () => void stages.runCategorize());
-}
-if (els.replanRunBtn) {
-  els.replanRunBtn.addEventListener("click", () => void stages.runReplan());
-}
-if (els.compareVideoBtn) {
-  els.compareVideoBtn.addEventListener("click", () => void stages.runCompare(false));
-}
-if (els.compareAudioBtn) {
-  els.compareAudioBtn.addEventListener("click", () => void stages.runCompare(true));
-}
-if (els.keepOutputsBtn) {
-  els.keepOutputsBtn.addEventListener("click", () => void stages.runKeep());
-}
+els.cleanClipsBtn?.addEventListener("click", () => void stages.runClean());
+els.categorizeClipsBtn?.addEventListener("click", () => void stages.runCategorize());
+els.replanRunBtn?.addEventListener("click", () => void stages.runReplan());
+els.compareVideoBtn?.addEventListener("click", () => void stages.runCompare(false));
+els.compareAudioBtn?.addEventListener("click", () => void stages.runCompare(true));
+els.keepOutputsBtn?.addEventListener("click", () => void stages.runKeep());
 els.cancelBtn.addEventListener("click", async () => {
   try {
     await bridge.call("cancel", {});
@@ -461,11 +456,14 @@ requireEl("btn-doctor-close").addEventListener("click", () => {
   els.doctorPanel.classList.add("hidden");
 });
 els.setupModelsBtn.addEventListener("click", () => void runSetupModels());
+/** @type {ReturnType<typeof initLibraryController> | null} */
+let libraryCtrl = null;
 if (!isLoopbackBrowser) {
   bindPathPickers(els, bridge, showBanner);
 } else if (reviewToken) {
   applyLoopbackControls(els, metaContent("camsplit-review-keep-dest"));
   els.closeReviewBtn.addEventListener("click", async () => {
+    libraryCtrl?.stopPolling();
     setBusy(true);
     try {
       await fetch("/api/close", { method: "POST", headers: { "X-Review-Token": reviewToken } });
@@ -480,9 +478,21 @@ if (!isLoopbackBrowser) {
 
 const initialRun = metaContent("camsplit-review-run");
 const initialTape = metaContent("camsplit-review-tape");
+const initialLibrary = metaContent("camsplit-review-library");
+const initialTab = metaContent("camsplit-review-tab");
 if (initialTape) {
   els.tapeInput.value = initialTape;
 }
 if (initialRun) {
   void loadRun(initialRun);
 }
+libraryCtrl = initLibraryController({
+  bridge,
+  showBanner,
+  reviewToken,
+  isLoopback: isLoopbackBrowser,
+  setBusy,
+  isBusy: () => isBusy,
+  initialLibrary,
+  initialTab,
+});

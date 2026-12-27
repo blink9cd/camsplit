@@ -50,7 +50,7 @@ class OneJobFaultTest(DrainCase):
         self.assertEqual(
             (locked.exit_code, locked.summary), (-2, "could not run: PermissionError")
         )
-        self.assertEqual(self.notifier.posted[0], ("Locked", locked.summary))
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(opened.exit_code, 0)
         self.assertEqual(self.tool.items(), ["Open"])
         self.assertEqual(list((self.state / "running").iterdir()), [])
@@ -102,7 +102,9 @@ class QueueStoppedTest(DrainCase):
         with mock.patch.object(dk_history, "append", side_effect=append_once):
             error = self.stopped()
         self.assertEqual([Path(r.item).name for r in error.records], ["First"])
-        self.assertEqual(len(self.notifier.posted), 2)
+        self.assertEqual(
+            self.notifier.posted, [("Find lyrics", "queue stopped: OSError")]
+        )
         self.assertTrue(str(error).startswith("queue stopped: OSError"))
 
     def test_a_lock_failure_posts_one_queue_stopped_notification(self) -> None:

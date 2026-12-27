@@ -27,7 +27,13 @@ PROBE_TIMEOUT_S = 60.0
 PROBE_MEMORY_LIMIT = 1 << 30
 
 # The fields probe reads, and nothing more, so the JSON stays small.
-_SHOW_ENTRIES = "format=duration:stream=codec_type,width,height,r_frame_rate,duration"
+_SHOW_ENTRIES = (
+    "format=duration"
+    ":stream=codec_type,width,height,r_frame_rate,duration"
+    ":stream_disposition=attached_pic"
+    ":stream_tags=rotate"
+    ":stream_side_data=rotation"
+)
 #: The demuxers ffmpeg and ffprobe may open a tape or clip as, one per container camsplit
 #: accepts (cs_evaluate.VIDEO_SUFFIXES). Given no `-f`, ffmpeg reads a file as whatever
 #: format its content says, so a file holding an ffconcat script would read every file
@@ -114,21 +120,53 @@ def probe(
         raise InputError(f"cannot read {path}: {cs_names.error_text(exc)}") from exc
 
 
+def _is_attached_pic(stream: dict[str, Any]) -> bool:
+    """True when *stream* is an attached cover-art picture rather than video."""
+    disp = stream.get("disposition")
+    return isinstance(disp, dict) and disp.get("attached_pic") == 1
+
+
+def _rotation_degrees(stream: dict[str, Any]) -> float:
+    """Display rotation in degrees from `side_data_list` or `tags.rotate`, else 0."""
+    side_data = stream.get("side_data_list")
+    if isinstance(side_data, list):
+        for item in side_data:
+            if isinstance(item, dict) and "rotation" in item:
+                try:
+                    return float(item["rotation"])
+                except (TypeError, ValueError):
+                    continue
+    tags = stream.get("tags")
+    if isinstance(tags, dict) and "rotate" in tags:
+        try:
+            return float(tags["rotate"])
+        except (TypeError, ValueError):
+            return 0.0
+    return 0.0
+
+
 def _facts_from(doc: Any) -> ProbeFacts:
     """Build ProbeFacts from ffprobe's parsed JSON; a missing field raises KeyError."""
     streams = doc["streams"]
-    video = next((s for s in streams if s["codec_type"] == "video"), None)
+    video = next(
+        (s for s in streams if s["codec_type"] == "video" and not _is_attached_pic(s)),
+        None,
+    )
     if video is None:
         raise InputError("no video stream")
     duration = float(doc["format"]["duration"])
     if not math.isfinite(duration) or duration < 0:
         raise InputError(f"invalid duration: {duration}")
+    width, height = int(video["width"]), int(video["height"])
+    rot = _rotation_degrees(video)
+    if math.isfinite(rot) and abs(round(rot)) % 180 == 90:
+        width, height = height, width
     audio = [s for s in streams if s["codec_type"] == "audio"]
     return ProbeFacts(
         duration=duration,
         fps=_parse_rate(video["r_frame_rate"]),
-        width=int(video["width"]),
-        height=int(video["height"]),
+        width=width,
+        height=height,
         has_audio=bool(audio),
         audio_durations=tuple(_stream_duration(s) for s in audio),
     )

@@ -74,6 +74,19 @@ class SplitPagesTests(unittest.TestCase):
     def test_no_output_is_one_empty_page(self) -> None:
         self.assertEqual(cs_clock.split_pages(""), [""])
 
+    def test_ocr_argv_prefixes_leading_dash_and_tesseract_rejects_newlines(
+        self,
+    ) -> None:
+        argv = cs_clock.ocr_argv("tesseract", "-weird/crop_list.txt")
+        self.assertEqual(argv[1], "./-weird/crop_list.txt")
+        with self.assertRaises(UsageError):
+            cs_clock._tesseract(
+                "tesseract",
+                Path("bad\npath"),
+                10.0,
+                [np.zeros((2, 2), dtype=np.uint8)],
+            )
+
 
 # A fake tesseract that reads its list file and prints one page per listed image, the
 # pages joined by form feeds as tesseract does. Page k is TEXTS[k] (cycling), and each

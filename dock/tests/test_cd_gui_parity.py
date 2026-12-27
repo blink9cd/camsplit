@@ -205,7 +205,7 @@ class RouteAndJobParityTest(dock_case.JobCase):
         self.assertEqual([c[0] for c in calls], ["split", "clean", "categorize"])
         self.assertIn("--resume", calls[0])
         self.assertNotIn("--resume", calls[2])
-        for opt in ("--denoise=none", "--crf=22", "--preset=fast"):
+        for opt in ("--no-audio", "--denoise=none", "--crf=22", "--preset=fast"):
             self.assertIn(opt, calls[1])
 
 

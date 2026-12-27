@@ -29,7 +29,7 @@ import dk_drain  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_history  # noqa: E402 - on sys.path once _dk_seams is imported
 
 #: The drainer's own line after each announce, which these tests leave out.
-_ANNOUNCED = re.compile(r"announced [0-9]+-[0-9a-f]+: (?:app|runner|none)\n")
+_ANNOUNCED = re.compile(r"announced [0-9]+-[0-9a-f]+: (?:app|none)\n")
 
 
 class StderrReasonTest(unittest.TestCase):
@@ -78,9 +78,7 @@ class FailedSummaryTest(DrainCase):
         self.queue("Album")
         (record,) = self.drain_quietly()
         self.assertEqual(record.summary, "failed: no MP3 under Album")
-        self.assertEqual(
-            self.notifier.posted, [("Album", "failed: no MP3 under Album")]
-        )
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(self.history()[0].summary, "failed: no MP3 under Album")
 
     def test_a_failure_with_no_stderr_keeps_its_exit_code(self) -> None:

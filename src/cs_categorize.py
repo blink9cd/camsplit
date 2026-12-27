@@ -11,7 +11,6 @@ Nothing is overwritten; each read gets an isolated scratch folder.
 
 from __future__ import annotations
 
-import math
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
@@ -20,22 +19,21 @@ from pathlib import Path
 from typing import Protocol
 
 import cs_area
-import cs_categorize_inputs
 import cs_categorize_names
 import cs_categorize_overrides
 import cs_categorize_resume
+import cs_categorize_validate
 import cs_clip_txt
 import cs_names
 import cs_plan
 import cs_progress
 import cs_scene
-import cs_scratch
 import cs_titles
 import cs_transcribe
 import cs_vote
 from cs_categorize_place import in_scratch, place_clip, publish_text, taken
 from cs_categorize_record import ClipRecord, Settings, record_doc, tape_doc, tape_files
-from cs_categorize_tools import SceneJob, Tools, require_tools, scene_service
+from cs_categorize_tools import SceneJob, Tools, scene_service
 from cs_categorize_types import (
     ClipSource,
     DateVote,
@@ -45,7 +43,8 @@ from cs_categorize_types import (
     TitleRead,
     Transcript,
 )
-from cs_errors import CamsplitError, InputChangedError, UsageError
+from cs_categorize_validate import Request as Request
+from cs_errors import CamsplitError, InputChangedError
 
 #: The folder under the work folder the run folders are made in, and the record's name.
 CATEGORIZED_DIR, RECORD_NAME = "categorized", "categorize.json"
@@ -53,23 +52,6 @@ CATEGORIZED_DIR, RECORD_NAME = "categorized", "categorize.json"
 UNMATCHED_REASON = (
     "no splits row names it, so its span is unknown; it is never guessed from its name"
 )
-
-
-@dataclass(frozen=True)
-class Request:
-    """What to categorize: the clips folders, the inputs named for them, and the work folder.
-
-    `plan` and `splits` may only be given with a single clips folder; None finds them.
-    """
-
-    clips_dirs: tuple[Path, ...]
-    plan: Path | None = None
-    splits: Path | None = None
-    work: Path | None = None
-    settings: Settings = field(default_factory=Settings)
-    resume: bool = False
-    use_latest_signals: bool = False
-    date_overrides: Path | None = None
 
 
 class TitleReader(Protocol):
@@ -151,82 +133,15 @@ class _Job:
     prior: Mapping[Path, cs_categorize_resume.PriorClip] = field(default_factory=dict)
     prints: Mapping[Path, cs_area.InputPrint] = field(default_factory=dict)
     overrides: Mapping[str, cs_categorize_overrides.DateOverride] = field(default_factory=dict)  # fmt: skip
+    tape_tags: Mapping[str, str] = field(default_factory=dict)
 
 
 # --- validate -------------------------------------------------------------------------
 
 
-def _check_settings(request: Request) -> None:
-    """UsageError for a setting no run can use, or --plan or --splits with many folders."""
-    share = request.settings.min_confidence
-    if not (math.isfinite(share) and 0 < share <= 1):
-        raise UsageError(f"--min-confidence must be above 0 and at most 1, not {share}")
-    if len(request.clips_dirs) > 1:
-        for option, given in (("--plan", request.plan), ("--splits", request.splits)):
-            if given is not None:
-                raise UsageError(f"{option} may only be given with one --clips-dir")
-
-
-def _load_tapes(request: Request) -> list[TapeInputs]:
-    """Each clips folder's inputs; UsageError for two folders of one tape."""
-    tapes = [
-        cs_categorize_inputs.load_tape_inputs(
-            folder,
-            plan=request.plan,
-            splits=request.splits,
-            use_latest_signals=request.use_latest_signals,
-        )
-        for folder in request.clips_dirs
-    ]
-    seen: dict[str, Path] = {}
-    for tape in tapes:
-        slug = tape.clips[0].tape_slug if tape.clips else None
-        if slug is None:
-            continue
-        if slug in seen:
-            raise UsageError(
-                f"{seen[slug]} and {tape.clips_dir} hold clips of the same tape, "
-                f"{slug}, whose copies would take the same names; categorize them "
-                "in separate runs"
-            )
-        seen[slug] = tape.clips_dir
-    return tapes
-
-
-def _work_folder(explicit: Path | None, first: TapeInputs) -> Path:
-    """`explicit`, else the work area holding the clips folder; UsageError if none."""
-    if explicit is not None:
-        return explicit.resolve()
-    parents = first.clips_dir.parents
-    for index, parent in enumerate(parents):
-        if parent.name == cs_area.WORK_DIR_NAME:
-            if index > 0 and parents[index - 1].name.startswith(cs_scratch.AREA_PREFIX):
-                return parents[index - 1]
-            return parent
-    raise UsageError(
-        f"{first.clips_dir} is not under a folder named '{cs_area.WORK_DIR_NAME}': "
-        "pass --work to name the folder categorize writes in"
-    )
-
-
 def _device(path: Path) -> int:
     """The volume `path` is on."""
     return path.stat().st_dev
-
-
-def _refuse_link_across_volumes(work: Path, tapes: Sequence[TapeInputs]) -> None:
-    """UsageError when --link is given and the run folder's volume is not every clip's.
-
-    The run folder does not exist yet, so its nearest existing folder stands in for it.
-    """
-    existing = next(p for p in (work, *work.parents) if p.exists())
-    target = _device(existing)
-    for tape in tapes:
-        if _device(tape.clips_dir) != target:
-            raise UsageError(
-                f"--link needs {tape.clips_dir} and {work} on one volume, and they are "
-                "not; run without --link, since a copy needs no shared volume"
-            )
 
 
 # --- act ------------------------------------------------------------------------------
@@ -326,7 +241,12 @@ def _sort_clip(
             reason = _read_failures(title, scene, transcript, (tc, sc, spc))
         if job.settings.clean_names:
             placement = cs_categorize_names.clean_placement(
-                source, vote, flags, scene, title
+                source,
+                vote,
+                flags,
+                scene,
+                title,
+                tag=job.tape_tags.get(source.tape_slug),
             )
             dest = job.run_dir.joinpath(*placement.relpath.parts)
             place_clip(source.path, dest, link=job.settings.link)
@@ -373,36 +293,6 @@ def _sort_tape(job: _Job, tape: TapeInputs, this_year: int) -> list[ClipRecord]:
 
 
 # --- the run --------------------------------------------------------------------------
-
-
-def _validate(
-    request: Request,
-) -> tuple[list[TapeInputs], Path, Tools, dict[str, cs_categorize_overrides.DateOverride]]:  # fmt: skip
-    """Every check before any write and before the scene service starts.
-
-    Returns the tapes, the work folder, the programs, and any loaded date overrides.
-    """
-    _check_settings(request)
-    overrides = (
-        cs_categorize_overrides.load_overrides(request.date_overrides)
-        if request.date_overrides is not None
-        else {}
-    )
-    for folder in request.clips_dirs:
-        cs_categorize_inputs.clip_files(folder)
-    tapes = _load_tapes(request)
-    work = _work_folder(request.work, tapes[0])
-    for folder in (work, work / CATEGORIZED_DIR):
-        cs_area.refuse_a_file_as_work(folder)
-    tools = require_tools(request.settings)
-    files = [path for tape in tapes for path in tape_files(tape)]
-    # The unmatched clips are in an input folder too, so a folder whose clips all went
-    # unmatched is protected as well.
-    protected = [p for tape in tapes for p in (*tape.unmatched, tape.clips_dir)]
-    cs_area.check_output_allowed(work / CATEGORIZED_DIR, [*files, *protected])
-    if request.settings.link:
-        _refuse_link_across_volumes(work, tapes)
-    return tapes, work, tools, overrides
 
 
 def _fingerprints(tapes: Sequence[TapeInputs]) -> dict[Path, cs_area.InputPrint]:
@@ -477,7 +367,14 @@ def categorize(
     `this_year` is the latest plausible year, by default this one. `on_clip` hears each
     clip's number, counted across tapes, and the run's total, before the clip starts.
     """
-    tapes, work, tools, overrides = _validate(request)
+    tapes, work, tools, overrides, tape_tags = cs_categorize_validate.validate(
+        request, categorized_dir=CATEGORIZED_DIR, device=_device
+    )
+    if request.resume and request.date_overrides is None:
+        clip_names = {c.path.name for t in tapes for c in t.clips}
+        overrides = cs_categorize_resume.load_prior_overrides(
+            work / CATEGORIZED_DIR, clip_names=clip_names
+        )
     total = sum(len(t.clips) + len(t.unmatched) for t in tapes)
     tick = cs_progress.clip_counter(on_clip, total)
     year = date.today().year if this_year is None else this_year
@@ -489,11 +386,15 @@ def categorize(
         prior = cs_categorize_resume.load_reusable(work / CATEGORIZED_DIR, request.settings, source_prints=prints, transcript_ready=tools.transcript_skip is None, scene_ready=scene.skip is None) if request.resume else {}  # fmt: skip
         run_dir = cs_area.new_run_dir(work / CATEGORIZED_DIR)
         cs_categorize_resume.append_meta(run_dir, request.settings)
-        job = _Job(run_dir, request.settings, tools, scene, seams, report, tick, prior, prints, overrides)  # fmt: skip
+        job = _Job(run_dir, request.settings, tools, scene, seams, report, tick, prior, prints, overrides, tape_tags)  # fmt: skip
         records = _act(job, tapes, year, prints)
         changed = _changed_inputs(prints)
         inputs = [tape_doc(tape, prints, changed) for tape in tapes]
         doc = record_doc(tool_version, request.settings, year, inputs, records)
+        if overrides:
+            cs_categorize_overrides.write_overrides_atomic(
+                run_dir / cs_categorize_names.NOTES_DIR / "overrides.json", overrides
+            )
         _write_record(run_dir / RECORD_NAME, doc, changed)
         cs_categorize_resume.clear_progress(run_dir)
     return Outcome(run_dir, tuple(records))

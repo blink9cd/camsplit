@@ -473,22 +473,24 @@ def decide(
     )
     cuts, held_cuts = cs_hold_gate.filter_held_cuts(cuts, signals.frames, cfg)
     taken = [(r.start, r.end) for r in runs] + [(b.start, b.end) for b in gaps + cuts]
-    # stamp_marks extends `taken` in place with every clock pair's interval, a misread or
-    # reverted one's included, so the snap below also keeps clear of those intervals.
+    # stamp_marks extends `taken` in place (misreads/reverts too) so snap stays clear.
     clocks, dates, reverts = cs_marks.stamp_marks(
         (stable, days), claimed, taken, gaps + cuts, cfg
     )
     snapped = cs_snap.snap_dates(
         dates, signals.frames, rule, taken, cfg.date_snap_floor, flashes | moving
     )
-    snapped, held_dates = cs_hold_gate.filter_held_dates(snapped, signals.frames, cfg)
+    snapped, held_dates = cs_hold_gate.filter_held_dates(
+        snapped, signals.frames, cfg, spans=[s for _, s in dates]
+    )
     marks = [b for b, _ in clocks] + snapped
     boundaries = sorted(gaps + cuts + marks, key=lambda b: (b.start, b.end))
-    points = [b.start for b in cuts + marks]
     edges = (junk.content_start, junk.content_end)
-    spans = cs_clips.content_spans(edges, [(g.start, g.end) for g in junk.gaps], points)
+    gap_spans = [(b.start, b.end) for b in gaps]
+    spans = cs_clips.content_spans(edges, gap_spans, [b.start for b in cuts + marks])
+    junk_edges = cs_clips.junk_edges(edges, gap_spans, signals.duration)
     clips, dropped = cs_clips.make_clips(
-        spans, signals.junk, signals.step, (stable, days), cfg
+        spans, signals.junk, signals.step, (stable, days), cfg, junk_edges
     )
     rejected = sorted(
         fades + snowy + held_gaps + lone + rejected + held_cuts + reverts + held_dates,

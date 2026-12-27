@@ -164,6 +164,12 @@ def _failed(
     return Transcript("", "failed", reason)
 
 
+def _cli_path(path: Path) -> str:
+    """Format *path* so a leading `-` is never parsed as a CLI option."""
+    text = str(path)
+    return f"./{text}" if text.startswith("-") else text
+
+
 def whisper_argv(
     whisper: str, model: Path, vad_model: Path, language: str, prefix: Path, wav: Path
 ) -> list[str]:
@@ -171,18 +177,18 @@ def whisper_argv(
     return [
         whisper,
         "-m",
-        str(model),
+        _cli_path(model),
         "--vad",
         "--vad-model",
-        str(vad_model),
+        _cli_path(vad_model),
         "-l",
         language,
         "-nt",
         "-otxt",
         "-of",
-        str(prefix),
+        _cli_path(prefix),
         "-f",
-        str(wav),
+        _cli_path(wav),
     ]
 
 

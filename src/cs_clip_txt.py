@@ -105,6 +105,29 @@ def extract_description_lines(prior_txt: str) -> tuple[str, str, str] | None:
     return (lines[3], lines[4], lines[5])
 
 
+def parse_descriptions(prior_txt: str) -> tuple[tuple[str, ...], str, str] | None:
+    """Extract `(title_lines, scene_text, transcript_text)` from lines 4-6 of a sidecar."""
+    desc = extract_description_lines(prior_txt)
+    if desc is None:
+        return None
+    title_val = desc[0][LABEL_WIDTH:].strip()
+    scene_val = desc[1][LABEL_WIDTH:].strip()
+    speech_val = desc[2][LABEL_WIDTH:].strip()
+    title_lines: tuple[str, ...] = ()
+    if title_val.startswith(TITLE_PREFIX):
+        body = title_val[len(TITLE_PREFIX) :].strip()
+        title_lines = tuple(p.strip() for p in body.split(" / ") if p.strip())
+    scene_text = ""
+    if scene_val.startswith(SCENE_PREFIX) and "] " in scene_val:
+        scene_text = scene_val.split("] ", 1)[1].strip()
+    speech_text = ""
+    if speech_val.startswith(SPEECH_PREFIX):
+        rest = speech_val[len(SPEECH_PREFIX) :].strip()
+        if rest and rest != "(no speech detected)":
+            speech_text = rest
+    return title_lines, scene_text, speech_text
+
+
 def rewrite_header(
     prior_txt: str, source: ClipSource, vote: DateVote, placement: Placement
 ) -> str | None:

@@ -190,3 +190,35 @@ func settingsWindowActionsRequireSettingsMenuEnabled(
   #expect(id == "r-25")
   #expect(action == expected)
 }
+
+@Test func filterDroppedPathsAcceptsMatchingExtensionsAndRejectsOthers() throws {
+  let decision = filterDroppedPaths(
+    ["/tmp/large-scanned-resume-8mb.PDF", "/tmp/draft.docx", "/tmp/archive.zip", "/tmp/README"],
+    acceptExtensions: [".pdf", ".docx", ".txt"])
+  #expect(decision.accepted == ["/tmp/large-scanned-resume-8mb.PDF", "/tmp/draft.docx"])
+  #expect(
+    decision.rejected == [
+      RejectedDrop(path: "/tmp/archive.zip", reason: "unsupported file type .zip"),
+      RejectedDrop(path: "/tmp/README", reason: "unsupported file type (no extension)"),
+    ])
+}
+
+@Test func fileDroppedAndDropRejectedEventsShapeRawPathsCleanly() throws {
+  let droppedJSON = shapeEvent(
+    .fileDropped(paths: ["/tmp/large-scanned-resume-8mb.pdf"], source: .window))
+  let dropped = try #require(
+    try JSONSerialization.jsonObject(with: Data(droppedJSON.utf8)) as? [String: Any])
+  #expect(dropped["type"] as? String == "fileDropped")
+  #expect(dropped["event"] as? String == "file-dropped")
+  #expect(dropped["paths"] as? [String] == ["/tmp/large-scanned-resume-8mb.pdf"])
+  #expect(dropped["source"] as? String == "window")
+
+  let rejectedJSON = shapeEvent(
+    .dropRejected(path: "/tmp/archive.zip", reason: "unsupported file type .zip"))
+  let rejected = try #require(
+    try JSONSerialization.jsonObject(with: Data(rejectedJSON.utf8)) as? [String: Any])
+  #expect(rejected["type"] as? String == "dropRejected")
+  #expect(rejected["event"] as? String == "drop-rejected")
+  #expect(rejected["path"] as? String == "/tmp/archive.zip")
+  #expect(rejected["reason"] as? String == "unsupported file type .zip")
+}

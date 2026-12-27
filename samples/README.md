@@ -70,14 +70,16 @@ same bytes as the committed `demo.truth.json`. Then split it:
 "$PY" camsplit.py split --input "$DEMO/inputs/demo.mp4"
 ```
 
-`split` prints `OK <tape> -> <clips folder> (4 clips)` and exits 0. Passing
+`split` prints `OK <tape> -> <clean folder> (4 clips)` (or `<clips folder>` with
+`--no-clean`) and exits 0. Passing
 `--input-dir "$DEMO/inputs"` (with `--recursive` for nested folders) discovers every tape
 in the folder and gives the same result; outside an `inputs` folder, `--input-dir` defaults
 to a sibling `<folder>-work` (or the configured scratch work area) with no `inputs` folder
 name required. The tape's area is `$DEMO`, the parent of its `inputs` folder, so everything
 lands in `$DEMO/work/demo/run-01/`: `signals.json`, `plan.json`, `report.html` with its
-`thumbs/`, the four clips in `clips/`, `splits.csv`, and `.scratch/clock/`, the frames
-the date stamp was read from. A second `split` takes `run-02`.
+`thumbs/`, the four clips in `clips/`, `splits.csv`, cleaned copies in `clean/` (video and
+audio by default; pass `--no-clean` to skip), and `.scratch/clock/`, the clock log. A
+second `split` takes `run-02`.
 
 ## Check it
 
@@ -284,7 +286,13 @@ The rest change little on a tape with no clicks, clipping, or uneven levels. The
 is kept faint on purpose: the `afftdn` built-ins act on noise near the filter's default
 floor (see *Comparing the sound* in `camsplit.md`).
 
-## Clean the clips
+## Clean, re-date, and compile
 
-`clean.md` beside this file carries on from this run: it ages a copy of each demo clip
-the same way, then runs `clean` over them with the default chain.
+- `clean.md` beside this file carries on from this run: it ages a copy of each demo clip
+  the same way, then runs `clean` over them with the default chain (and again with
+  `--no-audio`).
+- `recategorize.md` carries on from `$DEMO/work/categorized/run-01`: it previews and
+  applies a year shift with `recategorize` without re-running Whisper, Ollama, Tesseract,
+  or `clean`.
+- `compile.md` carries on from `$DEMO/work/categorized/run-01`: it merges the dated demo
+  clips into chronological day and year MP4 compilations with `compile`.

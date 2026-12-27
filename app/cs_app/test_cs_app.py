@@ -174,6 +174,7 @@ class BackendActionsTest(unittest.TestCase):
                         "crf": 20,
                         "preset": "fast",
                         "audio_bitrate": "128k",
+                        "clean_mode": "off",
                     },
                 )
             self.assertEqual(reply["exit"], 0)
@@ -384,7 +385,11 @@ class BackendActionsTest(unittest.TestCase):
             ):
                 reply = csa_actions.dispatch(
                     "cut-plan",
-                    {"run_dir": str(run_dir), "tape": str(root / "tape.mp4")},
+                    {
+                        "run_dir": str(run_dir),
+                        "tape": str(root / "tape.mp4"),
+                        "clean_mode": "off",
+                    },
                 )
             self.assertEqual(reply["exit"], 0)
             result = reply["result"]

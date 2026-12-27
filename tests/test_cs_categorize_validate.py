@@ -153,6 +153,15 @@ class ValidateTests(OrchestratorCase):
         outcome = self.run_on(work=work, settings=self.settings(link=True))
         self.assertTrue(outcome.run_dir.is_dir())
 
+    def test_disambiguates_colliding_compact_tape_tags_under_clean_names(self) -> None:
+        t1 = self.add_tape("summer_vacation_1997_tape_part_alpha", fx.READINGS)
+        t2 = self.add_tape("summer_vacation_1997_tape_part_beta", fx.READINGS)
+        settings = self.settings(clean_names=True, transcript="off", scene="off")
+        outcome = self.run_on(t1.clips, t2.clips, settings=settings)
+        self.assertTrue(all(r.ok for r in outcome.records))
+        dests = [r.destination for r in outcome.records]
+        self.assertEqual(len(set(dests)), len(dests))
+
 
 if __name__ == "__main__":
     unittest.main()

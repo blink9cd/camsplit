@@ -85,6 +85,33 @@ class KeepSuccessTests(KeepCase):
             b"clip-one",
         )
 
+    def test_skips_ds_store_and_appledouble_files_in_copied_folder(self) -> None:
+        clips_dir = self.work / "tape_1" / "run-01" / "clips"
+        (clips_dir / ".DS_Store").write_bytes(b"finder")
+        (clips_dir / "._tape_1_clip01.mp4").write_bytes(b"appledouble")
+        outcome = cs_keep.keep(self.work, [clips_dir], self.dest, retire=False)
+        names = [item.relpath.name for item in outcome.copied]
+        self.assertNotIn(".DS_Store", names)
+        self.assertNotIn("._tape_1_clip01.mp4", names)
+        self.assertEqual(names, ["tape_1_clip01.mp4", "tape_1_clip02.mp4"])
+
+    def test_realpath_mismatch_between_work_and_absolute_source_succeeds(self) -> None:
+        # Simulate macOS /var -> /private/var symlinked ancestor on --work
+        alias_parent = self.tmp / "alias_parent"
+        real_parent = self.tmp / "real_parent"
+        real_parent.mkdir()
+        alias_parent.symlink_to(real_parent)
+        real_work = real_parent / "work"
+        real_work.mkdir()
+        src_file = real_work / "clip.mp4"
+        src_file.write_bytes(b"ok")
+        alias_work = alias_parent / "work"
+        outcome = cs_keep.keep(
+            alias_work, [src_file, alias_work / "clip.mp4"], self.dest, retire=False
+        )
+        self.assertEqual(len(outcome.copied), 1)
+        self.assertEqual((self.dest / "clip.mp4").read_bytes(), b"ok")
+
 
 class KeepRefusalTests(KeepCase):
     def test_refuses_overwrite_without_writing_anything_or_done_marker(self) -> None:

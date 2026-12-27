@@ -130,5 +130,45 @@
   {
     "setting": {"key": "note", "label": "Note", "group": "Output", "kind": "text", "args": {"option": "--note"}},
     "value": "ps\u2029line", "folder_exists": false, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "/invented/cookies.txt", "folder_exists": false, "file_exists": true, "reason": null
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "~/cookies.txt", "folder_exists": false, "file_exists": true, "reason": null
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": null, "folder_exists": false, "file_exists": false, "reason": "is required"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "", "folder_exists": false, "file_exists": false, "reason": "is required"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "invented/cookies.txt", "folder_exists": false, "file_exists": true, "reason": "must be a full path"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "/invented/cookies.txt", "folder_exists": false, "file_exists": false, "reason": "is not a file that exists"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "/invented/cookies.txt\u0000x", "folder_exists": false, "file_exists": true, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "/invented/cookies.txt\nx", "folder_exists": false, "file_exists": true, "reason": "must be one line"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": "/invented/\u001bcookies.txt", "folder_exists": false, "file_exists": true, "reason": "must not contain control characters"
+  },
+  {
+    "setting": {"key": "cookies", "label": "Cookies file", "group": "Output", "kind": "file", "required": true, "args": {"option": "--cookies"}},
+    "value": 123, "folder_exists": false, "file_exists": true, "reason": "must be text"
   }
 ]

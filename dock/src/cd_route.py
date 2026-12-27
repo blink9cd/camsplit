@@ -31,13 +31,15 @@ APP_SUPPLIED: Final = frozenset(
         "--clean-names",
         "--separate-notes",
         "--progress-lines",
+        "--no-clean",
     }
 )
 #: The work folder's option, the one setting both commands get.
 WORK_OPTION: Final = "--work"
-#: The dock's own option enabling `camsplit clean` between `split` and `categorize`.
+#: The dock's own option configuring `camsplit clean` between `split` and `categorize`.
 CLEAN_OPTION: Final = "--dock-clean"
-CLEAN_MODES: Final = frozenset({"video", "video+audio"})
+CLEAN_MODES: Final = frozenset({"off", "video", "video+audio"})
+DEFAULT_CLEAN_MODE: Final = "video+audio"
 #: Dock-only options forwarded to `clean`, `keep`, or resume scoping.
 CLEAN_DEINTERLACE_OPT: Final = "--dock-deinterlace"
 CLEAN_BAND_LINES_OPT: Final = "--dock-band-lines"
@@ -83,7 +85,7 @@ class Routed(NamedTuple):
     work: Path | None
     split: list[str]
     categorize: list[str]
-    clean: str | None = None
+    clean: str | None = DEFAULT_CLEAN_MODE
     clean_args: tuple[str, ...] = ()
     keep_dest: Path | None = None
     keep_retire: bool = True
@@ -156,7 +158,7 @@ def route(
 ) -> Routed:
     """Walk *argv* left to right, giving each option and its value to its command."""
     work: Path | None = None
-    clean: str | None = None
+    clean: str | None = DEFAULT_CLEAN_MODE
     clean_map: dict[str, str] = {}
     keep_dest: Path | None = None
     keep_retire = True
@@ -173,7 +175,7 @@ def route(
             mode = _value(argv, index)
             if mode not in CLEAN_MODES:
                 raise UsageError(f"setting argv: unknown clean mode {mode!r}")
-            clean = mode
+            clean = None if mode == "off" else mode
             index += 2
             continue
         if option in _CLEAN_VALUE_MAP:

@@ -44,6 +44,7 @@ class CliTest(dock_case.JobCase):
     def run_tape(self, *settings: str) -> tuple[int, str, str]:
         """Run the tape with the work folder and *settings*."""
         self.script("split", self.cut())
+        self.script("clean", self.cleaned())
         self.script("categorize", self.categorized([entry("a.mp4")]))
         return self.main(
             "run", "--item", str(self.tape), "--work", str(self.work), *settings
@@ -53,8 +54,10 @@ class CliTest(dock_case.JobCase):
         code, out, err = self.run_tape("--crf", "20", "--language", "-x", "--link")
         self.assertEqual(code, 0, err)
         self.assertIn("clips 1 · dated 1 · look 0", out)
-        split, categorize = self.calls()
-        self.assertEqual(split[-2:], ["--progress-lines", "--crf=20"])
+        split, clean, categorize = self.calls()
+        self.assertEqual(split[-3:], ["--no-clean", "--progress-lines", "--crf=20"])
+        self.assertIn("--audio", clean)
+        self.assertIn("--crf=20", clean)
         self.assertEqual(
             categorize[-3:], ["--progress-lines", "--language=-x", "--link"]
         )
@@ -62,17 +65,18 @@ class CliTest(dock_case.JobCase):
     def test_a_setting_value_like_a_help_flag_is_passed_whole(self) -> None:
         code, out, err = self.run_tape("--language", "-hi")
         self.assertEqual(code, 0, err)
-        self.assertEqual(self.calls()[1][-1], "--language=-hi")
+        self.assertEqual(self.calls()[-1][-1], "--language=-hi")
 
     def test_a_setting_value_like_the_item_is_passed_whole(self) -> None:
         code, out, err = self.run_tape("--language", "--item=x")
         self.assertEqual(code, 0, err)
-        split, categorize = self.calls()
+        split, _clean, categorize = self.calls()
         self.assertEqual(split[split.index("--input") + 1], str(self.tape))
         self.assertEqual(categorize[-1], "--language=--item=x")
 
     def test_the_item_may_be_joined_to_its_option(self) -> None:
         self.script("split", self.cut())
+        self.script("clean", self.cleaned())
         self.script("categorize", self.categorized([entry("a.mp4")]))
         code, _out, err = self.main(
             "run", f"--item={self.tape}", "--work", str(self.work), "--crf", "20"

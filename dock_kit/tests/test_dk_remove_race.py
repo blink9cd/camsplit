@@ -67,7 +67,7 @@ class DrainerSkipsARemovedJobTest(DrainCase):
         (record,) = records
         self.assertTrue(record.item.endswith("Kept"))
         self.assertEqual(self.tool.items(), ["Kept"])
-        self.assertEqual([title for title, _ in self.notifier.posted], ["Kept"])
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(len(self.history()), 1)
         self.assertEqual(dk_spool.pending_names(self.state), [])
         self.assertEqual(list((self.state / "running").iterdir()), [])

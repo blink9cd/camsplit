@@ -29,7 +29,7 @@ python page_app_kit.py --mode check-manifest \
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--mode` | (required) | `check-manifest`, `install-app` or `uninstall-app` |
+| `--mode` | (required) | `check-manifest`, `install-app`, `uninstall-app`, `install-quick-action`, or `uninstall-quick-action` |
 | `--manifest` | (required when run directly) | The client's manifest file |
 | `--entry` | (required when run directly) | The client's entry script; the real host is made from it, and install refuses one in a linked worktree |
 | `--python` | this interpreter | `install-app`: the interpreter the app runs each action's `{python}` with |
@@ -106,6 +106,13 @@ step, then deletes it. It removes the bundle `app.json` records under an earlier
 `display_name` the same way, under the same conditions, then `app.json` itself. Nothing
 else is touched; another app at that path is refused.
 
+**`install-quick-action`** and **`uninstall-quick-action`** install or remove the
+manifest's optional Finder Quick Action workflow bundle under
+`~/Library/Services/<quick_action.title>.workflow`. The workflow invokes
+`open -b <bundle_id> -- "$@" || true`, carries the `PageAppKitGenerated` ownership marker
+in its `Info.plist`, and is swapped into place atomically; non-kit bundles at the
+target path are refused untouched.
+
 The state folder is `~/Library/Application Support/<name>-page-app`, which the Swift app
 also uses for its request files.
 
@@ -122,7 +129,7 @@ One JSON object, at most 64 KiB, strict UTF-8, with no key given twice and no `N
 | `small_icon` | string | `./` path to the `.svg` drawn at 32 pixels and below |
 | `web_root` | string | `./` path to the folder holding the page's `index.html` |
 | `web_include` | list of strings | The web root's top-level entries that ship (folders copied whole); `index.html` must be among them |
-| `document` | object | `kind` (`"folder"`, the one kind) and `new_title` (the title a new document shows) |
+| `document` | object | `kind` (`"folder"` or `"file"`) and `new_title` (the title a new document shows) |
 | `actions` | object | The actions the page may ask for, at least one, below |
 | `python_floor` | `[major, minor]` | Optional: the lowest interpreter install accepts; `[3, 12]` when absent |
 | `root` | string | Optional: the client's project folder, relative to the manifest's folder; `"."` when absent |
@@ -132,6 +139,8 @@ One JSON object, at most 64 KiB, strict UTF-8, with no key given twice and no `N
 | `open_file_extensions` | list of strings | Optional: up to 16 unique lowercase extensions (`^\.[a-z0-9]{1,16}$`), excluding denied launchable/bundle extensions, that `open-file` may open; `[]` when absent |
 | `secrets` | list of objects | Optional: up to 16 declared secrets under `~/` collected through a native secure sheet, below; `[]` when absent |
 | `doctor_action` | string or null | Optional: a declared action name in `actions`; when set, adds `Preflight / Doctor…` to the app menu, `null` when absent |
+| `accept_extensions` | list of strings | Optional for `"folder"`, required nonempty for `"file"`: up to 16 unique lowercase extensions (`^\.[a-z0-9]{1,16}$`) accepted for window/Dock drops, `CFBundleDocumentTypes`, and file-based `Open Recent`; `[]` when absent |
+| `quick_action` | object or null | Optional: Finder Quick Action metadata (`title`: 1 to 64 non-blank chars, no `/` or `Cc`/`Cf`; `utis`: 1 to 16 unique Uniform Type Identifiers); `null` when absent |
 
 **Paths.** Each path starts with `./` and is resolved against the manifest's own folder.
 What follows `./` must be a plain relative path: an absolute remainder (`.//etc/hosts`),
@@ -253,6 +262,8 @@ decodes. Its keys are exactly:
 | `open_file_extensions` | The allowed lowercase extensions for `open-file`; `[]` when absent |
 | `secrets` | The declared secrets (`id`, `label`, `help`, `target`, `env_key`, numeric `mode`); `[]` when absent |
 | `doctor_action` | The declared action name for `Preflight / Doctor…`, or `null` when absent |
+| `document_kind` | The manifest's `document.kind` (`"folder"` or `"file"`) |
+| `accept_extensions` | The lowercase extensions accepted for file-document drops and Open With; `[]` when absent |
 
 Each `command` keeps `{python}` and `{request}` as they are: the app substitutes the baked
 interpreter (or resolved Homebrew interpreter) and the request file it writes at each run.
@@ -289,6 +300,7 @@ Public host surface in `PageAppLive`:
 | `src/pak_manifest_secrets.py` | The `secrets` and `doctor_action` rules, baking, and report lines |
 | `src/pak_homebrew.py` | Portable Homebrew formula/relative-path validation and install option checks |
 | `src/pak_install.py` | `install_app`, `uninstall_app`, and the two modes' printing |
+| `src/pak_quick_action.py` | `CFBundleDocumentTypes` builder and Finder Quick Action install/uninstall |
 | `src/pak_web.py` | The page's copy into the bundle, with the web-link and `web_extra` refusals, each extra source checked again just before it is copied |
 | `tests/` | The suites, all on signed_app's scripted host; none builds Swift |
 | `samples/client/` | A sample manifest and its `check-manifest` report, for checking by hand |

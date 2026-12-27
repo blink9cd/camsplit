@@ -48,6 +48,7 @@ import help_formatter  # noqa: E402
 import stdio_utf8  # noqa: E402
 
 import pak_install  # noqa: E402
+import pak_quick_action  # noqa: E402
 from app_host import Host  # noqa: E402 - on sys.path once pak_install imports signed_app
 from pak_homebrew import DEFAULT_ROOT_REL  # noqa: E402
 from pak_manifest import Manifest, ManifestError, describe, load_manifest  # noqa: E402
@@ -56,7 +57,15 @@ from pak_manifest import Manifest, ManifestError, describe, load_manifest  # noq
 CHECK_MANIFEST: Final = "check-manifest"
 INSTALL_APP: Final = "install-app"
 UNINSTALL_APP: Final = "uninstall-app"
-MODES: Final = (CHECK_MANIFEST, INSTALL_APP, UNINSTALL_APP)
+INSTALL_QUICK_ACTION: Final = "install-quick-action"
+UNINSTALL_QUICK_ACTION: Final = "uninstall-quick-action"
+MODES: Final = (
+    CHECK_MANIFEST,
+    INSTALL_APP,
+    UNINSTALL_APP,
+    INSTALL_QUICK_ACTION,
+    UNINSTALL_QUICK_ACTION,
+)
 #: The signing setting install-app reads unless told otherwise: signed_app's and
 #: swift_gate's own, outside every checkout. ``~/`` is the home the CLI runs for.
 DEFAULT_SIGNING_CONFIG: Final = "~/.config/swift_gate/signing.toml"
@@ -75,6 +84,9 @@ modes:
                   ~/Applications/<display_name>.app, baking in --python;
                   refused from a linked worktree unless --dry-bundle is given
   uninstall-app   remove the Dock app, only if the kit made it
+  install-quick-action    install the manifest's Finder Quick Action workflow into
+                          ~/Library/Services/<title>.workflow
+  uninstall-quick-action  remove the Finder Quick Action, only if the kit made it
 
 exit codes: 0 done; 1 an app build, sign, install or removal step failed; 2 the
 manifest or an install was refused, or a usage error.
@@ -263,9 +275,13 @@ def _run(
 def _app_mode(
     args: argparse.Namespace, manifest: Manifest, host: Host, home: Path
 ) -> int:
-    """install-app or uninstall-app on *host*."""
+    """install-app, uninstall-app, or quick-action modes on *host*."""
     if args.mode == UNINSTALL_APP:
         return pak_install.run_uninstall(manifest, host)
+    if args.mode == INSTALL_QUICK_ACTION:
+        return pak_quick_action.run_install_quick_action(manifest, host)
+    if args.mode == UNINSTALL_QUICK_ACTION:
+        return pak_quick_action.run_uninstall_quick_action(manifest, host)
     python = args.python or Path(sys.executable)
     return pak_install.run_install(
         manifest,

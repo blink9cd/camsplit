@@ -96,6 +96,10 @@ public enum PageEvent: Sendable {
   case recentChosen(path: String)
   /// A peer window synced a state snapshot.
   case windowSync(stateJSON: Data)
+  /// Native file drop or Dock/Recent open delivering raw filesystem paths.
+  case fileDropped(paths: [String], source: FileDropSource)
+  /// A dropped file path was rejected because its extension is not accepted.
+  case dropRejected(path: String, reason: String)
 }
 
 /// The backend envelope's header; decoding it proves stdout is one object with an integer
@@ -198,5 +202,15 @@ public func shapeEvent(_ event: PageEvent) -> String {
       return unencodableReply(id: nil)
     }
     return encodeJSON(["event": "window-sync", "state": state], id: nil)
+  case .fileDropped(let paths, let source):
+    return encodeJSON(
+      [
+        "event": "file-dropped", "paths": paths, "source": source.rawValue, "type": "fileDropped",
+      ], id: nil)
+  case .dropRejected(let path, let reason):
+    return encodeJSON(
+      [
+        "event": "drop-rejected", "path": path, "reason": reason, "type": "dropRejected",
+      ], id: nil)
   }
 }

@@ -59,12 +59,12 @@ class KeepOutcome:
 
 
 def _validate_work(work: Path) -> Path:
-    """Return `work` resolved, or raise UsageError if it is a symlink or not a folder."""
+    """Return `work` resolved via realpath, or raise UsageError if symlink or not a folder."""
     if work.is_symlink():
         raise UsageError(f"{work} is a symlink; pass the real work folder")
     if not work.is_dir():
         raise UsageError(f"{work} is not a folder")
-    return work.resolve()
+    return Path(os.path.realpath(work))
 
 
 def _validate_dest(dest: Path, real_work: Path) -> Path:
@@ -82,23 +82,36 @@ def _validate_dest(dest: Path, real_work: Path) -> Path:
     return real_dest
 
 
-def _resolve_source(work: Path, source: Path) -> tuple[Path, Path]:
+def _resolve_source(work: Path, real_work: Path, source: Path) -> tuple[Path, Path]:
     """Resolve `source` inside `work` without following symlinks; return (abs_path, relpath)."""
     abs_work = Path(os.path.abspath(work))
-    if source.is_absolute() or Path(os.path.abspath(source)).is_relative_to(abs_work):
-        raw = source
+    abs_source = Path(os.path.abspath(source))
+    if (
+        source.is_absolute()
+        or abs_source.is_relative_to(abs_work)
+        or abs_source.is_relative_to(real_work)
+    ):
+        abs_raw = abs_source
     else:
-        raw = work / source
-    abs_raw = Path(os.path.abspath(raw))
-    if abs_raw == abs_work or not abs_raw.is_relative_to(abs_work):
+        abs_raw = Path(os.path.abspath(real_work / source))
+    if abs_raw.is_relative_to(real_work) and abs_raw != real_work:
+        rel = abs_raw.relative_to(real_work)
+    elif abs_raw.is_relative_to(abs_work) and abs_raw != abs_work:
+        rel = abs_raw.relative_to(abs_work)
+    else:
         raise UsageError(f"{source} is outside --work ({work})")
-    if not os.path.lexists(abs_raw):
+    resolved = real_work / rel
+    if not os.path.lexists(resolved):
         raise InputError(f"missing source: {source}")
-    rel = abs_raw.relative_to(abs_work)
     for depth in range(1, len(rel.parts) + 1):
-        if abs_work.joinpath(*rel.parts[:depth]).is_symlink():
+        if real_work.joinpath(*rel.parts[:depth]).is_symlink():
             raise UsageError(f"{source} is or passes through a symlink; refusing")
-    return abs_raw, rel
+    return resolved, rel
+
+
+def _is_macos_junk(name: str) -> bool:
+    """True for Finder `.DS_Store` and AppleDouble `._*` metadata sidecars."""
+    return name == ".DS_Store" or name.startswith("._")
 
 
 def _collect_files(
@@ -116,6 +129,8 @@ def _collect_files(
                 if sub.is_symlink():
                     raise UsageError(f"{sub} is a symlink; refusing to follow symlinks")
             for name in filenames:
+                if _is_macos_junk(name):
+                    continue
                 item = current / name
                 if item.is_symlink():
                     raise UsageError(
@@ -146,13 +161,15 @@ def _check_target_free(dest: Path, rel: Path) -> Path:
     return target
 
 
-def _plan_copies(work: Path, sources: Sequence[Path], dest: Path) -> list[KeptFile]:
+def _plan_copies(
+    work: Path, real_work: Path, sources: Sequence[Path], dest: Path
+) -> list[KeptFile]:
     """Validate every source and pre-check every destination path before any write."""
     if not sources:
         raise UsageError("pass at least one --from path")
     planned: dict[Path, Path] = {}
     for source in sources:
-        abs_src, rel_src = _resolve_source(work, source)
+        abs_src, rel_src = _resolve_source(work, real_work, source)
         for src_file, rel in _collect_files(abs_src, rel_src, source):
             planned.setdefault(rel, src_file)
     return [
@@ -229,7 +246,7 @@ def keep(
     """
     real_work = _validate_work(work)
     real_dest = _validate_dest(dest, real_work)
-    planned = _plan_copies(work, sources, real_dest)
+    planned = _plan_copies(work, real_work, sources, real_dest)
     if retire:
         marker_path = work / cs_scratch.DONE_MARKER
         if marker_path.is_symlink() or marker_path.is_dir():

@@ -455,6 +455,8 @@ def _tesseract(
     tesseract: str, scratch: Path, timeout: float, images: Sequence[np.ndarray]
 ) -> list[str]:
     """Read every line image in one tesseract call over a list file, one line each."""
+    if "\n" in str(scratch) or "\r" in str(scratch):
+        raise UsageError(f"scratch path cannot contain newlines: {scratch!r}")
     paths = []
     for n, image in enumerate(images, start=1):
         paths.append(scratch / f"line_{n:06d}.pgm")
@@ -470,8 +472,9 @@ def _tesseract(
 
 def ocr_argv(tesseract: str, source: str) -> list[str]:
     """The tesseract call reading `source`, an image or a list of them, a line each."""
+    safe_source = f"./{source}" if source.startswith("-") else source
     return [
-        tesseract, source, "stdout", "--psm", "7",
+        tesseract, safe_source, "stdout", "--psm", "7",
         "-c", f"tessedit_char_whitelist={OCR_WHITELIST}",
     ]  # fmt: skip
 

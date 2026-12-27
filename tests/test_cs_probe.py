@@ -150,7 +150,7 @@ class ProbeEdgeTests(unittest.TestCase):
                 "-v",
                 "error",
                 "-show_entries",
-                "format=duration:stream=codec_type,width,height,r_frame_rate,duration",
+                cs_probe._SHOW_ENTRIES,
                 "-of",
                 "json",
                 "-format_whitelist",
@@ -161,6 +161,53 @@ class ProbeEdgeTests(unittest.TestCase):
             ],
         )
         self.assertEqual(timeout, cs_probe.PROBE_TIMEOUT_S)
+
+    def test_rotated_video_swaps_display_dimensions(self) -> None:
+        for extra in (
+            {"side_data_list": [{"side_data_type": "Display Matrix", "rotation": -90}]},
+            {"side_data_list": [{"rotation": 270}]},
+            {"tags": {"rotate": "90"}},
+        ):
+            doc = json.loads(SAMPLE)
+            doc["streams"][0].update(extra)
+            facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(json.dumps(doc)))
+            self.assertEqual((facts.width, facts.height), (480, 720), extra)
+
+        # 0, 180, and non-numeric rotation values do not swap dimensions
+        for no_swap in (
+            {"side_data_list": [{"rotation": 180}]},
+            {"side_data_list": [{"rotation": "bad"}]},
+            {"tags": {"rotate": "bad"}},
+        ):
+            doc_no = json.loads(SAMPLE)
+            doc_no["streams"][0].update(no_swap)
+            facts_no = cs_probe.probe(
+                Path("x.mp4"), runner=fake_runner(json.dumps(doc_no))
+            )
+            self.assertEqual((facts_no.width, facts_no.height), (720, 480), no_swap)
+
+    def test_skips_attached_pic_cover_art_stream(self) -> None:
+        doc = {
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "width": 500,
+                    "height": 500,
+                    "r_frame_rate": "90000/1",
+                    "disposition": {"attached_pic": 1},
+                },
+                {
+                    "codec_type": "video",
+                    "width": 720,
+                    "height": 480,
+                    "r_frame_rate": "30000/1001",
+                    "disposition": {"attached_pic": 0},
+                },
+            ],
+            "format": {"duration": "10.0"},
+        }
+        facts = cs_probe.probe(Path("x.mp4"), runner=fake_runner(json.dumps(doc)))
+        self.assertEqual((facts.width, facts.height), (720, 480))
 
 
 class DefaultRunnerTests(unittest.TestCase):

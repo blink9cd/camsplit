@@ -19,8 +19,12 @@ private func spec(
 /// A folder probe that finds every folder.
 private func everyFolder(_ path: String) -> Bool { true }
 
+/// A file probe that finds every file.
+private func everyFile(_ path: String) -> Bool { true }
+
 @Test func anAppDeclaringNoSettingsHasNoNotice() {
-  #expect(SettingNotice.make([], values: [:], folderExists: everyFolder) == nil)
+  #expect(
+    SettingNotice.make([], values: [:], folderExists: everyFolder, fileExists: everyFile) == nil)
 }
 
 @Test func settingsThatAllPassHaveNoNotice() throws {
@@ -29,23 +33,27 @@ private func everyFolder(_ path: String) -> Bool { true }
     try spec("quality", "Quality", "number", ["max": 51]),
   ]
   let values: [String: SettingValue] = ["work": .text("/w"), "quality": .number(23)]
-  #expect(SettingNotice.make(specs, values: values, folderExists: everyFolder) == nil)
+  #expect(
+    SettingNotice.make(specs, values: values, folderExists: everyFolder, fileExists: everyFile)
+      == nil)
 }
 
 @Test func aRequiredSettingLeftBlankIsNamedWithTheFormsWords() throws {
   let specs = [try spec("work", "Work folder", "folder", ["required": true])]
-  let notice = SettingNotice.make(specs, values: [:], folderExists: everyFolder)
+  let notice = SettingNotice.make(
+    specs, values: [:], folderExists: everyFolder, fileExists: everyFile)
   #expect(notice?.key == "work")
   #expect(notice?.text == "Work folder is required. Set it in Settings before dropping.")
   // Empty text is blank too, as the form reads it.
-  let empty = SettingNotice.make(specs, values: ["work": .text("")], folderExists: everyFolder)
+  let empty = SettingNotice.make(
+    specs, values: ["work": .text("")], folderExists: everyFolder, fileExists: everyFile)
   #expect(empty?.key == "work")
 }
 
 @Test func aValueOutOfBoundsIsNamedWithItsReason() throws {
   let specs = [try spec("quality", "Quality", "number", ["max": 51])]
   let notice = SettingNotice.make(
-    specs, values: ["quality": .number(60)], folderExists: everyFolder)
+    specs, values: ["quality": .number(60)], folderExists: everyFolder, fileExists: everyFile)
   #expect(notice?.text == "Quality must be at most 51. Set it in Settings before dropping.")
 }
 
@@ -56,17 +64,21 @@ private func everyFolder(_ path: String) -> Bool { true }
     try spec("work", "Work folder", "folder", ["required": true]),
   ]
   let values: [String: SettingValue] = ["gap": .number(1), "quality": .number(60)]
-  let notice = SettingNotice.make(specs, values: values, folderExists: everyFolder)
+  let notice = SettingNotice.make(
+    specs, values: values, folderExists: everyFolder, fileExists: everyFile)
   #expect(notice?.key == "quality")
 }
 
 @Test func aFolderThatDoesNotExistFailsAsTheFormSaysSo() throws {
   let specs = [try spec("work", "Work folder", "folder")]
   var asked: [String] = []
-  let notice = SettingNotice.make(specs, values: ["work": .text("/gone")]) {
-    asked.append($0)
-    return false
-  }
+  let notice = SettingNotice.make(
+    specs, values: ["work": .text("/gone")],
+    folderExists: {
+      asked.append($0)
+      return false
+    },
+    fileExists: everyFile)
   #expect(
     notice?.text
       == "Work folder is not a folder that exists. Set it in Settings before dropping.")
@@ -74,10 +86,40 @@ private func everyFolder(_ path: String) -> Bool { true }
   // A blank optional folder is never looked for, and passes.
   asked = []
   #expect(
-    SettingNotice.make(specs, values: [:]) {
+    SettingNotice.make(
+      specs, values: [:],
+      folderExists: {
+        asked.append($0)
+        return false
+      },
+      fileExists: everyFile) == nil)
+  #expect(asked.isEmpty)
+}
+
+@Test func aFileThatDoesNotExistFailsAsTheFormSaysSo() throws {
+  let specs = [try spec("cookies", "Cookies file", "file")]
+  var asked: [String] = []
+  let notice = SettingNotice.make(
+    specs, values: ["cookies": .text("/gone.txt")],
+    folderExists: everyFolder,
+    fileExists: {
       asked.append($0)
       return false
-    } == nil)
+    })
+  #expect(
+    notice?.text
+      == "Cookies file is not a file that exists. Set it in Settings before dropping.")
+  #expect(asked == ["/gone.txt"])
+  // A blank optional file is never looked for, and passes.
+  asked = []
+  #expect(
+    SettingNotice.make(
+      specs, values: [:],
+      folderExists: everyFolder,
+      fileExists: {
+        asked.append($0)
+        return false
+      }) == nil)
   #expect(asked.isEmpty)
 }
 
@@ -92,14 +134,19 @@ private func everyFolder(_ path: String) -> Bool { true }
 
 @Test func aStoredValueIsCheckedAsTheFormChecksItsText() throws {
   let work = try spec("work", "Work folder", "folder", ["required": true])
-  #expect(SettingForm.reason(work, value: nil, folderExists: everyFolder) == "is required")
   #expect(
-    SettingForm.reason(work, value: .text("w"), folderExists: everyFolder)
+    SettingForm.reason(work, value: nil, folderExists: everyFolder, fileExists: everyFile)
+      == "is required")
+  #expect(
+    SettingForm.reason(work, value: .text("w"), folderExists: everyFolder, fileExists: everyFile)
       == "must be a full path")
   #expect(
-    SettingForm.reason(work, value: .text("/w")) { _ in false }
+    SettingForm.reason(
+      work, value: .text("/w"), folderExists: { _ in false }, fileExists: everyFile)
       == SettingCheck.missingFolderReason)
-  #expect(SettingForm.reason(work, value: .text("/w"), folderExists: everyFolder) == nil)
+  #expect(
+    SettingForm.reason(work, value: .text("/w"), folderExists: everyFolder, fileExists: everyFile)
+      == nil)
 }
 
 @Test func theFormsLineIsTheLabelThenTheReason() throws {

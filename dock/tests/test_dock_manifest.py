@@ -71,6 +71,7 @@ class ManifestTest(unittest.TestCase):
                 "keep",
                 "doctor",
                 "setup-models",
+                "library",
             ],
         )
         assert manifest.app is not None  # narrows: the manifest declares its app
@@ -103,6 +104,7 @@ class LinesTest(dock_case.JobCase):
         super().setUp()
         self.manifest = load()
         self.script("split", self.cut())
+        self.script("clean", self.cleaned())
         self.script(
             "categorize",
             self.categorized([entry("a.mp4"), entry("b.mp4", ok=False, reason="x")]),
@@ -193,6 +195,7 @@ class DrainTest(dock_case.JobCase):
             (self.drop / name).write_bytes(b"tape")
         (self.drop / "notes.txt").write_bytes(b"not a tape")
         self.script("split", self.cut())
+        self.script("clean", self.cleaned())
         self.script("categorize", self.categorized([entry("a.mp4")]))
 
     def store(self, **values: int) -> None:

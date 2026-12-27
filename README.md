@@ -9,7 +9,7 @@ picture's hard cuts, from the snow, blue, gray, or black fields between recordin
 the camcorder's burned-in date stamp. It trims the junk, keeps the audio, and reports
 every cut it made and every one it turned down.
 
-It carries eleven commands:
+It carries thirteen commands:
 
 | Command | What it does |
 | --- | --- |
@@ -18,11 +18,13 @@ It carries eleven commands:
 | `replan` | Decides again from a run's saved signals, in seconds, without reading the tape |
 | `reclock` | Re-runs stamp location and clock reading on a tape's saved signals without re-extracting picture or audio |
 | `cut` | Encodes one clip per recording a plan names |
-| `split` | Runs `analyze` and then `cut` on each tape |
+| `split` | Runs `analyze`, `cut`, and (unless `--no-clean`) `clean` on each tape |
 | `evaluate` | Scores a plan against a hand-made split of the same tape, a reviewed boundary list for it, or both |
 | `categorize` | Sorts clips into dated and undated folders by their date stamp, with a text record, a local scene caption, and a local transcript of each |
+| `recategorize` | Re-dates and reorganizes clips in an existing categorized folder without re-running Whisper, Ollama, Tesseract, or `clean` |
+| `compile` | Merges dated clips from a categorized folder into chronological day, month, and/or year MP4 compilations with date cards and chapter markers |
 | `compare` | Renders a clip's excerpt before and after each candidate cleanup filter, as a side-by-side video and stills, or with `--audio` as a pair of audio players |
-| `clean` | Cleans every clip of a clips folder through one cleanup chain, into a new folder beside it |
+| `clean` | Cleans every clip of a clips folder through one cleanup chain (video and audio by default; `--no-audio` to copy audio), into a new folder beside it |
 | `keep` | Copies chosen work outputs into a destination folder without overwriting, and retires the work area |
 
 This page is the front door. The reference for every command, option, file, and rule is
@@ -46,7 +48,8 @@ run. Every option of `split` and `categorize` (alongside **Clean** options, **Re
 scope**, and **Keep** settings) is set in the app's Settings window, and the **Work
 folder** setting, where every run goes, must name a folder before any tape runs. The app
 also offers standalone stage actions (`analyze`, `cut`, `clean`, `categorize`, `replan`,
-`compare`, `compare-audio`, and `keep`), plus **Doctor** and **Setup models**.
+`compare`, `compare-audio`, and `keep`), plus **Library / Re-date**, **Doctor**, and
+**Setup models**.
 
 <!-- prose: ignore[docs-path] shipped README screenshot -->
 ![Camsplit macOS Dock app showing a finished tape run](docs/camsplit-dock.webp)
@@ -73,8 +76,9 @@ From any finished tape in **Camsplit**, click **Review boundaries** (or run
 open the interactive boundary review page in your browser on a local loopback server,
 pre-loaded with that tape's run and video path. You can inspect the before and after frames of each kept and
 rejected boundary, toggle or delete false cuts, promote rejected ones, save `plan.json`,
-re-cut clips, and run `clean`, `categorize`, `replan`, `compare`, and `keep` without
-installing a second macOS app or Dock icon.
+re-cut clips, run `clean`, `categorize`, `replan`, `compare`, and `keep`, and switch to
+the **Library / Re-date** tab to re-date clips (`recategorize`) and build chronological
+compilations (`compile`), all without installing a second macOS app or Dock icon.
 
 <!-- prose: ignore[docs-path] shipped README screenshot -->
 ![Camsplit Review loopback boundary editor showing planned clips and cut controls](docs/camsplit-review.webp)
@@ -86,9 +90,10 @@ installing a second macOS app or Dock icon.
 
 - Python 3.12 or newer, the release `requires-python` names in `pyproject.toml`.
 - `ffmpeg` and `ffprobe` on `PATH`, and `tesseract` as well for `analyze`, `split`, and
-  `categorize`; a missing one is named, with exit 2. `synth`, `cut`, and `split` encode
-  with `ffmpeg`'s `libx264` and `aac` encoders, and `clean` and a picture `compare` with
-  its `libx264`, so the `ffmpeg` build must carry both.
+  `categorize`; a missing one is named, with exit 2. `synth`, `cut`, `split`, `clean`
+  (unless `--no-audio`), and `compile` encode with `ffmpeg`'s `libx264` and `aac`
+  encoders, and a picture `compare` with its `libx264`, so the `ffmpeg` build must carry
+  both.
 - For `categorize`'s local Whisper transcript, `whisper-cli` on `PATH` (`brew install
   whisper.cpp` puts it there) and two model files, `ggml-large-v3-turbo.bin` and
   `ggml-silero-v6.2.0.bin`, in camsplit's models folder, whose exact path `categorize
@@ -180,7 +185,8 @@ python camsplit.py split --input ~/tapes/inputs/tape.mp4
 ```
 
 That analyzes the tape, writes `~/tapes/work/tape/run-01/` with the plan, the review page
-and the clips, and prints `OK <tape> -> <clips folder> (<n> clips)`. To check the plan
+and the clips, and prints `OK <tape> -> <clean folder> (<n> clips)` (or `<clips folder>`
+with `--no-clean`). To check the plan
 before encoding anything, run `analyze` instead, open its `report.html`, edit
 `plan.json` if a boundary is wrong, and then `cut` it:
 
@@ -204,7 +210,9 @@ reviewed boundary list beside it, `categorize --no-transcript --no-scene` sorts 
 clips by their dates, needing neither Whisper nor Ollama, and `compare` renders the
 cleanup filters on an aged copy of the tape, picture and sound.
 [samples/clean.md](samples/clean.md) carries on from it, running `clean` over aged
-copies of the clips.
+copies of the clips; [samples/recategorize.md](samples/recategorize.md) and
+[samples/compile.md](samples/compile.md) carry on from the categorized clips to re-date
+and compile them.
 
 ## Tests
 

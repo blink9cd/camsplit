@@ -214,7 +214,7 @@ class EnqueueAndDrainModeTest(CliCase):
         code = self.run_cli("--mode", "enqueue-and-drain", "--items", str(album))
         self.assertEqual(code, 0)
         self.assertEqual(self.tool.items(), ["Album"])
-        self.assertEqual(self.notifier.posted, [("Album", COUNTS_SUMMARY)])
+        self.assertEqual(self.notifier.posted, [])
         self.assertEqual(self.history()[0].item, str(album))
 
     def test_a_refusal_exits_one_even_when_every_run_passed(self) -> None:

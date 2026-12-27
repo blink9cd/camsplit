@@ -351,9 +351,9 @@ final class StatusModel {
     setBadge()
     if !notifierStarted {
       notifierStarted = true
-      let file = document.notificationsFile
+      notifier.configure(notificationsFile: document.notificationsFile)
       hold { [weak self] in
-        await self?.notifier.start(notificationsFile: file)
+        await self?.notifier.start()
         self?.setBadge()
       }
     }

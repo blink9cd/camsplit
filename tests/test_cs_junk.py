@@ -95,6 +95,35 @@ class ClassifyRuleTests(unittest.TestCase):
         # A rec palette with a high u_mean but real detail is not a blue field.
         self.assertIsNone(kind_of(feat(u_mean=174.0, y_std=38.0)))
 
+    def test_bright_vertical_stripes_classified_as_snow(self) -> None:
+        # Bright achromatic high-horizontal-noise loss-of-sync stripe screen.
+        self.assertEqual(
+            kind_of(feat(y_mean=225.0, y_std=35.0, noise=18.0, motion=5.0)),
+            "snow",
+        )
+
+    def test_bright_colored_textured_scene_is_content(self) -> None:
+        # Bright scene with non-neutral chroma is real footage, not loss-of-sync stripes.
+        self.assertIsNone(
+            kind_of(
+                feat(
+                    y_mean=225.0,
+                    y_std=35.0,
+                    u_mean=150.0,
+                    v_mean=110.0,
+                    noise=18.0,
+                )
+            )
+        )
+
+    def test_normal_brightness_textured_scene_is_content(self) -> None:
+        # Textured scene below bright-stripe luma threshold stays content.
+        self.assertIsNone(kind_of(feat(y_mean=180.0, y_std=40.0, noise=18.0)))
+
+    def test_bright_low_noise_scene_is_content(self) -> None:
+        # Bright achromatic scene with low horizontal noise is picture, not stripes.
+        self.assertIsNone(kind_of(feat(y_mean=225.0, y_std=35.0, noise=8.0)))
+
 
 class FirstSampleMotionTests(unittest.TestCase):
     def test_zero_motion_never_counts_as_unstable(self) -> None:

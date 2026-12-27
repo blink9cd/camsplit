@@ -8,7 +8,10 @@ date/time (`{"day": "YYYY-MM-DD", "time": "HH:MM"}`, `"time"` optional or null) 
 
 from __future__ import annotations
 
+import json
+import os
 import re
+import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -75,7 +78,7 @@ def _parse_time(value: object, field: str) -> str | None:
     return raw
 
 
-def _parse_entry(name: str, raw: object) -> DateOverride:
+def parse_override_entry(name: str, raw: object) -> DateOverride:
     """Parse one clip's override object."""
     _check_clip_name(name)
     prefix = f"{name}."
@@ -101,7 +104,7 @@ def load_overrides(path: Path) -> dict[str, DateOverride]:
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise InputError(f"cannot read date overrides {path.name}: {exc}") from exc
     doc = _CHECK.load_object(text, "root")
-    return {name: _parse_entry(name, raw) for name, raw in doc.items()}
+    return {name: parse_override_entry(name, raw) for name, raw in doc.items()}
 
 
 def apply_vote_overrides(
@@ -124,6 +127,35 @@ def apply_vote_overrides(
                 DateVote(entry.day, entry.hhmm, 1.0, 1, 1, "override", override=True)
             )
     return out
+
+
+def override_to_json(entry: DateOverride) -> dict[str, object]:
+    """Serialize one `DateOverride` in `cs_categorize_overrides` JSON format."""
+    if entry.undated:
+        return {"undated": True}
+    assert entry.day is not None
+    out: dict[str, object] = {"day": entry.day.isoformat()}
+    if entry.hhmm is not None:
+        out["time"] = entry.hhmm
+    return out
+
+
+def write_overrides_atomic(path: Path, overrides: Mapping[str, DateOverride]) -> None:
+    """Atomically write *overrides* to *path* via temp file + fsync + `os.replace`."""
+    payload = {k: override_to_json(v) for k, v in sorted(overrides.items())}
+    data = (json.dumps(payload, indent=2) + "\n").encode("utf-8")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=".cs-", dir=path.parent)
+    tmp = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def flags_for_clip(

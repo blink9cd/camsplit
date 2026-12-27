@@ -3,16 +3,19 @@ import Testing
 @testable import MenubarKitCore
 
 @Test(arguments: [
-  (670.0, 3), (799, 3), (800, 5), (1100, 5), (1101, 8), (2000, 8),
+  (670.0, 3, 130.0), (799, 3, 130.0), (800, 5, 150.0), (1100, 5, 150.0), (1101, 8, 180.0),
+  (2000, 8, 180.0),
 ])
-func aTallerScreenShowsMoreRows(height: Double, rows: Int) {
-  #expect(MenuFit(screenHeight: height).rowsShown == rows)
+func aTallerScreenShowsMoreRows(height: Double, rows: Int, sectionHeight: Double) {
+  let fit = MenuFit(screenHeight: height)
+  #expect(fit.rowsShown == rows && fit.sectionScrollHeight == sectionHeight)
 }
 
 @Test(arguments: [nil, 0, -5] as [Double?])
 func aScreenNotKnownYetShowsTheFewestRowsAndCutsNoHeight(height: Double?) {
   let fit = MenuFit(screenHeight: height)
   #expect(fit.rowsShown == 3 && fit == .unknown)
+  #expect(fit.sectionScrollHeight == 130)
   #expect(fit.menuHeight(content: 5000) == 5000)
   #expect(fit.foldHeight > 100)
 }
@@ -29,6 +32,34 @@ func aScreenNotKnownYetShowsTheFewestRowsAndCutsNoHeight(height: Double?) {
   let small = MenuFit(screenHeight: 670)
   #expect(small.foldHeight > 150 && small.foldHeight < 335)
   #expect(MenuFit(screenHeight: 1300).foldHeight > small.foldHeight)
+}
+
+@Test func aBoundedSubListUsesFoldHeightOrItsOwnLimitBeforeScrolling() {
+  let fit = MenuFit(screenHeight: 670)
+  #expect(fit.boundedHeight(content: 100) == 100 && !fit.boundedScrolls(content: 100))
+  #expect(fit.boundedHeight(content: 500) == fit.foldHeight && fit.boundedScrolls(content: 500))
+  #expect(!fit.boundedScrolls(content: fit.foldHeight))
+  #expect(fit.boundedHeight(content: 180, limit: 150) == 150)
+  #expect(fit.boundedScrolls(content: 180, limit: 150))
+  #expect(fit.boundedHeight(content: 120, limit: 150) == 120)
+  #expect(!fit.boundedScrolls(content: 120, limit: 150))
+}
+
+@Test func scrollEdgesReportOffScreenContentAtTopMiddleBottomAndFit() {
+  let fits = ScrollEdges(contentMinY: 0, contentHeight: 120, viewportHeight: 150)
+  #expect(!fits.above && !fits.below)
+  let nearFit = ScrollEdges(contentMinY: 0, contentHeight: 150.5, viewportHeight: 150)
+  #expect(!nearFit.above && !nearFit.below)
+  let top = ScrollEdges(contentMinY: 0, contentHeight: 300, viewportHeight: 150)
+  #expect(!top.above && top.below)
+  let middle = ScrollEdges(contentMinY: -60, contentHeight: 300, viewportHeight: 150)
+  #expect(middle.above && middle.below)
+  let bottom = ScrollEdges(contentMinY: -150, contentHeight: 300, viewportHeight: 150)
+  #expect(bottom.above && !bottom.below)
+  let nearTop = ScrollEdges(contentMinY: -0.5, contentHeight: 300, viewportHeight: 150)
+  #expect(!nearTop.above && nearTop.below)
+  let nearBottom = ScrollEdges(contentMinY: -149.5, contentHeight: 300, viewportHeight: 150)
+  #expect(nearBottom.above && !nearBottom.below)
 }
 
 /// The lights of `rows`, each a name's first letter: f failed, a attention, g good.

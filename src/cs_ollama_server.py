@@ -202,9 +202,11 @@ class Server:
                     ):  # pragma: only-on posix
                         self.process.terminate()
                         _wait_unreaped(self.process, grace)
-                    cs_proc.kill_tree(self.process.pid)
                 finally:
-                    self.tree_killed.set()
+                    try:
+                        cs_proc.kill_tree(self.process.pid)
+                    finally:
+                        self.tree_killed.set()
             self.process.wait(timeout=cs_proc.REAP_GRACE_S)
 
 
@@ -288,7 +290,7 @@ def start(
         raise MissingToolError(NO_MODELS_FOLDER)
     hidden = (*models_hidden(models), log_dir)
     port, log = free_port(), log_dir / LOG_NAME
-    process: subprocess.Popen[bytes] | None = None
+    server: Server | None = None
     # The server is started inside the try, so an interrupt arriving the moment it is
     # running still stops it.
     try:
@@ -296,8 +298,8 @@ def start(
         server = Server(process, port, log)
         wait_ready(server, ready_timeout, hidden)
     except BaseException as exc:
-        if process is not None:
-            stop_keeping(Server(process, port, log), exc)
+        if server is not None:
+            stop_keeping(server, exc)
         raise
     return server
 

@@ -32,18 +32,20 @@ private struct Rows: View {
   return window
 }
 
-/// `view`'s own height with the menu fitted as `fit`.
-@MainActor private func height(_ view: some View, _ fit: MenuFit) -> CGFloat {
-  let stack = VStack(spacing: 0) { view }.environment(\.menuFit, fit)
-  return NSHostingView(rootView: stack.frame(width: 400)).fittingSize.height
-}
-
-@Test @MainActor func aSectionShowsMoreRowsOnATallerScreen() {
-  let small = height(Rows(count: 20), MenuFit(screenHeight: 670))
-  let medium = height(Rows(count: 20), MenuFit(screenHeight: 900))
-  let large = height(Rows(count: 20), MenuFit(screenHeight: 1300))
-  #expect(medium - small == 60 && large - medium == 90)
-  #expect(height(Rows(count: 3), MenuFit(screenHeight: 670)) == 90)
+@Test @MainActor func aSectionScrollsAtACompactHeightThatGrowsOnATallerScreen() async {
+  func section(_ rows: Int, screen: Double) -> NSWindow {
+    hidden(
+      VStack(spacing: 0) { Rows(count: rows) }.environment(\.menuFit, MenuFit(screenHeight: screen))
+        .fixedSize(horizontal: false, vertical: true).menuBarWindow())
+  }
+  let few = section(3, screen: 670)
+  let small = section(20, screen: 670)
+  let medium = section(20, screen: 900)
+  let large = section(20, screen: 1300)
+  #expect(await eventually { few.frame.height == 98 })
+  #expect(await eventually { abs(small.frame.height - 130) <= 1 })
+  #expect(await eventually { abs(medium.frame.height - 150) <= 1 })
+  #expect(await eventually { abs(large.frame.height - 180) <= 1 })
 }
 
 @Test @MainActor func aMenuShorterThanItsScreenIsItsOwnHeight() async {
@@ -103,6 +105,22 @@ private struct Probe: View {
   let limit = MenuFit(screenHeight: 670).foldHeight
   #expect(await eventually { few.frame.height == 98 })
   #expect(await eventually { abs(many.frame.height - limit) <= 1 })
+}
+
+@Test @MainActor func scrollableRowsGrowWithContentUntilTheyHitTheirLimit() async {
+  func section(_ rows: Int, maxHeight: Double? = nil) -> NSWindow {
+    let content = ScrollableRows(Array(0..<rows), id: \.self, maxHeight: maxHeight) { _ in
+      Color.red.frame(height: 30)
+    }
+    return hidden(
+      VStack(spacing: 0) { content }.environment(\.menuFit, MenuFit(screenHeight: 670))
+        .fixedSize(horizontal: false, vertical: true).menuBarWindow())
+  }
+  let (few, many, custom) = (section(3), section(40), section(40, maxHeight: 100))
+  let limit = MenuFit(screenHeight: 670).sectionScrollHeight
+  #expect(await eventually { few.frame.height == 98 })
+  #expect(await eventually { abs(many.frame.height - limit) <= 1 })
+  #expect(await eventually { abs(custom.frame.height - 100) <= 1 })
 }
 
 /// The first scroll view under `view`.

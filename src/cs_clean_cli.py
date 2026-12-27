@@ -27,15 +27,16 @@ HELP = "clean every clip of a clips folder into a new clean folder beside it"
 DESCRIPTION = (
     "Clean each clip of a clips folder: deinterlace it when idet reads it interlaced, "
     "mask the head-switching band along the bottom, shift the chroma left, and take "
-    "the grain down, re-encoding the video and copying the audio unchanged unless "
-    "--audio asks for the chosen audio chain. The clips are only read; a clip that "
-    "fails is reported and the rest still run."
+    "the grain down, re-encoding the video and filtering the audio through the chosen "
+    "audio chain unless --no-audio copies it unchanged. The clips are only read; a clip "
+    "that fails is reported and the rest still run."
 )
 EPILOG = (
-    "Prerequisites: ffmpeg, built with libx264, and ffprobe on PATH; clean exits 2 "
-    "naming a missing one. The cleaned clips keep their names, in a new clean folder "
-    "beside the clips folder (clean-2 when clean is taken), with clean.json beside "
-    "them. Exits 1 when any clip failed or changed during the run."
+    "Prerequisites: ffmpeg, built with libx264 and the aac encoder, and ffprobe on "
+    "PATH; clean exits 2 naming a missing one. The cleaned clips keep their names, "
+    "in a new clean folder beside the clips folder (clean-2 when clean is taken), "
+    "with clean.json beside them. Exits 1 when any clip failed or changed during "
+    "the run."
 )
 
 
@@ -94,11 +95,15 @@ def _add_encode_options(parser: argparse.ArgumentParser) -> None:
         "--preset", choices=cs_cut.X264_PRESETS, metavar="PRESET", default="medium",
         help="x264 speed preset, ultrafast to placebo: slower packs smaller",
     )  # fmt: skip
-    parser.add_argument(
-        "--audio", action="store_true",
+    audio = parser.add_mutually_exclusive_group()
+    audio.add_argument(
+        "--audio", dest="audio", action="store_true", default=True,
         help="filter every audio stream through the chosen chain "
-        f"({cs_clean.AUDIO_CHAIN}) into AAC at {cs_clean.AUDIO_BITRATE}; "
-        "omitted, the audio is copied unchanged",
+        f"({cs_clean.AUDIO_CHAIN}) into AAC at {cs_clean.AUDIO_BITRATE}",
+    )  # fmt: skip
+    audio.add_argument(
+        "--no-audio", dest="audio", action="store_false", default=argparse.SUPPRESS,
+        help="copy every audio stream unchanged instead of filtering it",
     )  # fmt: skip
 
 

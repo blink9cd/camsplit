@@ -13,6 +13,10 @@ actions:
   replan-run: timeout 600s, not cancelable
   compare-clip: timeout 3600s, cancelable
   keep-outputs: timeout 3600s, not cancelable
+  load-library: timeout 30s, not cancelable
+  preview-recategorize: timeout 60s, not cancelable
+  apply-recategorize: timeout 300s, not cancelable
+  compile-library: timeout 3600s, cancelable
   doctor: timeout 60s, not cancelable
   setup-models: timeout 3600s, cancelable
 doctor action: doctor

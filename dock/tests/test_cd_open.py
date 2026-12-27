@@ -202,6 +202,7 @@ class ReviewTest(OpenCase):
             self.opener,
             open_bin=cd_open.OPEN_BIN,
             global_defaults=None,
+            library_dir=None,
         )
 
     def test_review_refuses_missing_record_missing_plan_and_outside_work(self) -> None:

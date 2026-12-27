@@ -32,8 +32,8 @@ AGE = (
     '"$DEMO/work/demo_aged/run-01/clips/$(basename "$clip")"; done'
 )
 CLEAN = '"$PY" camsplit.py clean --clips-dir "$DEMO/work/demo_aged/run-01/clips"'
-CLEAN_AUDIO = (
-    '"$PY" camsplit.py clean --clips-dir "$DEMO/work/demo_aged/run-01/clips" --audio'
+CLEAN_NO_AUDIO = (
+    '"$PY" camsplit.py clean --clips-dir "$DEMO/work/demo_aged/run-01/clips" --no-audio'
 )
 #: How many clips the README's split cuts from the demo tape.
 DEMO_CLIPS = 4
@@ -52,19 +52,19 @@ def _blocks(kind: str) -> list[str]:
 class CleanSampleTests(unittest.TestCase):
     def test_the_sample_holds_the_four_lines_in_order(self) -> None:
         lines = [line for block in _blocks("bash") for line in block.splitlines()]
-        self.assertEqual(lines, [MKDIR, AGE, CLEAN, CLEAN_AUDIO])
+        self.assertEqual(lines, [MKDIR, AGE, CLEAN, CLEAN_NO_AUDIO])
 
     def test_the_clean_line_is_one_camsplit_accepts(self) -> None:
         argv = shlex.split(CLEAN.replace("$DEMO", "demo"))[2:]
         args = camsplit.build_parser().parse_args(argv)
         self.assertEqual(args.clips_dir, Path("demo/work/demo_aged/run-01/clips"))
-        self.assertFalse(args.audio)
+        self.assertTrue(args.audio)
 
-    def test_the_audio_line_is_the_clean_line_with_audio(self) -> None:
-        argv = shlex.split(CLEAN_AUDIO.replace("$DEMO", "demo"))[2:]
+    def test_the_no_audio_line_is_the_clean_line_without_audio(self) -> None:
+        argv = shlex.split(CLEAN_NO_AUDIO.replace("$DEMO", "demo"))[2:]
         args = camsplit.build_parser().parse_args(argv)
         self.assertEqual(args.clips_dir, Path("demo/work/demo_aged/run-01/clips"))
-        self.assertTrue(args.audio)
+        self.assertFalse(args.audio)
 
     def test_each_output_names_every_demo_clip_then_its_folder(self) -> None:
         names = [cs_cut.clip_name("demo", i) for i in range(1, DEMO_CLIPS + 1)]

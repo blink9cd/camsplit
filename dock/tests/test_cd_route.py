@@ -76,7 +76,9 @@ class RouteTest(unittest.TestCase):
         return cd_route.route(argv, SPLIT, CATEGORIZE)
 
     def test_nothing_routes_to_nothing(self) -> None:
-        self.assertEqual(self.route(), cd_route.Routed(None, [], []))
+        self.assertEqual(
+            self.route(), cd_route.Routed(None, [], [], clean="video+audio")
+        )
 
     def test_each_option_goes_to_its_own_command_in_order(self) -> None:
         routed = self.route(
@@ -148,6 +150,8 @@ class RouteTest(unittest.TestCase):
             cd_route.route(["--input", "/x.mp4"], split, categorize)
 
     def test_dock_clean_routes_mode_and_refuses_unknown_mode(self) -> None:
+        self.assertEqual(self.route().clean, "video+audio")
+        self.assertIsNone(self.route("--dock-clean", "off").clean)
         self.assertEqual(self.route("--dock-clean", "video").clean, "video")
         self.assertEqual(self.route("--dock-clean", "video+audio").clean, "video+audio")
         with self.assertRaisesRegex(cd_route.UsageError, "bogus"):

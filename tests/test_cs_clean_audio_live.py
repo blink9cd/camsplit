@@ -102,7 +102,7 @@ class CleanAudioLiveTests(unittest.TestCase):
         cls.clips.mkdir(parents=True)
         _write_clips(cls.clips)
         cls.code, cls.out, _ = _cli_case.run_main(
-            ["clean", "--clips-dir", str(cls.clips), "--audio"]
+            ["clean", "--clips-dir", str(cls.clips)]
         )
         cls.folder = cls.clips.parent / "clean"
 

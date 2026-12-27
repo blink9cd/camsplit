@@ -79,7 +79,7 @@ class CleanRunTests(CleanCase):
         self.assertEqual(clips[0]["idet"]["verdict"], "interlaced")
         self.assertEqual(
             clips[0]["filter"],
-            "drawbox=x=0:y=ih-8:w=iw:h=8:color=black:t=fill,chromashift=cbh=-4:crh=-4",
+            "drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,chromashift=cbh=-4:crh=-4",
         )
 
     def test_a_second_run_takes_the_next_free_folder(self) -> None:
@@ -111,6 +111,26 @@ class CleanRunTests(CleanCase):
             self.assertEqual(cs_clean_run._program("ffmpeg", cs_proc.run), "/x/ff")
         req.assert_called_once_with("ffmpeg")
         self.assertEqual(cs_clean_run._program("ffmpeg", self.ffmpeg), "ffmpeg")
+
+    def test_clean_or_raise_returns_folder_on_success_and_raises_on_clip_failure(
+        self,
+    ) -> None:
+        with mock.patch.object(
+            cs_clean_run,
+            "clean_clips",
+            side_effect=lambda d, s, **kw: self._clean(s, clips=d),
+        ):
+            folder = cs_clean_run.clean_or_raise(
+                self.clips, CleanSettings(), tool_version="9.9.9"
+            )
+            self.assertEqual(folder, self.run_dir / "clean")
+            self.ffmpeg.fail_encode = {FIRST}
+            with self.assertRaisesRegex(
+                cs_clean_run.ProcessError, "clean failed on 1 of 2"
+            ):
+                cs_clean_run.clean_or_raise(
+                    self.clips, CleanSettings(), tool_version="9.9.9"
+                )
 
 
 class CleanFailureTests(CleanCase):

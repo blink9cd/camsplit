@@ -34,8 +34,16 @@ class SettingsTests(unittest.TestCase):
     def test_the_defaults_are_the_chosen_chain_and_cuts_encode(self) -> None:
         s = CleanSettings()
         self.assertEqual(
-            (s.deinterlace, s.band_lines, s.chroma_shift, s.denoise, s.crf, s.preset),
-            ("auto", 8, 4, "light", 18, "medium"),
+            (
+                s.deinterlace,
+                s.band_lines,
+                s.chroma_shift,
+                s.denoise,
+                s.crf,
+                s.preset,
+                s.audio,
+            ),
+            ("auto", 12, 4, "light", 18, "medium", True),
         )
 
     def test_every_value_out_of_range_or_unlisted_is_refused(self) -> None:
@@ -177,7 +185,7 @@ class ChainTests(unittest.TestCase):
         self.assertEqual(
             chain,
             "bwdif=mode=send_frame:parity=bff:deint=all,"
-            "drawbox=x=0:y=ih-8:w=iw:h=8:color=black:t=fill,"
+            "drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,"
             "chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25",
         )
 
@@ -217,8 +225,10 @@ class ArgvTests(unittest.TestCase):
         self.assertEqual(argv[-6:], ["-an", "-vf", "idet", "-f", "null", "-"])
         self.assertNotIn("-ss", argv)
 
-    def test_the_encode_copies_the_audio_and_encodes_as_cut_does(self) -> None:
-        settings = CleanSettings(crf=20, preset="slow")
+    def test_the_encode_copies_the_audio_when_disabled_and_encodes_as_cut_does(
+        self,
+    ) -> None:
+        settings = CleanSettings(crf=20, preset="slow", audio=False)
         argv = cs_clean.encode_argv(
             "ffmpeg", Path("c.mp4"), "null", settings, Path("o.part.mp4")
         )
@@ -249,16 +259,22 @@ class ArgvTests(unittest.TestCase):
             cs_clean.AUDIO_CHAIN, cs_compare_variants.AUDIO_RULES
         )
 
-    def test_encode_filters_audio_when_asked(self) -> None:
-        argv = self._argv(cs_clean.CleanSettings(audio=True))
+    def test_encode_filters_audio_by_default(self) -> None:
+        argv = self._argv(cs_clean.CleanSettings())
         joined = " ".join(argv)
         self.assertIn("-af " + cs_clean.AUDIO_CHAIN, joined)
         self.assertIn("-c:a aac -b:a 192k", joined)
         self.assertNotIn("-c:a copy", joined)
         self.assertIn("-map 0:a?", joined)  # every audio stream, not only the first
 
-    def test_encode_copies_audio_by_default(self) -> None:
-        argv = self._argv(cs_clean.CleanSettings())
+    def test_audio_bitrate_is_validated_and_forwarded_to_ffmpeg(self) -> None:
+        argv = self._argv(cs_clean.CleanSettings(audio_bitrate="128k"))
+        self.assertIn("-c:a aac -b:a 128k", " ".join(argv))
+        with self.assertRaises(UsageError):
+            cs_clean.CleanSettings(audio_bitrate="bad")
+
+    def test_encode_copies_audio_when_disabled(self) -> None:
+        argv = self._argv(cs_clean.CleanSettings(audio=False))
         self.assertIn("-c:a copy", " ".join(argv))
         self.assertNotIn("-af", argv)
 
@@ -319,25 +335,23 @@ class CheckTests(unittest.TestCase):
                 ),
                 "1 audio stream(s), not the source's 2",
             ),
-            (
-                ProbeFacts(
-                    10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0, None)
-                ),
-                "audio stream 1 has no duration",
-            ),
         )
         for cleaned, words in bad_cases:
             with self.subTest(words=words), self.assertRaises(ProcessError) as e:
                 cs_clean.check_cleaned(two, cleaned, audio=True)
             self.assertIn(words, str(e.exception))
+        # Missing per-stream duration falls back to container duration
         unknown_source = ProbeFacts(
             10.0, 30.0, 720, 480, has_audio=True, audio_durations=(None,)
         )
         known_cleaned = ProbeFacts(
             10.0, 30.0, 720, 480, has_audio=True, audio_durations=(10.0,)
         )
-        with self.assertRaisesRegex(ProcessError, "audio stream 0 has no duration"):
-            cs_clean.check_cleaned(unknown_source, known_cleaned, audio=True)
+        cs_clean.check_cleaned(unknown_source, known_cleaned, audio=True)
+        unknown_cleaned = ProbeFacts(
+            10.0, 30.0, 720, 480, has_audio=True, audio_durations=(None,)
+        )
+        cs_clean.check_cleaned(known_cleaned, unknown_cleaned, audio=True)
 
     def test_without_audio_flag_stream_durations_are_not_checked(self) -> None:
         source = ProbeFacts(
@@ -370,7 +384,7 @@ class NameTests(unittest.TestCase):
             reasons,
             {"a.mp4": None, "._a.mp4": "a hidden file",
              "a.part.mp4": "a part file left by an unfinished encode",
-             "notes.txt": "not a .mp4 clip", "B.MP4": "not a .mp4 clip",
+             "notes.txt": "not a .mp4 clip", "B.MP4": None,
              "sub.mp4": "not a file"},
         )  # fmt: skip
 

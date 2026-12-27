@@ -2,7 +2,7 @@
 
 Serves `app/web/` on `127.0.0.1:0` with a per-session CSRF token (`X-Review-Token`)
 injected into `index.html`, validates `Host`, `Origin`, and `Sec-Fetch-Site` headers,
-pins `run_dir` and `tape` to the launched session, and dispatches actions to
+pins `run_dir`, `tape`, and `work` to the launched session, and dispatches actions to
 `csa_actions.dispatch` so the Dock app provides interactive boundary review without a
 second macOS app or Dock icon.
 
@@ -14,7 +14,6 @@ camsplit's loopback Ollama server).
 
 from __future__ import annotations
 
-import hmac
 import http.server
 import json
 import os
@@ -28,50 +27,15 @@ from email.message import Message
 from pathlib import Path
 from typing import Final
 
+import cd_review_dispatch
+import cd_review_jobs
+import cd_review_media
 import cd_review_tape
 
 _PROJECT: Final = Path(__file__).resolve().parents[2]
 _WEB_ROOT: Final = _PROJECT / "app" / "web"
 _APP_SRC: Final = _PROJECT / "app" / "cs_app" / "src"
 
-#: Actions accepted over POST /api/action (matching csa_actions.ACTIONS + choose-tape).
-ALLOWED_ACTIONS: Final = frozenset(
-    {
-        "load-run",
-        "update-plan",
-        "cut-plan",
-        "clean-clips",
-        "categorize-clips",
-        "replan-run",
-        "compare-clip",
-        "keep-outputs",
-        "choose-tape",
-        "doctor",
-        "setup-models",
-    }
-)
-#: Actions that require `request["run_dir"]` to match the session's run folder.
-_RUN_SCOPED_ACTIONS: Final = frozenset(
-    {
-        "load-run",
-        "update-plan",
-        "cut-plan",
-        "clean-clips",
-        "categorize-clips",
-        "replan-run",
-        "compare-clip",
-        "keep-outputs",
-    }
-)
-#: Actions that also require `request["tape"]` to match the session's pinned tape.
-_TAPE_SCOPED_ACTIONS: Final = frozenset({"cut-plan", "compare-clip"})
-#: Keys allowed in server-pinned global defaults forwarded to doctor / setup-models.
-_DOCTOR_DEFAULT_KEYS: Final = frozenset(
-    {"work", "whisper_model", "vad_model", "ollama_models", "caption_model"}
-)
-_SETUP_DEFAULT_KEYS: Final = frozenset(
-    {"whisper_model", "vad_model", "ollama_models", "caption_model"}
-)
 #: Static asset subdirectories and their fixed MIME types (no active HTML/SVG serving).
 _ASSET_MIME: Final[dict[tuple[str, str], str]] = {
     ("css", ".css"): "text/css; charset=utf-8",
@@ -91,10 +55,12 @@ _CSP: Final = (
     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 )
 
-type Dispatcher = Callable[[str, Mapping[str, object]], dict[str, object]]
+type Dispatcher = cd_review_dispatch.Dispatcher
 type Opener = Callable[[Sequence[str]], object]
 
-
+ALLOWED_ACTIONS: Final = cd_review_dispatch.ALLOWED_ACTIONS
+tokens_match: Final = cd_review_dispatch.tokens_match
+handle_action: Final = cd_review_dispatch.handle_action
 inject_meta: Final = cd_review_tape.inject_meta
 
 
@@ -113,13 +79,6 @@ def is_valid_post_origin(origin: str | None, fetch_site: str | None, port: int) 
     if origin is not None and origin != f"http://127.0.0.1:{port}":
         return False
     return is_valid_fetch_site(fetch_site)
-
-
-def tokens_match(given: str | None, expected: str) -> bool:
-    """Constant-time token check safe against non-ASCII Latin-1 header values."""
-    if given is None:
-        return False
-    return hmac.compare_digest(given.encode("utf-8"), expected.encode("utf-8"))
 
 
 def _single_header(headers: Message, name: str) -> tuple[bool, str | None]:
@@ -185,109 +144,40 @@ def _read_regular_bytes(path: Path) -> bytes | None:
             os.close(fd)
 
 
-def _pinned_global_body(
-    action: str, global_defaults: Mapping[str, object] | None
-) -> dict[str, object]:
-    """Filter server-pinned *global_defaults* down to the keys *action* accepts."""
-    if not global_defaults:
-        return {}
-    allowed = _DOCTOR_DEFAULT_KEYS if action == "doctor" else _SETUP_DEFAULT_KEYS
-    return {k: v for k, v in global_defaults.items() if k in allowed and v is not None}
-
-
-def handle_action(
-    *,
-    token: str,
-    given_token: str | None,
-    payload: Mapping[str, object],
-    dispatcher: Dispatcher,
-    run_dir: Path,
-    tape: Path,
-    global_defaults: Mapping[str, object] | None = None,
-    session_tape: list[Path] | None = None,
-    tape_picker: Callable[[], Path | None] = cd_review_tape.pick_tape_native,
-) -> tuple[int, dict[str, object]]:
-    """Validate CSRF token, action, and session scope; dispatch and return `(status, body)`."""
-    msg_id = payload.get("id")
-    if not tokens_match(given_token, token):
-        return 403, {
-            "id": msg_id,
-            "ok": False,
-            "error": {"kind": "native", "detail": "invalid review token"},
-        }
-    action = payload.get("action")
-    request = payload.get("request")
-    if not isinstance(action, str) or action not in ALLOWED_ACTIONS:
-        return 200, {
-            "id": msg_id,
-            "ok": False,
-            "error": {
-                "kind": "unknown-action",
-                "detail": f"unknown action {action!r}",
-            },
-        }
-    if action == "choose-tape":
-        return cd_review_tape.handle_choose_tape(msg_id, session_tape, tape_picker)
-    current_tape = session_tape[0] if session_tape else tape
-    body: Mapping[str, object] = request if isinstance(request, Mapping) else {}
-    if action in _RUN_SCOPED_ACTIONS:
-        if body.get("run_dir") != str(run_dir):
-            return 403, {
-                "id": msg_id,
-                "ok": False,
-                "error": {"kind": "native", "detail": "run_dir does not match session"},
-            }
-        if action in _TAPE_SCOPED_ACTIONS and body.get("tape") != str(current_tape):
-            return 403, {
-                "id": msg_id,
-                "ok": False,
-                "error": {"kind": "native", "detail": "tape does not match session"},
-            }
-        if action == "keep-outputs" and (
-            not global_defaults or not global_defaults.get("keep_dest")
-        ):
-            return 403, {
-                "id": msg_id,
-                "ok": False,
-                "error": {
-                    "kind": "native",
-                    "detail": "keep destination is not configured",
-                },
-            }
-        body = cd_review_tape.apply_session_defaults(action, body, global_defaults)
-    else:
-        # Global actions (`doctor`, `setup-models`) use only server-pinned defaults.
-        body = _pinned_global_body(action, global_defaults)
-    try:
-        reply = dispatcher(action, body)
-    except Exception:  # noqa: BLE001 - sanitize unexpected backend failures in bridge envelope
-        return 200, {
-            "id": msg_id,
-            "ok": False,
-            "error": {"kind": "backend", "detail": "backend error"},
-        }
-    return 200, {"id": msg_id, "ok": True, "reply": reply}
-
-
 def make_handler(
     *,
     token: str,
     port: int,
     index_bytes: bytes,
     web_root: Path,
-    run_dir: Path,
-    tape: Path,
+    run_dir: Path | None,
+    tape: Path | None,
     dispatcher: Dispatcher,
     dispatch_lock: threading.Lock | None = None,
     close_event: threading.Event | None = None,
     global_defaults: Mapping[str, object] | None = None,
     session_tape: list[Path] | None = None,
+    session_library: list[Path | None] | None = None,
     tape_picker: Callable[[], Path | None] = cd_review_tape.pick_tape_native,
+    folder_picker: Callable[
+        [Path | None], Path | None
+    ] = cd_review_tape.pick_folder_native,
+    compile_jobs: cd_review_jobs.CompileJobManager | None = None,
 ) -> type[http.server.BaseHTTPRequestHandler]:
     """Build a request handler class bound to one loopback review session."""
     lock = dispatch_lock if dispatch_lock is not None else threading.Lock()
     close_started = close_event if close_event is not None else threading.Event()
-    tape_holder = session_tape if session_tape is not None else [tape]
+    tape_holder: list[Path] = (
+        session_tape
+        if session_tape is not None
+        else ([tape] if tape is not None else [])
+    )
+    library_holder: list[Path | None] = (
+        session_library if session_library is not None else [None]
+    )
+    jobs = (
+        compile_jobs if compile_jobs is not None else cd_review_jobs.CompileJobManager()
+    )
 
     class Handler(http.server.BaseHTTPRequestHandler):
         timeout = SOCKET_TIMEOUT_SECONDS
@@ -295,7 +185,9 @@ def make_handler(
         def log_message(self, format: str, *args: object) -> None:
             return
 
-        def _send(self, code: int, body: bytes, ctype: str) -> None:
+        def _send(
+            self, code: int, body: bytes, ctype: str, *, head_only: bool = False
+        ) -> None:
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
@@ -306,36 +198,84 @@ def make_handler(
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("Content-Security-Policy", _CSP)
             self.end_headers()
-            self.wfile.write(body)
+            if not head_only:
+                self.wfile.write(body)
 
-        def _check_host(self) -> bool:
+        def _check_host(self, *, head_only: bool = False) -> bool:
             ok, host = _single_header(self.headers, "Host")
             if not ok or not is_valid_host(host, port):
-                self._send(403, b"forbidden", "text/plain; charset=utf-8")
+                self._send(
+                    403, b"forbidden", "text/plain; charset=utf-8", head_only=head_only
+                )
                 return False
             return True
 
-        def do_GET(self) -> None:
-            if not self._check_host():
+        def _serve_read(self, *, head_only: bool) -> None:
+            if not self._check_host(head_only=head_only):
                 return
             ok_fs, fetch_site = _single_header(self.headers, "Sec-Fetch-Site")
             if not ok_fs or not is_valid_fetch_site(fetch_site):
-                self._send(403, b"forbidden", "text/plain; charset=utf-8")
+                self._send(
+                    403, b"forbidden", "text/plain; charset=utf-8", head_only=head_only
+                )
                 return
             path = self.path.split("?", 1)[0]
             if path in ("/", "/index.html"):
-                self._send(200, index_bytes, "text/html; charset=utf-8")
+                self._send(
+                    200, index_bytes, "text/html; charset=utf-8", head_only=head_only
+                )
+                return
+            if path == "/api/clip":
+                cd_review_media.serve_clip_request(
+                    self,
+                    raw_path=self.path,
+                    expected_token=token,
+                    library_dir=library_holder[0],
+                    tokens_match_fn=tokens_match,
+                    send_error_fn=lambda c, b, ct: self._send(
+                        c, b, ct, head_only=head_only
+                    ),
+                    head_only=head_only,
+                )
                 return
             found = safe_asset(web_root, path)
             if found is None:
-                self._send(404, b"not found", "text/plain; charset=utf-8")
+                self._send(
+                    404, b"not found", "text/plain; charset=utf-8", head_only=head_only
+                )
                 return
             asset, ctype = found
             data = _read_regular_bytes(asset)
             if data is None:  # pragma: no cover - TOCTOU disappearance after safe_asset
-                self._send(404, b"not found", "text/plain; charset=utf-8")
+                self._send(
+                    404, b"not found", "text/plain; charset=utf-8", head_only=head_only
+                )
                 return
-            self._send(200, data, ctype)
+            self._send(200, data, ctype, head_only=head_only)
+
+        def do_GET(self) -> None:
+            self._serve_read(head_only=False)
+
+        def do_HEAD(self) -> None:
+            self._serve_read(head_only=True)
+
+        def _dispatch_payload(
+            self, given: str | None, payload: Mapping[str, object]
+        ) -> tuple[int, dict[str, object]]:
+            return handle_action(
+                token=token,
+                given_token=given,
+                payload=payload,
+                dispatcher=dispatcher,
+                run_dir=run_dir,
+                tape=tape,
+                global_defaults=global_defaults,
+                session_tape=tape_holder,
+                session_library=library_holder,
+                tape_picker=tape_picker,
+                folder_picker=folder_picker,
+                compile_jobs=jobs,
+            )
 
         def do_POST(self) -> None:
             if not self._check_host():
@@ -355,6 +295,7 @@ def make_handler(
                 return
             path = self.path.split("?", 1)[0]
             if path == "/api/close":
+                jobs.cancel()
                 self._send(200, b'{"ok":true}', "application/json")
                 if not close_started.is_set():
                     close_started.set()
@@ -367,14 +308,14 @@ def make_handler(
                 self._send(400, b"{}", "application/json")
                 return
             ok_len, raw_len = _single_header(self.headers, "Content-Length")
-            if (
-                not ok_len
-                or raw_len is None
-                or not (raw_len.isascii() and raw_len.isdigit())
-            ):
+            length = (
+                cd_review_media.parse_bounded_uint(raw_len)
+                if ok_len and raw_len is not None
+                else None
+            )
+            if length is None:
                 self._send(400, b"{}", "application/json")
                 return
-            length = int(raw_len)
             if length > MAX_BODY_BYTES:
                 self._send(413, b"{}", "application/json")
                 return
@@ -389,21 +330,17 @@ def make_handler(
             if not isinstance(payload, Mapping):
                 self._send(400, b"{}", "application/json")
                 return
-            with lock:
+            if payload.get("action") in cd_review_dispatch.ASYNC_COMPILE_ACTIONS:
                 if close_started.is_set():
                     self._send(503, b"{}", "application/json")
                     return
-                code, reply = handle_action(
-                    token=token,
-                    given_token=given,
-                    payload=payload,
-                    dispatcher=dispatcher,
-                    run_dir=run_dir,
-                    tape=tape,
-                    global_defaults=global_defaults,
-                    session_tape=tape_holder,
-                    tape_picker=tape_picker,
-                )
+                code, reply = self._dispatch_payload(given, payload)
+            else:
+                with lock:
+                    if close_started.is_set():
+                        self._send(503, b"{}", "application/json")
+                        return
+                    code, reply = self._dispatch_payload(given, payload)
             try:
                 encoded = json.dumps(reply, allow_nan=False).encode("utf-8")
             except ValueError:
@@ -424,22 +361,31 @@ def _default_dispatcher() -> Dispatcher:  # pragma: no cover - live backend load
 
 
 def serve_review(
-    run_dir: Path,
-    tape: Path,
+    run_dir: Path | None,
+    tape: Path | None,
     opener: Opener,
     *,
     open_bin: str = "/usr/bin/open",
     global_defaults: Mapping[str, object] | None = None,
+    library_dir: Path | None = None,
+    initial_tab: str | None = None,
 ) -> int:  # pragma: no cover - live browser launch and server lifecycle seam
-    """Start a loopback review server for *run_dir* / *tape*, open in browser, serve until stop."""
+    """Start a loopback review server, open in browser, and serve until stop."""
     token = secrets.token_hex(32)
     dispatcher = _default_dispatcher()
     dispatch_lock = threading.Lock()
+    compile_jobs = cd_review_jobs.CompileJobManager()
     index_src = (_WEB_ROOT / "index.html").read_text(encoding="utf-8")
     raw_keep = global_defaults.get("keep_dest") if global_defaults else None
     keep_dest = raw_keep if isinstance(raw_keep, str) and raw_keep else None
     index_bytes = inject_meta(
-        index_src, token=token, run_dir=run_dir, tape=tape, keep_dest=keep_dest
+        index_src,
+        token=token,
+        run_dir=run_dir,
+        tape=tape,
+        keep_dest=keep_dest,
+        library_dir=library_dir,
+        initial_tab=initial_tab,
     ).encode("utf-8")
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), http.server.BaseHTTPRequestHandler
@@ -455,6 +401,7 @@ def serve_review(
         dispatcher=dispatcher,
         dispatch_lock=dispatch_lock,
         global_defaults=global_defaults,
+        compile_jobs=compile_jobs,
     )
     url = f"http://127.0.0.1:{port}/"
     try:
@@ -467,7 +414,8 @@ def serve_review(
     except KeyboardInterrupt:
         pass
     finally:
-        # Drain any in-flight backend write before closing and returning to exit.
+        compile_jobs.cancel(escalate=True)
+        compile_jobs.wait(timeout=5.0)
         with dispatch_lock:
             server.server_close()
     print("reviewed 1", file=sys.stdout)

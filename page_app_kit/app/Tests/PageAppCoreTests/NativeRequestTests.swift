@@ -35,6 +35,58 @@ func eachNativeFixtureDecodesToItsTypedRequest(
   #expect(decoded == .success(.chooseFile(extensions: [])))
 }
 
+@Test(arguments: [
+  "", ".", ".pdf", "PDF", "Pdf", "a/b", "a.b", "a-b", "a_b", "é",
+  String(repeating: "a", count: 17),
+])
+func chooseFileRefusesMalformedExtensions(_ ext: String) throws {
+  let data = try JSONSerialization.data(withJSONObject: ["extensions": [ext]])
+  let decoded = NativeRequest.decode(.chooseFile, request: data)
+  #expect(decoded == .failure(.native(NativeRequest.chooseFileExtensionsProblem)))
+}
+
+@Test func saveFileAcceptsValidSuggestedNameUpToLimit() throws {
+  let exactMax = String(repeating: "a", count: 255)
+  let data = try JSONSerialization.data(
+    withJSONObject: ["source": "/tmp/a.pdf", "suggested_name": exactMax])
+  let decoded = NativeRequest.decode(.saveFile, request: data)
+  #expect(decoded == .success(.saveFile(source: "/tmp/a.pdf", suggestedName: exactMax)))
+
+  let exactMaxUTF8 = String(repeating: "é", count: 127) + "a"
+  #expect(exactMaxUTF8.utf8.count == 255)
+  let utf8Data = try JSONSerialization.data(
+    withJSONObject: ["source": "/tmp/a.pdf", "suggested_name": exactMaxUTF8])
+  let decodedUTF8 = NativeRequest.decode(.saveFile, request: utf8Data)
+  #expect(decodedUTF8 == .success(.saveFile(source: "/tmp/a.pdf", suggestedName: exactMaxUTF8)))
+}
+
+@Test(arguments: [
+  "",
+  ".",
+  "..",
+  String(repeating: "a", count: 256),
+  String(repeating: "é", count: 128),
+  "sub/file.pdf",
+  "sub\\file.pdf",
+  "bad\tname.pdf",
+  "bad\nname.pdf",
+  "bad\u{0}name.pdf",
+])
+func saveFileRefusesUnsafeSuggestedName(_ name: String) throws {
+  let data = try JSONSerialization.data(
+    withJSONObject: ["source": "/tmp/a.pdf", "suggested_name": name])
+  let decoded = NativeRequest.decode(.saveFile, request: data)
+  #expect(decoded == .failure(.native(NativeRequest.suggestedNameProblem)))
+}
+
+@Test(arguments: formatScalars)
+func saveFileRefusesFormatScalarInSuggestedName(_ scalar: String) throws {
+  let data = try JSONSerialization.data(
+    withJSONObject: ["source": "/tmp/a.pdf", "suggested_name": "a\(scalar)b.pdf"])
+  let decoded = NativeRequest.decode(.saveFile, request: data)
+  #expect(decoded == .failure(.native(NativeRequest.suggestedNameProblem)))
+}
+
 @Test func chooseFileSupportsDirectoriesOption() {
   let both = NativeRequest.decode(
     .chooseFile, request: Data(#"{"extensions": ["zip"], "directories": true}"#.utf8))

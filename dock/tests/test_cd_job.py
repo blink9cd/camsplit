@@ -39,13 +39,18 @@ class FinishedJobTest(dock_case.JobCase):
 
     def test_an_all_dated_tape_prints_its_summary_and_record(self) -> None:
         self.script("split", self.cut())
+        self.script("clean", self.cleaned())
         self.script("categorize", self.categorized([entry("a.mp4"), entry("b.mp4")]))
-        outcome = self.job()
+        outcome = self.job(cd_route.Routed(self.work, [], []))
         self.assertEqual(outcome.code, 0, outcome.err)
         self.assertEqual(outcome.err, "")
         lines = outcome.out.splitlines()
         self.assertEqual(lines[:2], list(SPLIT_STEPS))
         self.assertEqual(lines[-2:], ["clips 2 · dated 2 · look 0", RECORD_LINE])
+        calls = self.calls()
+        self.assertEqual([c[0] for c in calls], ["split", "clean", "categorize"])
+        self.assertIn("--no-clean", calls[0])
+        self.assertIn("--audio", calls[1])
 
     def test_clean_step_runs_between_split_and_categorize(self) -> None:
         cleaned = self.split_run / "clean"
@@ -55,15 +60,27 @@ class FinishedJobTest(dock_case.JobCase):
             {"stdout": [f"-> {cleaned}"], "files": {str(cleaned / "clip01.mp4"): "v"}},
         )
         self.script("categorize", self.categorized([entry("a.mp4")]))
-        routed = cd_route.Routed(self.work, [], [], clean="video+audio")
-        outcome = self.job(routed)
-        self.assertEqual(outcome.code, 0, outcome.err)
-        calls = self.calls()
-        self.assertEqual([c[0] for c in calls], ["split", "clean", "categorize"])
-        self.assertEqual(
-            calls[1], ["clean", "--clips-dir", str(self.split_run / "clips"), "--audio"]
-        )
-        self.assertIn(str(cleaned), calls[2])
+        for mode, audio_flag in (("video+audio", "--audio"), ("video", "--no-audio")):
+            with self.subTest(mode=mode):
+                if self.log.exists():
+                    self.log.unlink()
+                routed = cd_route.Routed(self.work, [], [], clean=mode)
+                outcome = self.job(routed)
+                self.assertEqual(outcome.code, 0, outcome.err)
+                calls = self.calls()
+                self.assertEqual(
+                    [c[0] for c in calls], ["split", "clean", "categorize"]
+                )
+                self.assertEqual(
+                    calls[1],
+                    [
+                        "clean",
+                        "--clips-dir",
+                        str(self.split_run / "clips"),
+                        audio_flag,
+                    ],
+                )
+                self.assertIn(str(cleaned), calls[2])
 
     def test_clean_failure_or_missing_output_stops_job(self) -> None:
         self.script("split", self.cut())
@@ -128,7 +145,7 @@ class FinishedJobTest(dock_case.JobCase):
             self.calls(),
             [
                 ["split", "--input", str(self.tape), "--work", str(self.work),
-                 "--progress-lines", "--crf=20"],
+                 "--no-clean", "--progress-lines", "--crf=20"],
                 ["categorize", "--clips-dir", str(clips),
                  "--plan", str(self.split_run / "plan.json"),
                  "--splits", str(self.split_run / "splits.csv"),

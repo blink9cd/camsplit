@@ -1,21 +1,11 @@
 """A page app manifest: the one client-specific input the kit reads, loaded and refused.
 
-The kit knows no client. A client ships one JSON manifest naming its app, its two icon
-drawings, its web root, its document kind, and the actions its page may ask for, each a
-command template run without a shell. This module reads it into a frozen `Manifest`, or
-refuses it with a `ManifestError` naming the problem, never a partial manifest; and bakes
-it into the ``page-app.json`` the Swift app reads (`baked_settings`). The Swift app refuses
-the same things on its side; this loader refuses them first, so an install never builds an
-app that would refuse its own settings.
+A client ships one JSON manifest naming its app, icons, web root, document kind, and
+actions (command templates run without a shell). This module validates it into a frozen
+`Manifest` (or raises `ManifestError`) and bakes ``page-app.json`` (`baked_settings`).
+Optional keys live in `pak_manifest_extra` and `pak_manifest_secrets`.
 
-The optional client keys ``root``, ``menu_items``, ``web_extra``, ``settings_menu``, and
-``open_file_extensions`` are read by `pak_manifest_extra`, and ``secrets`` and
-``doctor_action`` by `pak_manifest_secrets`.
-
-Entry point assumptions: imported with this folder on ``sys.path``; reads no environment,
-and touches the file system only to read the manifest and to check that each path it
-names (relative to the manifest's folder) exists inside that folder, or for a
-``web_extra`` source, inside its ``root``.
+Entry point assumptions: imported with this folder on ``sys.path``; reads no environment.
 """
 
 from __future__ import annotations
@@ -34,12 +24,17 @@ from pak_manifest_extra import (
     DEFAULT_ROOT,
     ManifestError,
     MenuItem,
+    QuickActionSpec,
     check_keys,
+    check_menu_title,
     decode_json,
+    describe_file_document,
     json_object,
     nonempty_string,
+    parse_accept_extensions,
     parse_menu_items,
     parse_open_file_extensions,
+    parse_quick_action,
     parse_root,
     parse_settings_menu,
     parse_web_extra,
@@ -63,6 +58,7 @@ __all__ = [
     "Manifest",
     "ManifestError",
     "MenuItem",
+    "QuickActionSpec",
     "SecretSpec",
     "baked_settings",
     "describe",
@@ -97,8 +93,8 @@ BUNDLE_ID_PREFIX: Final = "local.pageappkit."
 DEFAULT_PYTHON_FLOOR: Final = (3, 12)
 #: The lowest major version a stated floor may name.
 _LOWEST_MAJOR: Final = 3
-#: The one document kind the app knows: a project folder.
-DOCUMENT_KINDS: Final = frozenset({"folder"})
+#: The document kinds the app knows: a project folder or an individual file.
+DOCUMENT_KINDS: Final = frozenset({"folder", "file"})
 #: An action's timeout bounds, in seconds, both inclusive.
 MIN_TIMEOUT_S: Final = 1.0
 MAX_TIMEOUT_S: Final = 3600.0
@@ -142,6 +138,8 @@ _OPTIONAL_KEYS: Final = frozenset(
         "open_file_extensions",
         "secrets",
         "doctor_action",
+        "accept_extensions",
+        "quick_action",
     }
 )
 _DOCUMENT_KEYS: Final = frozenset({"kind", "new_title"})
@@ -169,33 +167,22 @@ class Manifest:
     display_name: str
     icon: Path
     small_icon: Path
-    #: The folder the page is served from; it holds ``index.html``.
     web_root: Path
-    #: The web root's top-level entries that ship in the app, ``index.html`` among them.
     web_include: tuple[str, ...]
     document_kind: str
-    #: The title a new, unsaved document shows.
     new_title: str
     actions: Mapping[str, Action]
-    #: The manifest's own folder, which every ``./`` path resolves against.
     folder: Path
-    #: The client's project folder, its real location: it contains ``folder``, and every
-    #: ``web_extra`` source is inside it.
     root: Path
-    #: The lowest interpreter version install accepts, as (major, minor).
     python_floor: tuple[int, int] = DEFAULT_PYTHON_FLOOR
-    #: The File menu items the app adds after Close, in order.
     menu_items: tuple[MenuItem, ...] = ()
-    #: Each extra file's bundle path under ``web/``, mapped to its real source file.
     web_extra: Mapping[str, Path] = MappingProxyType({})
-    #: Whether the app menu includes ``Settings…`` (``Cmd-,``).
     settings_menu: bool = False
-    #: Lowercase extensions the ``open-file`` native action may open.
     open_file_extensions: tuple[str, ...] = ()
-    #: Declared secrets collected via the native secure sheet.
     secrets: tuple[SecretSpec, ...] = ()
-    #: Optional declared action exposed as ``Preflight / Doctor…`` in the app menu.
     doctor_action: str | None = None
+    accept_extensions: tuple[str, ...] = ()
+    quick_action: QuickActionSpec | None = None
 
     @property
     def bundle_id(self) -> str:
@@ -261,6 +248,10 @@ def parse_manifest(document: object, folder: Path) -> Manifest:
         ),
         secrets=parse_secrets(top.get("secrets", [])),
         doctor_action=parse_doctor_action(top.get("doctor_action"), actions),
+        accept_extensions=parse_accept_extensions(
+            top.get("accept_extensions", []), required=document_kind == "file"
+        ),
+        quick_action=parse_quick_action(top.get("quick_action")),
     )
 
 
@@ -343,7 +334,7 @@ def _document(value: object) -> tuple[str, str]:
     kind = nonempty_string(document["kind"], "document.kind")
     if kind not in DOCUMENT_KINDS:
         raise ManifestError(f"document.kind must be one of {sorted(DOCUMENT_KINDS)}")
-    return kind, nonempty_string(document["new_title"], "document.new_title")
+    return kind, check_menu_title(document["new_title"], "document.new_title")
 
 
 def _floor(value: object) -> tuple[int, int]:
@@ -464,6 +455,9 @@ def baked_settings(
         "open_file_extensions": list(m.open_file_extensions),
         "secrets": baked_secrets(m.secrets),
         "doctor_action": m.doctor_action,
+        "document_kind": m.document_kind,
+        "new_title": m.new_title,
+        "accept_extensions": list(m.accept_extensions),
     }
 
 
@@ -489,5 +483,6 @@ def describe(m: Manifest) -> list[str]:
     for name, action in m.actions.items():
         cancel = "cancelable" if action.cancelable else "not cancelable"
         lines.append(f"  {name}: timeout {action.timeout_seconds:g}s, {cancel}")
+    lines.extend(describe_file_document(m.accept_extensions, m.quick_action))
     lines.extend(describe_secrets(m.secrets, m.doctor_action))
     return lines

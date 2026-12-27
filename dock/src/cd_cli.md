@@ -1,25 +1,31 @@
 # cd_cli: the Dock app's job commands
 
 The commands the camsplit Dock app runs for each tape and globally, through `dock.py`
-beside `src/`. `run` splits a tape, optionally cleans its clips, and sorts them by date;
-`show`, `report`, and `review` open what the tape's last finished run made; `doctor` runs
-preflight diagnostics; and `setup-models` downloads and verifies local models. Each takes
-the settings argv the app's Settings window holds, passed through whole.
+beside `src/`. `run` splits a tape, cleans its clips by default (`video+audio`, `video`,
+or `off`), and sorts them by date; `show`, `report`, and `review` open what the tape's
+last finished run made; standalone stage actions (`analyze`, `cut`, `clean`, `categorize`,
+`replan`, `compare`, `compare-audio`, and `keep`) run one stage on a single tape; `doctor`
+runs preflight diagnostics; `setup-models` downloads and verifies local models; and
+`library` opens the browser **Library / Re-date** and **Compile** view for the work
+folder. Each takes the settings argv the app's Settings window holds, passed through
+whole.
 
 ```text
 python dock.py run --item <tape> [settings argv...]
 python dock.py show --item <tape> [settings argv...]
 python dock.py report --item <tape> [settings argv...]
 python dock.py review --item <tape> [settings argv...]
+python dock.py <stage> --item <tape> [settings argv...]
 python dock.py doctor [settings argv...]
 python dock.py setup-models [settings argv...]
+python dock.py library [settings argv...]
 ```
 
 ## Arguments
 
 | Argument | Required | Meaning |
 | --- | --- | --- |
-| `--item` | yes (per-tape commands) | The tape the command is for (`run`, `show`, `report`, `review`; omitted for `doctor` and `setup-models`). |
+| `--item` | yes (per-tape commands) | The tape the command is for (`run`, `show`, `report`, `review`, and standalone stage commands `analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`, `compare-audio`, `keep`; omitted for `doctor`, `setup-models`, and `library`). |
 
 The subcommand and `--item <tape>` (or `--item=<tape>`) come first. Every part after
 them is the settings argv, which the command line never reads as its own options: a
@@ -37,13 +43,14 @@ and `review` read only the work folder.
 
 1. Checks the work folder exists, is a folder, and is writable; otherwise it says
    `work folder: <why>` and runs nothing.
-2. Runs camsplit's split on the tape into the work folder, one progress line per step,
-   with the split settings, relaying every line as it arrives. When split fails, the
-   job fails with split's own reason, and categorize does not run.
-3. When `--dock-clean` is `video` or `video+audio`, runs camsplit's `clean` (with `--audio`
-   for `video+audio`) on the clips folder split named and hands the cleaned clips folder
-   to categorize.
-4. Runs camsplit's categorize on the clips folder (cleaned when `--dock-clean` ran, else
+2. Runs camsplit's split (`--no-clean`, since the dock manages clean itself) on the tape
+   into the work folder, one progress line per step, with the split settings, relaying
+   every line as it arrives. When split fails, the job fails with split's own reason, and
+   clean and categorize do not run.
+3. Unless `--dock-clean off` is set, runs camsplit's `clean` (with `--audio` for the
+   default `video+audio` mode, or `--no-audio` for `video`) on the clips folder split
+   named and hands the cleaned clips folder to categorize.
+4. Runs camsplit's categorize on the clips folder (cleaned unless `--dock-clean off`, else
    split's), with the plan and the
    splits file beside it (the splits file whose rows name that clips folder, so a
    re-cut run folder never pairs the wrong two), relaying its lines the same way. Some
@@ -77,7 +84,7 @@ when closed.
 With no record, or a recorded folder that resolves outside the work folder, each says
 `no finished run of <tape name> in the work folder`.
 
-## What `doctor` and `setup-models` do
+## What `doctor`, `setup-models`, and `library` do
 
 `doctor` checks required Python packages, `ffmpeg`, `ffprobe`, `tesseract`, optional
 `whisper-cli` and Whisper/VAD model files, optional `ollama` and the local caption model,
@@ -88,6 +95,12 @@ and the work folder when set. It prints one status line per check and closes wit
 SHA-256 verification and atomic replacement, and pulls the configured local Ollama
 caption model when Ollama is installed (refusing cloud models). It closes with
 `models: <ready> ready · <failed> failed`, exiting 1 when any model fails.
+
+`library` starts the local loopback review server (`cd_review_server.py`) scoped to the
+configured `--work` folder and opens the browser directly to the **Library / Re-date**
+tab, forwarding the four library backend actions (`load-library`, `preview-recategorize`,
+`apply-recategorize`, and `compile-library`) so categorized runs can be re-dated and
+compiled without picking a single tape. It prints `reviewed 1` when closed.
 
 ## Exit codes
 

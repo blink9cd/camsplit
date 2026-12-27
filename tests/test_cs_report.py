@@ -229,7 +229,7 @@ class WriteReportTests(TempCase):
             ["ffmpeg", "-v", "error", "-ss", "9.500"]
             + ["-format_whitelist", cs_probe.FORMAT_WHITELIST, "-f", "mp4"]
             + ["-i", f"file:{tape}"]
-            + ["-frames:v", "1", "-vf", "scale=240:-1", "-n", f"file:{thumb}"],
+            + ["-frames:v", "1", "-vf", "scale=240:-2", "-n", f"file:{thumb}"],
         )
         self.assertEqual(timeout, cs_report.THUMB_TIMEOUT_S)
         self.assertTrue(thumb.is_file())

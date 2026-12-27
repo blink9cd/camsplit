@@ -202,22 +202,64 @@ class ReviewParityActionsTest(unittest.TestCase):
             clean_dir = run_dir / "clean"
             clean_dir.mkdir()
             (clean_dir / "tape_clip01.mp4").write_bytes(b"cln")
+            (clean_dir / "clean.json").write_text(
+                json.dumps(
+                    {
+                        "schema": 2,
+                        "tool_version": "0.5.1",
+                        "source": "clips-2",
+                        "settings": {},
+                        "clips": [
+                            {
+                                "file": "tape_clip01.mp4",
+                                "status": "OK",
+                                "reason": None,
+                                "idet": None,
+                                "deinterlace": None,
+                                "filter": None,
+                            }
+                        ],
+                        "skipped": [],
+                    }
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
             cat_dir = work / "categorized" / "run-01"
             cat_dir.mkdir(parents=True)
             (cat_dir / "categorize.json").write_text(
                 json.dumps({"clips": []}), encoding="utf-8", newline="\n"
             )
 
-            # Plain cut updates Dock record.
+            # Plain cut (clean_mode=off) updates Dock record without cleaning.
             with mock.patch("cs_cut.cut_tape", return_value=clips_2):
                 reply = csa_actions.dispatch(
                     "cut-plan",
-                    {"run_dir": str(run_dir), "tape": str(tape), "work": str(work)},
+                    {
+                        "run_dir": str(run_dir),
+                        "tape": str(tape),
+                        "work": str(work),
+                        "clean_mode": "off",
+                    },
                 )
             self.assertEqual(reply["exit"], 0)
             latest = cd_record.latest_record(work, tape)
             assert latest is not None
             self.assertEqual(latest["categorize_run"], "tape/run-01/clips-2")
+
+            # Cut with default clean_mode runs video+audio clean.
+            with (
+                mock.patch("cs_cut.cut_tape", return_value=clips_2),
+                mock.patch(
+                    "cs_clean_run.clean_clips", return_value=(clean_dir, object())
+                ) as default_clean_mock,
+            ):
+                reply_default = csa_actions.dispatch(
+                    "cut-plan",
+                    {"run_dir": str(run_dir), "tape": str(tape), "work": str(work)},
+                )
+            self.assertEqual(reply_default["exit"], 0)
+            self.assertTrue(default_clean_mock.call_args.args[1].audio)
 
             # Cut with clean_mode + categorize (valid doc + warning when unreadable).
             fake_out_ok = SimpleNamespace(
@@ -269,16 +311,17 @@ class ReviewParityActionsTest(unittest.TestCase):
             self.assertEqual(reply2["exit"], 0)
             self.assertTrue(reply2["warnings"])
 
-            # clean-clips happy (with and without tape) + error.
+            # clean-clips happy (with and without tape; defaults to video+audio) + error.
             with mock.patch(
                 "cs_clean_run.clean_clips", return_value=(clean_dir, object())
-            ):
+            ) as clean_mock:
                 self.assertEqual(
                     csa_actions.dispatch(
                         "clean-clips", {"run_dir": str(run_dir), "tape": str(tape)}
                     )["exit"],
                     0,
                 )
+                self.assertTrue(clean_mock.call_args.args[1].audio)
                 self.assertEqual(
                     csa_actions.dispatch("clean-clips", {"run_dir": str(run_dir)})[
                         "exit"

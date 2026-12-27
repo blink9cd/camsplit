@@ -8,7 +8,9 @@ import Foundation
 public enum SettingCheck {
   /// What the drainer's reason calls a folder that does not exist, for the live layer.
   public static let missingFolderReason = "is not a folder that exists"
-  /// The longest string a single folder or text setting value may hold, in Unicode scalars.
+  /// What the drainer's reason calls a file that does not exist, for the live layer.
+  public static let missingFileReason = "is not a file that exists"
+  /// The longest string a single folder, file, or text setting value may hold, in Unicode scalars.
   public static let maxValueChars = 4096
   /// The scalars that would make a value more than one line, or cut an argv part.
   /// Scalars, not characters: a CR LF pair is one Swift character, equal to neither.
@@ -28,7 +30,7 @@ public enum SettingCheck {
       return nil
     case .number:
       return numberReason(spec, value)
-    case .choice, .folder, .text:
+    case .choice, .folder, .file, .text:
       guard case .text(let text) = value else { return "must be text" }
       return textReason(spec, text)
     }
@@ -67,6 +69,9 @@ public enum SettingCheck {
     case .folder:
       if let forbidden = forbiddenTextReason(text) { return forbidden }
       return text.unicodeScalars.first == "/" ? nil : "must be a full path"
+    case .file:
+      if let forbidden = forbiddenTextReason(text) { return forbidden }
+      return expandTilde(text).unicodeScalars.first == "/" ? nil : "must be a full path"
     default:
       if let forbidden = forbiddenTextReason(text) { return forbidden }
       guard let pattern = spec.pattern, !fullyMatches(pattern, text) else { return nil }
@@ -74,7 +79,13 @@ public enum SettingCheck {
     }
   }
 
-  /// Why *text* is refused for any text or folder setting, or nil.
+  /// *text* with a leading `~` expanded to the home directory, matching Python's
+  /// `os.path.expanduser`.
+  public static func expandTilde(_ text: String) -> String {
+    (text as NSString).expandingTildeInPath
+  }
+
+  /// Why *text* is refused for any text, folder, or file setting, or nil.
   static func forbiddenTextReason(_ text: String) -> String? {
     if text.unicodeScalars.count > maxValueChars {
       return "must be at most \(maxValueChars) characters"

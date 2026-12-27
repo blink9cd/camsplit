@@ -4,7 +4,9 @@
 powered by `page_app_kit` (`PageAppLive`). It lets you open an analyzed run folder,
 visually inspect before/after thumbnails for every accepted boundary and rejected
 candidate, toggle, delete, or promote boundaries without hand-editing `plan.json`, click
-**Cut** to encode clips, and run in-app **Preflight / Doctor** and **Setup Models**.
+**Cut** to encode clips, manage categorized clips in the **Library / Re-date**
+tab (preview clips, apply date overrides or year shifts, and compile day/month/year MP4
+videos), and run in-app **Preflight / Doctor** and **Setup Models**.
 
 ## Usage
 
@@ -23,7 +25,7 @@ python app.py --mode uninstall-app
 
 ## Actions
 
-The manifest (`camsplit-review.page-app.json`) declares ten actions handled by
+The manifest (`camsplit-review.page-app.json`) declares the actions handled by
 `cs_app/cs_app.py`:
 
 - `load-run`: loads `plan.json` and thumbnails from a run folder.
@@ -39,6 +41,15 @@ The manifest (`camsplit-review.page-app.json`) declares ten actions handled by
 - `compare-clip`: runs `camsplit compare` (video or audio) on a sample slice of the tape.
 - `keep-outputs`: runs `camsplit keep` to move finished clips into the configured keep
   destination folder and optionally retire the work folder.
+- `load-library`: loads a categorized run folder's clips, years, and flag counts for the
+  **Library / Re-date** tab.
+- `preview-recategorize`: previews old-to-new clip paths for staged date overrides and
+  year shifts without modifying disk.
+- `apply-recategorize`: applies staged overrides and year shifts in place with an atomic
+  backup of `categorize.json` and returns the refreshed library summary.
+- `compile-library`: compiles dated clips in the loaded categorized folder into day,
+  month, and/or year MP4 videos with the chosen overlay mode, chapter markers, and
+  optional year filter.
 - `doctor`: runs preflight diagnostics (also wired to `App > Preflight / Doctor…`).
 - `setup-models`: downloads and SHA-256 verifies missing Whisper/VAD models and pulls the
   configured local Ollama caption model.

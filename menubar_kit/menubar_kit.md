@@ -266,6 +266,12 @@ Pure types, tested to 100% region coverage by `swift_gate`:
   filtering for parent-directory file watches so writes to sibling files (`status.json`,
   `tray.json`) never trigger spurious reloads while changes or disappearance of the displayed
   HTML file yield `.reload` or `.becameMissing`.
+- `NotificationsPermissionFile`, `AlertNotice`, and `AlertURL`: pure native-notification
+  handoff types. `NotificationsPermissionFile` names `app-notifications.json` (derived in a
+  state directory or beside a state file) and encodes `{"allowed": <bool>}\n`. `AlertNotice`
+  names `alert-notice.json` and parses JSON payloads up to `maxBytes` (16 KiB) with non-empty
+  `id`, `title`, and `message`. `AlertURL` strictly matches `<scheme>://alert` (or with a
+  trailing slash) case-insensitively with no user, port, query, fragment, or extra path.
 
 ### MenubarKitViews
 
@@ -329,13 +335,17 @@ only draw (`[tool.swift_gate] exclude`):
   chevron. It calls the `closeMenu` environment value before it acts unless `closes` is
   false. An optional `shortcut` key is a Command-key equivalent, its label (`⌘Q`) shown last
   on the row and turning white under the highlight as the row's other trailing text does.
-- `OpensPage(path:content:)`: the click wrapper for a row that opens a page or a log. It
-  closes the menu and opens `path` through `MenuActions.open`; with no path it is inert (the
-  content alone, no button, no highlight).
+- `OpensPage(path:content:)` / `OpensPage(onOpen:content:)`: the click wrapper for a row that opens
+  a page, a log, or an interactive window. It closes the menu and opens `path` through
+  `MenuActions.open` (or runs `onOpen`); with neither it is inert (the content alone, no button,
+  no highlight). `ProblemRow` accepts either `path:` or `onOpen:`.
 - `MoreOnPage(count:path:)`: the `N more on the page` `NoteLine`, inside `OpensPage`.
-- `CappedRows(_:alwaysFolded:id:noun:light:quiet:content:)`: a section's rows, as many as the screen
-  has room for and the rest folded ("Fitting the screen" below). Use it for every list that can
-  grow.
+- `CappedRows(_:alwaysFolded:id:noun:light:quiet:content:)`: a section's rows in a compact
+  scrollable box capped at `MenuFit.sectionScrollHeight` (worst live rows ranked first when
+  `light` is given), with any explicit `alwaysFolded` rows kept behind a `FoldDisclosure`.
+- `ScrollableRows(_:id:maxHeight:content:)`: all of a section's rows in a bounded vertical
+  `ScrollView` rather than behind a `"N more"` fold, sizing to its rows until `maxHeight`
+  (defaulting to `MenuFit.sectionScrollHeight`) and scrolling past it.
 - `FoldDisclosure(count:noun:content:)`: a disclosure `MenuItem` titled `N more` (or with
   the tray's noun) that shows its rows under it while expanded, scrolling past
   `MenuFit.foldHeight`. `CappedRows` draws it.
@@ -399,6 +409,15 @@ only draw (`[tool.swift_gate] exclude`):
   may fire up to `toleranceShare` (a tenth) of its period late, so the system can batch
   wakeups; a one-shot timer fires with no slack, since it times something a person waits
   on. `tolerance(forInterval:repeats:)` is that rule, checked by the smoke target.
+- `AlertNoticeReader`, `NotificationsPermissionWriter`, and `MenubarNotifier`: native macOS
+  notification delivery over `UNUserNotificationCenter`. `AlertNoticeReader` reads a regular,
+  user-owned `alert-notice.json` with `O_RDONLY | O_NOFOLLOW` under a byte cap;
+  `NotificationsPermissionWriter` writes `app-notifications.json` atomically with mode `0600`
+  (creating a missing parent directory `0700`). `MenubarNotifier(bundleID:)` requests
+  `[.alert, .sound]` authorization on `start()`, syncs `app-notifications.json`, deduplicates
+  and posts notices via `postLatestNotice()` (firing `onPosted` after delivery for one-shot
+  notifier apps), presents banners while active, and routes clicks to `onOpen`. Skips
+  `UNUserNotificationCenter.current()` when running outside an app bundle.
 - `menuBarWindow(width:)`, and `menuBarWindow()` at `MenuStack.width`: sets `closeMenu` to
   close the menu's own window, fits that window to the content's height, keeping its top
   edge, and scrolls a menu taller than its screen.

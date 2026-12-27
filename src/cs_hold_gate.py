@@ -25,12 +25,15 @@ from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 from typing import Protocol
 
+from cs_snap import SNAPPED_REASON
 from cs_types import Boundary, FrameScores, Rejected
 
 #: Window padding on either side of a boundary for peak score and hold lookup, in seconds.
 WINDOW_PAD_S = 0.5
 #: Outer window for counting neighboring high-score burst frames, in seconds.
 BURST_WINDOW_S = 5.0
+#: Maximum unsnapped date transition interval width evaluated with `_min_hold`, in seconds.
+MAX_DATE_SPAN_S = 15.0
 #: Content score threshold defining a high-score burst neighbor frame.
 HIGH_SCORE_THRESHOLD = 30.0
 #: Rejection reasons recorded in `Decision.rejected`.
@@ -211,10 +214,34 @@ def _hold_at(frames: FrameScores, t: float, lo: int, hi: int) -> float:
     return min(candidates)[1] if candidates else math.nan
 
 
+def _min_hold(frames: FrameScores, lo: int, hi: int) -> float:
+    """Minimum finite picture hold in `[lo, hi)`, or NaN when none is finite."""
+    assert frames.hold is not None  # callers check frames.hold is not None
+    hold = frames.hold
+    values = [hold[k] for k in range(lo, hi) if math.isfinite(hold[k])]
+    return min(values) if values else math.nan
+
+
 def filter_held_dates(
-    dates: Sequence[Boundary], frames: FrameScores | None, cfg: DateHoldConfig
+    dates: Sequence[Boundary],
+    frames: FrameScores | None,
+    cfg: DateHoldConfig,
+    spans: Sequence[tuple[float, float]] | None = None,
 ) -> tuple[list[Boundary], list[Rejected]]:
-    """Reject `date`-only boundaries whose picture hold at the boundary stays over `date_hold_max`."""
+    """Reject `date`-only boundaries whose picture hold stays over `date_hold_max`.
+
+    When `spans` is supplied (one `(a.t, b.t)` reading transition interval per date
+    boundary), an unsnapped boundary whose transition interval is at most
+    `MAX_DATE_SPAN_S` wide is judged by the minimum finite hold across the interval
+    covering both the transition span and `bnd +/- WINDOW_PAD_S`, so an unsnapped
+    midpoint inside a continuous shot does not mask a real cut elsewhere in a tight
+    transition bracket. Snapped boundaries and wide OCR-dropout intervals are judged at
+    `bnd +/- WINDOW_PAD_S`.
+    """
+    if spans is not None and len(spans) != len(dates):
+        raise ValueError(
+            f"spans length ({len(spans)}) must match dates length ({len(dates)})"
+        )
     disabled = (
         frames is None or frames.hold is None or not (0.0 < cfg.date_hold_max < 1.0)
     )
@@ -223,10 +250,22 @@ def filter_held_dates(
     assert frames is not None  # narrowed by disabled check above
     kept: list[Boundary] = []
     rejected: list[Rejected] = []
-    for bnd in dates:
-        lo = bisect_left(frames.seconds, bnd.start - WINDOW_PAD_S)
-        hi = bisect_right(frames.seconds, bnd.end + WINDOW_PAD_S)
-        hold_val = _hold_at(frames, bnd.start, lo, hi)
+    for idx, bnd in enumerate(dates):
+        use_span = (
+            spans is not None
+            and SNAPPED_REASON not in bnd.reason
+            and spans[idx][1] - spans[idx][0] <= MAX_DATE_SPAN_S
+        )
+        if use_span:
+            assert spans is not None  # narrowed by use_span above
+            span_lo, span_hi = spans[idx]
+            lo = bisect_left(frames.seconds, min(span_lo, bnd.start) - WINDOW_PAD_S)
+            hi = bisect_right(frames.seconds, max(span_hi, bnd.end) + WINDOW_PAD_S)
+            hold_val = _min_hold(frames, lo, hi)
+        else:
+            lo = bisect_left(frames.seconds, bnd.start - WINDOW_PAD_S)
+            hi = bisect_right(frames.seconds, bnd.end + WINDOW_PAD_S)
+            hold_val = _hold_at(frames, bnd.start, lo, hi)
         if hold_val > cfg.date_hold_max:
             rejected.append(Rejected(bnd.start, f"{bnd.reason}, {REASON_DATE_HELD}"))
         else:

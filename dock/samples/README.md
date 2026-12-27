@@ -24,8 +24,9 @@ Run the job on the tape, with the work folder and two settings, as the app passe
   --work "$AREA/work" --no-transcript --no-scene
 ```
 
-It prints split's progress lines and its `OK` line, then one line per clip from
-categorize and its total, and ends with the job's own two lines, exiting 0:
+It prints split's progress lines and its `OK` line, runs `clean` (video and audio by
+default; pass `--dock-clean off` to skip), then prints one line per clip from categorize
+and its total, and ends with the job's own two lines, exiting 0:
 
 ```text
 clips 4 · dated <d> · look <k>
@@ -94,7 +95,12 @@ HOME="$DOCK_HOME" "$PY" dock/dock.py --mode enqueue-and-drain \
 HOME="$DOCK_HOME" "$PY" dock/dock.py --mode status --format json
 ```
 
-The drain queues one job for each tape directly inside the folder and exits 0. The status
+The drain queues one job for each tape inside the folder (recursively at any depth,
+skipping hidden entries, symlinks, and camsplit output folders) and exits 0. Standalone
+stage actions (`analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`,
+`compare-audio`, `keep`) and the global `library` action (which opens the browser
+**Library / Re-date** and **Compile** UI for `--work`) run through the same `dock.py`
+entry point. The status
 document's `history` holds one row for the tape, shaped like this:
 
 ```text

@@ -29,7 +29,7 @@ import csa_record
 from cs_errors import CamsplitError
 
 #: Tool version recorded by stage outputs created from Review.
-TOOL_VERSION = "0.5.1"
+TOOL_VERSION = "0.6.0"
 
 type CheckKeys = Callable[[Mapping[str, object], frozenset[str]], None]
 type RequirePath = Callable[[Mapping[str, object], str], Path]
@@ -47,7 +47,17 @@ _CATEGORIZE_KEYS: Final = frozenset({
 })  # fmt: skip
 _REPLAN_KEYS: Final = frozenset({"run_dir", "work", "min_clip"})
 _COMPARE_KEYS: Final = frozenset({"run_dir", "tape", "work", "audio"})
-_KEEP_KEYS: Final = frozenset({"run_dir", "work", "dest", "retire"})
+_KEEP_KEYS: Final = frozenset({"run_dir", "tape", "work", "dest", "retire"})
+
+
+def _opt_bool(body: Mapping[str, object], key: str, default: bool) -> bool:
+    """Read an optional strict boolean from *body*; raise ValueError on non-bools."""
+    if key not in body or body[key] is None:
+        return default
+    value = body[key]
+    if not isinstance(value, bool):
+        raise ValueError(f"{key} must be a boolean")
+    return value
 
 
 @dataclass(frozen=True)
@@ -143,7 +153,7 @@ def _make_categorize_settings(
     lang = body.get("language", base.language)
     tx = body.get("transcript", base.transcript)
     sc = body.get("scene", base.scene)
-    link = bool(body.get("link", False))
+    link = _opt_bool(body, "link", False)
     conf = body.get("min_confidence", base.min_confidence)
     if not isinstance(c_raw, str) or not isinstance(lang, str):
         raise ValueError("caption_model and language must be strings")
@@ -183,7 +193,7 @@ def handle_clean_clips(
     run_dir = require_path(body, "run_dir")
     tape = optional_path(body, "tape")
     work = _find_work_root(run_dir, optional_path(body, "work"))
-    mode = body.get("clean_mode", "video")
+    mode = body.get("clean_mode", "video+audio")
     if mode not in ("video", "video+audio"):
         return error_reply(2, "clean_mode must be video or video+audio")
     clips_dir = cd_stages._latest_clips_in_run(run_dir)
@@ -223,8 +233,8 @@ def handle_categorize_clips(
     clips_dir = cd_stages._latest_clips_in_run(run_dir)
     if clips_dir is None:
         return error_reply(2, f"no clips folder in {run_dir}")
-    sort_dir = cd_stages.cd_clean_step.latest_clean_for_clips(clips_dir) or clips_dir
     try:
+        sort_dir = cd_stages.cd_clean_step.resolve_sort_dir(clips_dir, cd_job.JobFailed)
         splits_path = cd_job.splits_for(clips_dir)
         settings = _make_categorize_settings(body, optional_path=optional_path)
         req = cs_categorize.Request(
@@ -233,7 +243,7 @@ def handle_categorize_clips(
             splits=splits_path,
             work=work,
             settings=settings,
-            resume=bool(body.get("resume", False)),
+            resume=_opt_bool(body, "resume", False),
         )
         outcome = cs_categorize.categorize(req, tool_version=TOOL_VERSION)
     except (CamsplitError, ValueError, cd_job.JobFailed) as exc:
@@ -312,7 +322,10 @@ def handle_compare_clip(
     run_dir = require_path(body, "run_dir")
     tape = optional_path(body, "tape")
     work = _find_work_root(run_dir, optional_path(body, "work"))
-    audio = bool(body.get("audio", False))
+    try:
+        audio = _opt_bool(body, "audio", False)
+    except ValueError as exc:
+        return error_reply(2, str(exc))
     target: Path | None = None
     clips_dir = cd_stages._latest_clips_in_run(run_dir)
     if clips_dir is not None:
@@ -363,13 +376,21 @@ def handle_keep_outputs(
     """Copy run outputs from *work* to *dest* and optionally write `.scratch-done`."""
     check_keys(body, _KEEP_KEYS)
     run_dir = require_path(body, "run_dir")
+    tape = optional_path(body, "tape")
     dest = require_path(body, "dest")
     work = _find_work_root(run_dir, optional_path(body, "work"))
     if work is None:
         return error_reply(2, "work folder is required for keep")
-    retire = bool(body.get("retire", True))
     try:
-        outcome = cs_keep.keep(work, [run_dir], dest, retire=retire)
+        retire = _opt_bool(body, "retire", True)
+    except ValueError as exc:
+        return error_reply(2, str(exc))
+    sources: list[Path] = [run_dir]
+    cat_dir = csa_record.latest_categorize_run(work, run_dir, tape)
+    if cat_dir is not None and cat_dir.resolve() != run_dir.resolve():
+        sources.append(cat_dir)
+    try:
+        outcome = cs_keep.keep(work, sources, dest, retire=retire)
     except CamsplitError as exc:
         return error_reply(1, str(exc))
     buf = io.StringIO()
@@ -400,9 +421,9 @@ def post_cut_pipeline(
     """Optionally clean, categorize, and update Dock's record incrementally after cutting."""
     warnings: list[str] = []
     work = _find_work_root(run_dir, optional_path(body, "work"))
-    clean_mode = body.get("clean_mode", "off")
+    clean_mode = body.get("clean_mode", "video+audio")
     do_clean = clean_mode in ("video", "video+audio")
-    do_cat = bool(body.get("categorize", False))
+    do_cat = _opt_bool(body, "categorize", False)
     sort_dir = clips_dir
     if do_clean or do_cat:
         maybe_update_dock_record(
@@ -430,7 +451,7 @@ def post_cut_pipeline(
                 splits=splits_path,
                 work=work,
                 settings=cat_settings,
-                resume=bool(body.get("resume", False)),
+                resume=_opt_bool(body, "resume", False),
             )
             outcome = cs_categorize.categorize(req, tool_version=TOOL_VERSION)
         except (CamsplitError, ValueError, cd_job.JobFailed) as exc:

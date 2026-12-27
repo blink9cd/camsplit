@@ -106,7 +106,7 @@ class DockReviewHardeningTest(dock_case.JobCase):
             )
         return code, out.getvalue(), err.getvalue()
 
-    def test_stale_clean_dir_falls_back_to_latest_clips(self) -> None:
+    def test_stale_clean_dir_refuses_silent_fallback(self) -> None:
         clips_1 = self.split_run / "clips"
         clips_1.mkdir(parents=True)
         (clips_1 / "a_clip01.mp4").write_bytes(b"v1")
@@ -120,7 +120,7 @@ class DockReviewHardeningTest(dock_case.JobCase):
             encoding="utf-8",
             newline="\n",
         )
-        # Stale clean/ belongs to `clips`, not `clips-2`.
+        # Stale clean/ belongs to `clips`, not `clips-2`: fail loudly instead of falling back.
         _write_clean_record(self.split_run / "clean", "clips", [("a_clip01.mp4", "OK")])
         self.assertIsNone(cd_clean_step.latest_clean_for_clips(clips_2))
 
@@ -128,9 +128,8 @@ class DockReviewHardeningTest(dock_case.JobCase):
         code, _out, err = self._run_stage(
             "categorize", cd_route.Routed(self.work, [], [])
         )
-        self.assertEqual(code, 0, err)
-        argv = self.calls()[-1]
-        self.assertEqual(argv[argv.index("--clips-dir") + 1], str(clips_2))
+        self.assertEqual(code, cd_stages.FAILED)
+        self.assertIn("re-run Clean", err)
 
         # Matching clean-2 with wrong schema or FAIL row is also rejected.
         _write_clean_record(

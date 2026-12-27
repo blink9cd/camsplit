@@ -18,6 +18,7 @@ import cd_setup_models
 import cs_cut
 import cs_report
 import cs_review
+import csa_library
 import csa_stages
 from cs_errors import CamsplitError, UsageError
 
@@ -406,6 +407,55 @@ def _keep_outputs(body: Mapping[str, object]) -> dict[str, object]:
     )
 
 
+def _load_library(body: Mapping[str, object]) -> dict[str, object]:
+    """Load a categorized run folder's clips for the Library / Re-date tab."""
+    return csa_library.handle_load_library(
+        body,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+    )
+
+
+def _preview_recategorize(body: Mapping[str, object]) -> dict[str, object]:
+    """Preview old -> new paths for overrides/shifts without modifying disk."""
+    return csa_library.handle_recategorize(
+        body,
+        dry_run=True,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+        bad_request=BadRequest,
+    )
+
+
+def _apply_recategorize(body: Mapping[str, object]) -> dict[str, object]:
+    """Apply overrides/shifts in place with backup and return updated library."""
+    return csa_library.handle_recategorize(
+        body,
+        dry_run=False,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+        bad_request=BadRequest,
+    )
+
+
+def _compile_library(body: Mapping[str, object]) -> dict[str, object]:
+    """Compile dated clips in a categorized folder into day/month/year MP4s."""
+    return csa_library.handle_compile_library(
+        body,
+        check_keys=_check_keys,
+        require_path=_require_path,
+        ok_reply=_ok_reply,
+        error_reply=error_reply,
+        bad_request=BadRequest,
+    )
+
+
 #: Declared backend actions, matching camsplit-review.page-app.json.
 ACTIONS: Final[Mapping[str, ActionHandler]] = {
     "load-run": _load_run,
@@ -416,6 +466,10 @@ ACTIONS: Final[Mapping[str, ActionHandler]] = {
     "replan-run": _replan_run,
     "compare-clip": _compare_clip,
     "keep-outputs": _keep_outputs,
+    "load-library": _load_library,
+    "preview-recategorize": _preview_recategorize,
+    "apply-recategorize": _apply_recategorize,
+    "compile-library": _compile_library,
     "doctor": _doctor,
     "setup-models": _setup_models,
 }

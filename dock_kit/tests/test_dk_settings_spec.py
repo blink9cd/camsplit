@@ -23,6 +23,7 @@ from _dk_settings_fixtures import (  # noqa: E402
     ALL,
     CHOICE,
     COMMAND,
+    FILE,
     FOLDER,
     NUMBER,
     SWITCH,
@@ -78,6 +79,11 @@ class AcceptTests(ManifestCase):
         (spec,) = self.load(settings_document(FOLDER)).settings
         self.assertEqual((spec.kind, spec.required), ("folder", True))
         self.assertEqual(spec.args, (("option", ("--work",)),))
+
+    def test_a_file(self) -> None:
+        (spec,) = self.load(settings_document(FILE)).settings
+        self.assertEqual((spec.kind, spec.required), ("file", False))
+        self.assertEqual(spec.args, (("option", ("--cookies",)),))
 
     def test_a_text(self) -> None:
         (spec,) = self.load(settings_document(TEXT)).settings
@@ -157,7 +163,7 @@ class RefusalTests(ManifestCase):
             with self.subTest(kind=kind):
                 self.assert_refused(
                     settings_document(changed(SWITCH, kind=kind)),
-                    "settings[0].kind must be one of choice, folder, number, switch, text",
+                    "settings[0].kind must be one of choice, file, folder, number, switch, text",
                 )
 
     def test_a_key_of_another_kind(self) -> None:
@@ -222,23 +228,16 @@ class RefusalTests(ManifestCase):
 
     def test_args_shape_by_kind(self) -> None:
         cases = (
-            (
-                changed(SWITCH, args={"option": "--link"}),
-                "switch",
-                '{"flag": "--name"}',
-            ),
-            (
-                changed(SWITCH, args={"flag": ["--link"]}),
-                "switch",
-                '{"flag": "--name"}',
-            ),
-            (changed(SWITCH, args="--link"), "switch", '{"flag": "--name"}'),
-            (changed(NUMBER, args={"flag": "--crf"}), "number", '{"option": "--name"}'),
+            (changed(SWITCH, args={"option": "--link"}), "switch", _FLAG_SHAPE),
+            (changed(SWITCH, args={"flag": ["--link"]}), "switch", _FLAG_SHAPE),
+            (changed(SWITCH, args="--link"), "switch", _FLAG_SHAPE),
+            (changed(NUMBER, args={"flag": "--crf"}), "number", _OPT_SHAPE),
             (
                 changed(FOLDER, args={"option": "--a", "flag": "--b"}),
                 "folder",
-                '{"option": "--name"}',
+                _OPT_SHAPE,
             ),
+            (changed(FILE, args={"flag": "--cookies"}), "file", _OPT_SHAPE),
             (changed(CHOICE, args={"option": "--a"}), "choice", _MAP_SHAPE),
             (changed(CHOICE, args={"map": []}), "choice", _MAP_SHAPE),
             (
@@ -349,7 +348,9 @@ class RefusalTests(ManifestCase):
         )
 
 
-#: The `args` shape a choice setting's refusal names.
+#: The `args` shapes each setting kind's refusal names.
+_FLAG_SHAPE = '{"flag": "--name"}'
+_OPT_SHAPE = '{"option": "--name"}'
 _MAP_SHAPE = '{"map": {"<choice>": [<0 to 4 parts>]}}'
 
 
@@ -483,7 +484,9 @@ class ParseSettingsFuzzTests(unittest.TestCase):
         keys = [spec.key for spec in specs]
         self.assertEqual(len(keys), len(set(keys)))
         for spec in specs:
-            self.assertIn(spec.kind, ("switch", "choice", "number", "folder", "text"))
+            self.assertIn(
+                spec.kind, ("switch", "choice", "number", "folder", "file", "text")
+            )
             if spec.minimum is not None and spec.maximum is not None:
                 self.assertLessEqual(spec.minimum, spec.maximum)
 

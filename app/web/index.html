@@ -13,6 +13,8 @@
         <p id="run-summary" class="dim">Open an analyzed run folder to review cut boundaries.</p>
       </div>
       <div class="toolbar">
+        <button id="tab-cut-review" type="button" class="active-edit">Cut Review</button>
+        <button id="tab-library" type="button">Library / Re-date</button>
         <button id="btn-open-run" type="button">Open Run Folder…</button>
         <button id="btn-doctor" type="button">Preflight / Doctor</button>
         <button id="btn-setup-models" type="button">Setup Models</button>
@@ -26,6 +28,8 @@
         <span id="status-banner-text"></span>
         <button id="btn-banner-dismiss" type="button" aria-label="Dismiss status">Dismiss</button>
       </div>
+
+      <div id="cut-review-view" class="view-stack">
 
       <details id="paths-section" class="card">
         <summary><strong>Paths &amp; Models</strong></summary>
@@ -127,9 +131,9 @@
           <label>
             Clean clips
             <select id="clean-mode-select">
-              <option value="off" selected>off</option>
+              <option value="video+audio" selected>video+audio</option>
               <option value="video">video</option>
-              <option value="video+audio">video+audio</option>
+              <option value="off">off</option>
             </select>
           </label>
           <label class="checkbox-label">
@@ -188,6 +192,151 @@
       <section id="dropped-section" class="card hidden" aria-labelledby="dropped-heading">
         <h2 id="dropped-heading">Dropped Spans</h2>
         <div id="dropped-list" class="review-grid"></div>
+      </section>
+      </div>
+
+      <section id="library-view" class="view-stack hidden" aria-labelledby="library-heading">
+        <div class="card">
+          <div class="card-head">
+            <h2 id="library-heading">Library / Re-date</h2>
+            <span id="lib-staged-count" class="dim">0 override(s), 0 shift(s) staged</span>
+          </div>
+          <div class="library-controls">
+            <label>
+              Categorized run folder
+              <span class="path-pick">
+                <input id="lib-dir-input" type="text" placeholder="/path/to/categorized/run-01" />
+                <button id="btn-lib-choose" type="button">Choose…</button>
+                <button id="btn-lib-load" type="button" class="primary">Load</button>
+              </span>
+            </label>
+            <label>
+              Year
+              <select id="lib-filter-year">
+                <option value="all">All years</option>
+                <option value="undated">Undated</option>
+              </select>
+            </label>
+            <label>
+              Flag
+              <select id="lib-filter-flag">
+                <option value="all">All flags</option>
+                <option value="reset-clock">reset-clock</option>
+                <option value="low-confidence">low-confidence</option>
+                <option value="out-of-order">out-of-order</option>
+                <option value="no-stamp">no-stamp</option>
+                <option value="implausible">implausible</option>
+              </select>
+            </label>
+            <label>
+              Search
+              <input id="lib-filter-search" type="text" placeholder="Filter by tag, summary, filename…" />
+            </label>
+          </div>
+        </div>
+
+        <div class="library-split">
+          <div class="card table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th><input id="lib-select-all" type="checkbox" aria-label="Select all visible clips" /></th>
+                  <th>Tag</th>
+                  <th>Date</th>
+                  <th>Time</th>
+                  <th>Flags</th>
+                  <th>Summary</th>
+                </tr>
+              </thead>
+              <tbody id="lib-clips-tbody"></tbody>
+            </table>
+          </div>
+
+          <div class="card library-editor">
+            <h3>Clip Preview &amp; Re-date</h3>
+            <video id="lib-video" class="lib-video" controls></video>
+            <div id="lib-native-preview" class="lib-native-preview hidden">
+              <p class="dim">Inline video preview is available in browser review mode. Reveal the clip in Finder to play it.</p>
+              <button id="btn-lib-reveal-clip" type="button" disabled>Reveal Clip</button>
+            </div>
+            <pre id="lib-detail-summary" class="lib-summary">Click a clip row to preview.</pre>
+            <div class="library-edit-row">
+              <label>
+                Date (YYYY-MM-DD)
+                <input id="lib-edit-day" type="text" placeholder="1994-11-09" />
+              </label>
+              <label>
+                Time (HH:MM)
+                <input id="lib-edit-time" type="text" placeholder="14:20" />
+              </label>
+              <label class="checkbox-label">
+                <input id="lib-edit-undated" type="checkbox" />
+                Mark Undated
+              </label>
+              <button id="btn-lib-stage-date" type="button">Stage Date</button>
+            </div>
+            <div class="library-edit-row">
+              <label>
+                Year shift (±N)
+                <input id="lib-shift-years" type="number" value="0" />
+              </label>
+              <button id="btn-lib-stage-shift" type="button">Stage Year Shift</button>
+              <button id="btn-lib-clear-staged" type="button">Clear Staged</button>
+            </div>
+            <div class="card-actions">
+              <button id="btn-lib-preview" type="button" disabled>Preview Changes</button>
+              <button id="btn-lib-apply" type="button" class="primary" disabled>Apply Re-date</button>
+            </div>
+            <ul id="lib-preview-list" class="lib-preview-list"></ul>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Compile Videos</h3>
+            <div class="card-actions">
+              <button id="btn-lib-compile-cancel" type="button" class="danger hidden">Cancel Compile</button>
+              <button id="btn-lib-compile" type="button" class="primary" disabled>Compile</button>
+            </div>
+          </div>
+          <div class="compile-controls">
+            <fieldset class="compile-groups">
+              <legend>Group by</legend>
+              <label class="checkbox-label">
+                <input id="lib-compile-day" type="checkbox" checked />
+                Day
+              </label>
+              <label class="checkbox-label">
+                <input id="lib-compile-month" type="checkbox" />
+                Month
+              </label>
+              <label class="checkbox-label">
+                <input id="lib-compile-year" type="checkbox" checked />
+                Year
+              </label>
+            </fieldset>
+            <label>
+              Date overlay
+              <select id="lib-compile-overlay">
+                <option value="date-card" selected>Date cards (2 s)</option>
+                <option value="corner-date">Corner date</option>
+                <option value="none">None (straight cuts)</option>
+              </select>
+            </label>
+            <label class="checkbox-label">
+              <input id="lib-compile-chapters" type="checkbox" checked />
+              Chapters
+            </label>
+            <label>
+              Year filter
+              <select id="lib-compile-year-filter">
+                <option value="">All years</option>
+              </select>
+            </label>
+          </div>
+          <p id="lib-compile-status" class="dim"></p>
+          <ul id="lib-compile-errors" class="lib-preview-list"></ul>
+        </div>
       </section>
     </main>
 

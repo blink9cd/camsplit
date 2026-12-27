@@ -46,6 +46,13 @@ FOLDER: dict[str, Any] = {
     "required": True,
     "args": {"option": "--work"},
 }
+FILE: dict[str, Any] = {
+    "key": "cookies",
+    "label": "Cookies file",
+    "group": "Output",
+    "kind": "file",
+    "args": {"option": "--cookies"},
+}
 TEXT: dict[str, Any] = {
     "key": "prefix",
     "label": "Clip prefix",

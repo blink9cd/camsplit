@@ -13,15 +13,18 @@ import json
 import os
 import re
 import stat
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Final, Literal, cast
 
 import cs_area
+import cs_categorize_names
+import cs_categorize_overrides
 import cs_categorize_record
 import cs_clip_txt
 import cs_plan
+from cs_categorize_overrides import DateOverride
 from cs_categorize_record import ClipRecord, Settings
 from cs_categorize_types import (
     ClipSource,
@@ -106,9 +109,18 @@ def reuse_clip(
     except InputError:
         return None
     rewritten = cs_clip_txt.rewrite_header(prior_txt, source, vote, placement)
-    if rewritten is None:
+    parsed = cs_clip_txt.parse_descriptions(prior_txt)
+    if rewritten is None or parsed is None:
         return None
-    return (reused.title, reused.scene, reused.transcript, rewritten)
+    title_lines, scene_text, speech_text = parsed
+    title = TitleRead(title_lines, reused.title.status, reused.title.detail)
+    scene = Scene(
+        scene_text, reused.scene.status, reused.scene.detail, reused.scene.model
+    )
+    transcript = Transcript(
+        speech_text, reused.transcript.status, reused.transcript.detail
+    )
+    return (title, scene, transcript, rewritten)
 
 
 def _settings_match(recorded: object, expected: Mapping[str, object]) -> bool:
@@ -393,6 +405,31 @@ def _rows_from_jsonl(path: Path, expected: Mapping[str, object]) -> list[object]
         except (ValueError, RecursionError):
             continue
     return rows
+
+
+def load_prior_overrides(
+    categorized_dir: Path, *, clip_names: Collection[str] | None = None
+) -> dict[str, DateOverride]:
+    """Load `notes/overrides.json` from prior runs, scoped to *clip_names* when given."""
+    if categorized_dir.is_symlink() or not categorized_dir.is_dir():
+        return {}
+    if clip_names is not None and not clip_names:
+        return {}
+    found: dict[str, DateOverride] = {}
+    for run_dir in _run_dirs(categorized_dir):
+        notes_dir = run_dir / cs_categorize_names.NOTES_DIR
+        if notes_dir.is_symlink() or not notes_dir.is_dir():
+            continue
+        ov_path = notes_dir / "overrides.json"
+        if ov_path.is_symlink() or not ov_path.is_file():
+            continue
+        loaded = cs_categorize_overrides.load_overrides(ov_path)
+        if clip_names is None:
+            return loaded
+        for name, entry in loaded.items():
+            if name in clip_names:
+                found.setdefault(name, entry)
+    return found
 
 
 def load_reusable(

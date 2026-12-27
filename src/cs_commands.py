@@ -15,12 +15,14 @@ import functools
 import re
 import sys
 import textwrap
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, TypedDict
 
 import cs_analyze
 import cs_area
+import cs_clean
+import cs_clean_run
 import cs_clip_txt
 import cs_cut
 import cs_discover
@@ -34,6 +36,21 @@ import cs_replan
 import cs_resume
 import cs_synth
 import cs_synth_write
+from cs_command_help import (
+    ANALYZE_EPILOG as ANALYZE_EPILOG,
+    COMMAND_TEXT as COMMAND_TEXT,
+    CUT_EPILOG as CUT_EPILOG,
+    EPILOG as EPILOG,
+    EVALUATE_EPILOG as EVALUATE_EPILOG,
+    HEIGHT_HELP as HEIGHT_HELP,
+    RECIPE_HELP as RECIPE_HELP,
+    REPLAN_EPILOG as REPLAN_EPILOG,
+    SEED_HELP as SEED_HELP,
+    SPLIT_EPILOG as SPLIT_EPILOG,
+    SYNTH_EPILOG as SYNTH_EPILOG,
+    WIDTH_HELP as WIDTH_HELP,
+    CommandText as CommandText,
+)
 from cs_decide import DecideConfig
 from cs_errors import CamsplitError
 from cs_junk import JunkConfig
@@ -106,125 +123,6 @@ ENCODE_DEST = ""
 ANALYZE_TOOLS = ("ffmpeg", "ffprobe", "tesseract")
 CUT_TOOLS = ("ffmpeg", "ffprobe")
 EVALUATE_TOOLS = ("ffmpeg", "ffprobe")
-
-#: The help epilog: what must be in place before any command runs.
-EPILOG = (
-    "Run `%(prog)s COMMAND --help` for a command's own options. Prerequisites: the "
-    "Python release that requires-python names and the pinned [project].dependencies, "
-    "both in the pyproject.toml beside this file, and ffmpeg, ffprobe, and tesseract on PATH."
-)
-#: The synth help epilog: the one program synth runs.
-SYNTH_EPILOG = (
-    "Prerequisites: ffmpeg on PATH, built with libx264 and the aac encoder; synth "
-    "exits 2 naming it when it is missing."
-)
-#: synth's option help, beside the seed type below; each names its option's limit.
-RECIPE_HELP = (
-    "a JSON list of segments, each {kind, seconds, epoch, pattern}, at most "
-    f"{cs_recipe.MAX_RECIPE_S} s in all; omitted, the built-in demo recipe"
-)
-WIDTH_HELP = f"frame width, even, at most {cs_synth_write.MAX_SIDE_PX}"
-HEIGHT_HELP = f"frame height, even, at most {cs_synth_write.MAX_SIDE_PX}"
-SEED_HELP = "seed for snow and noise, a whole number of 0 or more"
-#: The analyze help epilog: the programs it runs and where it writes.
-ANALYZE_EPILOG = (
-    "Prerequisites: ffmpeg, ffprobe, and tesseract on PATH; analyze exits 2 naming a "
-    "missing one before any tape is read. Each tape's results go to a new "
-    "WORK/<slug>/run-NN folder: signals.json (for replan), plan.json, and report.html "
-    "with its thumbs."
-)
-#: The replan help epilog: what it reads, and where it writes.
-REPLAN_EPILOG = (
-    "Prerequisites: none beyond Python; replan reads only the signals.json an analyze "
-    "run wrote, never the tape. The plan goes to a new WORK/<slug>/run-NN folder, with "
-    "no report.html: the report's thumbnails need the tape."
-)
-#: The cut help epilog: the programs it runs and where it writes.
-CUT_EPILOG = (
-    "Prerequisites: ffmpeg, built with libx264 and the aac encoder, and ffprobe on "
-    "PATH; cut exits 2 naming a missing one. The clips go to a new clips folder beside "
-    "the plan (clips-2 when clips is taken), listed in a new splits.csv beside it."
-)
-#: The split help epilog: analyze's programs, and both commands' outputs.
-SPLIT_EPILOG = (
-    "Prerequisites: ffmpeg (with libx264 and aac), ffprobe, and tesseract on PATH; split "
-    "exits 2 naming a missing one before any tape is read. Each tape's results go to a "
-    "new WORK/<slug>/run-NN folder: analyze's signals.json, plan.json, and report.html, "
-    "then cut's clips folder and splits.csv."
-)
-#: The evaluate help epilog: the programs it runs and where it writes.
-EVALUATE_EPILOG = (
-    "Give --hand-dir, --truth, or both. Prerequisites: ffmpeg and ffprobe on PATH; "
-    "evaluate exits 2 naming a missing one. The result goes to a new evaluate.json "
-    "beside the plan (evaluate-2.json when evaluate.json is taken). Exits 1 when the "
-    "recall is below --min-recall: the list's with --truth, else the hand cuts'."
-)
-
-
-@dataclasses.dataclass(frozen=True)
-class CommandText:
-    """A command's one-line help, its --help description, and its epilog."""
-
-    help: str
-    description: str
-    epilog: str
-
-
-#: Each command's one-line help, its --help description, and its epilog, by name.
-COMMAND_TEXT: Mapping[str, CommandText] = {
-    "synth": CommandText(
-        help="write a synthetic test tape and its .truth.json",
-        description=(
-            "Write a synthetic tape with a burned-in date stamp, and beside it the "
-            "ground truth (OUT with the suffix .truth.json). Refuses an existing file."
-        ),
-        epilog=SYNTH_EPILOG,
-    ),
-    "analyze": CommandText(
-        help="find each tape's recordings; write its plan.json and report.html",
-        description=(
-            "Find every recording boundary on each tape and write the plan to cut it "
-            "by, with a review page. Tapes are only read; a tape that fails is "
-            "reported and the rest still run."
-        ),
-        epilog=ANALYZE_EPILOG,
-    ),
-    "replan": CommandText(
-        help="decide again from a run's signals.json; write a new plan.json",
-        description=(
-            "Run only the decision step again, on the signals an analyze run saved, "
-            "and write the plan to a new run folder. The tape is never read."
-        ),
-        epilog=REPLAN_EPILOG,
-    ),
-    "cut": CommandText(
-        help="encode one clip per planned recording; write splits.csv",
-        description=(
-            "Encode each clip a plan.json names from its tape, confirm each lasts its "
-            "planned span and has audio, and list them in splits.csv. The tape is only "
-            "read; a plan made for another tape is refused, and nothing is overwritten."
-        ),
-        epilog=CUT_EPILOG,
-    ),
-    "split": CommandText(
-        help="analyze each tape, then cut it into clips",
-        description=(
-            "Run analyze, then cut by the plan it writes, on each tape. Tapes are only "
-            "read; a tape that fails is reported and the rest still run."
-        ),
-        epilog=SPLIT_EPILOG,
-    ),
-    "evaluate": CommandText(
-        help="score a plan against hand-split clips, a reviewed list, or both",
-        description=(
-            "Score the plan's boundaries against your hand-made clips of the "
-            "tape (each located by its picture; the junctions between them are the "
-            "reference cuts), a reviewed boundary list for the tape, or both. Every "
-            "input is only read."
-        ),
-        epilog=EVALUATE_EPILOG,
-    ),
-}
 
 
 def add_command[P: argparse.ArgumentParser](
@@ -338,7 +236,13 @@ def _clip_count(run: Path) -> int:
     return len(cs_plan.load_plan(run / cs_analyze.PLAN_NAME).clips)
 
 
-def _each_tape(args: argparse.Namespace, step: TapeStep, *, need_cut: bool = False) -> int:  # fmt: skip
+def _each_tape(
+    args: argparse.Namespace,
+    step: TapeStep,
+    *,
+    need_cut: bool = False,
+    need_clean: bool = False,
+) -> int:
     """Discover tapes, check work folders, then run `step` on each; 0 if all passed, else 1."""
     items = cs_discover.collect_tapes(args.input, args.input_dir, recursive=args.recursive)  # fmt: skip
     roots = cs_discover.work_roots_for(items, args.input_dir, args.work)
@@ -349,7 +253,14 @@ def _each_tape(args: argparse.Namespace, step: TapeStep, *, need_cut: bool = Fal
     def _go(t: Path, r: Path, s: str) -> bool:
         return _report_one(t, functools.partial(step, t, r, settings, stages, s))
 
-    return cs_resume.run_batch(pairs, resume=bool(getattr(args, "resume", False)), need_cut=need_cut, run_one=_go, safe=_safe)  # fmt: skip
+    return cs_resume.run_batch(
+        pairs,
+        resume=bool(getattr(args, "resume", False)),
+        need_cut=need_cut,
+        need_clean=need_clean,
+        run_one=_go,
+        safe=_safe,
+    )
 
 
 def _analyze_one(
@@ -374,16 +285,22 @@ def _split_one(
     tape: Path, work: Path, settings: cs_analyze.AnalyzeSettings,
     stages: cs_analyze.Stages, slug: str | None = None, *, tool_version: str,
     enc: cs_cut.EncodeSettings, progress: Callable[[], cs_progress.Announce],
-    on_clip: cs_progress.OnClip | None = None,
+    on_clip: cs_progress.OnClip | None = None, clean: bool = True,
 ) -> tuple[Path, int]:  # fmt: skip
-    """Analyze one tape, then cut it by the new plan; return its clips folder and count."""
+    """Analyze one tape, cut it by the new plan, and optionally clean the clips."""
     announce = progress()
     run, count = _analyze_one(
         tape, work, settings, stages, slug,
         tool_version=tool_version, progress=announce,
     )  # fmt: skip
     announce()
-    return cs_cut.cut_tape(tape, run / cs_analyze.PLAN_NAME, enc, on_clip=on_clip), count  # fmt: skip
+    clips = cs_cut.cut_tape(tape, run / cs_analyze.PLAN_NAME, enc, on_clip=on_clip)
+    if clean and count > 0:
+        clean_settings = cs_clean.CleanSettings(
+            crf=enc.crf, preset=enc.preset, audio_bitrate=enc.audio_bitrate
+        )
+        return cs_clean_run.clean_or_raise(clips, clean_settings, tool_version=tool_version), count  # fmt: skip
+    return clips, count
 
 
 def run_analyze(args: argparse.Namespace, *, tool_version: str) -> int:
@@ -397,11 +314,13 @@ def run_analyze(args: argparse.Namespace, *, tool_version: str) -> int:
 
 
 def run_split(args: argparse.Namespace, *, tool_version: str) -> int:
-    """Handle `split`: analyze each tape, then cut it by the plan just written.
+    """Handle `split`: analyze each tape, cut it by the plan, and clean the clips.
 
-    The exit codes and the per-tape lines are analyze's; an OK line names the clips
-    folder rather than the run folder. With --progress-lines each tape prints
-    `tape: step <n> of 8` and `cut: clip <n> of <total>` before its own line.
+    Cleaning runs by default (video and audio) unless `--no-clean` is given or the
+    plan has zero clips. The exit codes and the per-tape lines are analyze's; an OK
+    line names the clean folder (or clips folder with `--no-clean` / zero clips). With
+    --progress-lines each tape prints `tape: step <n> of 8` and
+    `cut: clip <n> of <total>` before its own line.
     """
     _require(ANALYZE_TOOLS)
     counter = functools.partial(
@@ -412,9 +331,9 @@ def run_split(args: argparse.Namespace, *, tool_version: str) -> int:
     on_clip = cs_progress.print_cut_progress if args.progress_lines else None
     step = functools.partial(
         _split_one, tool_version=tool_version, enc=encode_from(args),
-        progress=progress, on_clip=on_clip,
+        progress=progress, on_clip=on_clip, clean=not args.no_clean,
     )  # fmt: skip
-    return _each_tape(args, step, need_cut=True)
+    return _each_tape(args, step, need_cut=True, need_clean=not args.no_clean)
 
 
 def run_replan(args: argparse.Namespace, *, tool_version: str) -> int:

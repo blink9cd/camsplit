@@ -77,7 +77,7 @@ def _write_clean(clean_dir: Path, source: str, name: str) -> None:
 class CsaStageEdgesTest(unittest.TestCase):
     """Covers stale clean dirs, request key/float validation, post-cut updates, and repicked runs."""
 
-    def test_categorize_clips_ignores_stale_clean_dir(self) -> None:
+    def test_categorize_clips_refuses_stale_or_failed_clean_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             work = Path(tmp) / "work"
             run_dir = work / "tape" / "run-01"
@@ -86,7 +86,6 @@ class CsaStageEdgesTest(unittest.TestCase):
             clips_2 = run_dir / "clips-2"
             clips_2.mkdir()
             (clips_2 / "tape_clip01.mp4").write_bytes(b"v2")
-            _write_clean(run_dir / "clean", "clips", "tape_clip01.mp4")
 
             seen_dirs: list[tuple[Path, ...]] = []
 
@@ -101,15 +100,43 @@ class CsaStageEdgesTest(unittest.TestCase):
                     run_dir=cat_dir, records=(SimpleNamespace(ok=True),)
                 )
 
+            # Without any clean* folder, categorize uses raw clips-2.
             with (
                 mock.patch("cd_job.splits_for", return_value=run_dir / "splits-2.csv"),
                 mock.patch("cs_categorize.categorize", side_effect=_fake_cat),
             ):
-                reply = csa_actions.dispatch(
+                ok_raw = csa_actions.dispatch(
                     "categorize-clips", {"run_dir": str(run_dir)}
                 )
-            self.assertEqual(reply["exit"], 0)
+            self.assertEqual(ok_raw["exit"], 0)
             self.assertEqual(seen_dirs, [(clips_2,)])
+            seen_dirs.clear()
+
+            # A stale clean/ folder (source="clips", not "clips-2") must fail loudly.
+            _write_clean(run_dir / "clean", "clips", "tape_clip01.mp4")
+            with (
+                mock.patch("cd_job.splits_for", return_value=run_dir / "splits-2.csv"),
+                mock.patch("cs_categorize.categorize", side_effect=_fake_cat),
+            ):
+                stale_reply = csa_actions.dispatch(
+                    "categorize-clips", {"run_dir": str(run_dir)}
+                )
+            self.assertEqual(stale_reply["exit"], 1)
+            self.assertIn("re-run Clean", str(stale_reply["report"]))
+            self.assertEqual(seen_dirs, [])
+
+            # An incomplete/failed clean-2/ folder (no clean.json) also fails loudly.
+            (run_dir / "clean-2").mkdir()
+            with (
+                mock.patch("cd_job.splits_for", return_value=run_dir / "splits-2.csv"),
+                mock.patch("cs_categorize.categorize", side_effect=_fake_cat),
+            ):
+                bad_reply = csa_actions.dispatch(
+                    "categorize-clips", {"run_dir": str(run_dir)}
+                )
+            self.assertEqual(bad_reply["exit"], 1)
+            self.assertIn("re-run Clean", str(bad_reply["report"]))
+            self.assertEqual(seen_dirs, [])
 
     def test_check_keys_isfinite_optional_path_and_caption_model(self) -> None:
         for action in (
@@ -262,6 +289,7 @@ class CsaStageEdgesTest(unittest.TestCase):
                         "run_dir": str(run_dir),
                         "tape": str(tape),
                         "work": str(work),
+                        "clean_mode": "off",
                         "categorize": True,
                     },
                 )

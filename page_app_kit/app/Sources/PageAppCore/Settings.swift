@@ -31,11 +31,21 @@ public struct AppSettings: Decodable, Sendable {
   public let secrets: [SecretSpec]
   /// Optional declared action exposed as `Preflight / Doctor…` in the app menu.
   public let doctorAction: String?
+  /// Document kind handled by the app (`"folder"` or `"file"`); defaults to `"folder"`.
+  public let documentKind: String
+  /// Title shown for `File > New` (`Cmd-N`); defaults to `"New"` when absent.
+  public let newTitle: String
+  /// Lowercase extensions (e.g. `.pdf`) accepted for file-document drops and Open With.
+  public let acceptExtensions: [String]
 
   /// The most items a client may add to the File menu.
   static let maxMenuItems = 8
   /// The most extensions `open_file_extensions` may allow.
   static let maxOpenFileExtensions = 16
+  /// The most extensions `accept_extensions` may allow.
+  static let maxAcceptExtensions = 16
+  /// Allowed values for `document_kind`.
+  static let allowedDocumentKinds: Set<String> = ["folder", "file"]
   /// The longest extension body (after the leading dot) accepted.
   static let maxExtensionLength = 16
 
@@ -58,6 +68,9 @@ public struct AppSettings: Decodable, Sendable {
     case openFileExtensions = "open_file_extensions"
     case secrets
     case doctorAction = "doctor_action"
+    case documentKind = "document_kind"
+    case newTitle = "new_title"
+    case acceptExtensions = "accept_extensions"
   }
 
   /// Decode the settings, refusing an action that takes a native action's name: those are
@@ -68,6 +81,23 @@ public struct AppSettings: Decodable, Sendable {
     displayName = try container.decode(String.self, forKey: .displayName)
     python = try container.decodeIfPresent(String.self, forKey: .python)
     homebrew = try container.decodeIfPresent(HomebrewSpec.self, forKey: .homebrew)
+    actions = try container.decode([String: ActionSpec].self, forKey: .actions)
+    menuItems = try container.decodeIfPresent([MenuItemSpec].self, forKey: .menuItems) ?? []
+    settingsMenu = try container.decodeIfPresent(Bool.self, forKey: .settingsMenu) ?? false
+    openFileExtensions =
+      try container.decodeIfPresent([String].self, forKey: .openFileExtensions) ?? []
+    secrets = try container.decodeIfPresent([SecretSpec].self, forKey: .secrets) ?? []
+    doctorAction = try container.decodeIfPresent(String.self, forKey: .doctorAction)
+    documentKind = try container.decodeIfPresent(String.self, forKey: .documentKind) ?? "folder"
+    newTitle = try container.decodeIfPresent(String.self, forKey: .newTitle) ?? "New"
+    acceptExtensions =
+      try container.decodeIfPresent([String].self, forKey: .acceptExtensions) ?? []
+    try validateRuntime(in: container)
+    try validateOptions(in: container)
+  }
+
+  /// Validate runtime and action declarations after decoding.
+  private func validateRuntime(in container: KeyedDecodingContainer<CodingKeys>) throws {
     if python != nil, homebrew != nil {
       throw DecodingError.dataCorruptedError(
         forKey: .homebrew, in: container,
@@ -82,35 +112,68 @@ public struct AppSettings: Decodable, Sendable {
       throw DecodingError.dataCorruptedError(
         forKey: .python, in: container, debugDescription: "python must not be empty")
     }
-    actions = try container.decode([String: ActionSpec].self, forKey: .actions)
     if let reserved = actions.keys.sorted().first(where: { NativeAction(rawValue: $0) != nil }) {
       throw DecodingError.dataCorruptedError(
         forKey: .actions, in: container,
         debugDescription: "\(reserved) is a native action and cannot be a backend action")
     }
-    menuItems = try container.decodeIfPresent([MenuItemSpec].self, forKey: .menuItems) ?? []
+  }
+
+  /// Validate menu, extension, secret, doctor, and document-kind declarations after decoding.
+  private func validateOptions(in container: KeyedDecodingContainer<CodingKeys>) throws {
     if let problem = Self.menuProblem(menuItems) {
       throw DecodingError.dataCorruptedError(
         forKey: .menuItems, in: container, debugDescription: problem)
     }
-    settingsMenu = try container.decodeIfPresent(Bool.self, forKey: .settingsMenu) ?? false
-    openFileExtensions =
-      try container.decodeIfPresent([String].self, forKey: .openFileExtensions) ?? []
     if let problem = Self.openFileExtensionsProblem(openFileExtensions) {
       throw DecodingError.dataCorruptedError(
         forKey: .openFileExtensions, in: container, debugDescription: problem)
     }
-    secrets = try container.decodeIfPresent([SecretSpec].self, forKey: .secrets) ?? []
     if let problem = SecretSpec.secretsProblem(secrets) {
       throw DecodingError.dataCorruptedError(
         forKey: .secrets, in: container, debugDescription: problem)
     }
-    doctorAction = try container.decodeIfPresent(String.self, forKey: .doctorAction)
     if let doctorAction, actions[doctorAction] == nil {
       throw DecodingError.dataCorruptedError(
         forKey: .doctorAction, in: container,
         debugDescription: "doctor_action \(doctorAction) does not name a declared action")
     }
+    if !Self.allowedDocumentKinds.contains(documentKind) {
+      throw DecodingError.dataCorruptedError(
+        forKey: .documentKind, in: container,
+        debugDescription: "document_kind must be folder or file")
+    }
+    let newTitleScalars = newTitle.unicodeScalars
+    if !(1...MenuItemSpec.maxTitle).contains(newTitleScalars.count)
+      || newTitleScalars.contains(where: isControlOrFormat)
+    {
+      throw DecodingError.dataCorruptedError(
+        forKey: .newTitle, in: container,
+        debugDescription: "new_title must be 1 to 40 characters, no control or format ones")
+    }
+    if let problem = Self.acceptExtensionsProblem(
+      acceptExtensions, required: documentKind == "file")
+    {
+      throw DecodingError.dataCorruptedError(
+        forKey: .acceptExtensions, in: container, debugDescription: problem)
+    }
+  }
+
+  /// Why `extensions` is refused for file-document acceptance, or nil.
+  static func acceptExtensionsProblem(_ extensions: [String], required: Bool) -> String? {
+    if extensions.count > maxAcceptExtensions {
+      return "accept_extensions may hold at most \(maxAcceptExtensions) extensions"
+    }
+    if extensions.contains(where: { !isWellFormedExtension($0) }) {
+      return "each accept_extensions entry must match ^\\.[a-z0-9]{1,16}$"
+    }
+    if Set(extensions).count != extensions.count {
+      return "accept_extensions repeats an extension"
+    }
+    if required && extensions.isEmpty {
+      return "accept_extensions must be non-empty when document_kind is file"
+    }
+    return nil
   }
 
   /// Why `extensions` is refused as a whole (too many, malformed, or repeated), or nil.

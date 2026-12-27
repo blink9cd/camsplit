@@ -22,6 +22,7 @@ from _dk_phase2_fixtures import ACTIONS, phase2_document  # noqa: E402 - test da
 from _dk_seams import FakeTool  # noqa: E402 - puts the kit on the path
 from _dk_settings_fixtures import (  # noqa: E402 - test data
     ALL,
+    FILE,
     FOLDER,
     TEXT,
     settings_phase2,
@@ -94,6 +95,17 @@ class JobSettingsTest(StateCase):
             manifest, "run", self.state, is_folder=lambda path: True
         )
         self.assertEqual(job, dk_drain_settings.JobSettings(("--work", missing), None))
+
+    def test_the_file_check_is_the_one_given(self) -> None:
+        manifest = self.manifest(settings_phase2(FILE))
+        missing = str(Path("/no/such/cookies.txt").resolve())
+        dk_settings_values.write_values(self.state, {"cookies": missing})
+        job = dk_drain_settings.job_settings(
+            manifest, "run", self.state, is_file=lambda path: True
+        )
+        self.assertEqual(
+            job, dk_drain_settings.JobSettings(("--cookies", missing), None)
+        )
 
     def test_a_failing_value_is_the_reason(self) -> None:
         manifest = self.manifest(settings_phase2(FOLDER))

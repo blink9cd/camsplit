@@ -14,7 +14,7 @@ queue, the runs, the run history, the notifications, the Settings window, the ap
 every `--mode` below. `dock.py` locates the kit, names the manifest beside it,
 `camsplit.dock.json`, and hands the job commands (`run`, `show`, `report`, `review`,
 `analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`, `compare-audio`, `keep`,
-`doctor`, and `setup-models`) to `src/cd_cli.py` (`src/cd_cli.md`). The kit's own docs, `dock_kit.md`,
+`doctor`, `setup-models`, and `library`) to `src/cd_cli.py` (`src/cd_cli.md`). The kit's own docs, `dock_kit.md`,
 `dock_kit_manifest.md` and `dock_kit_app.md` in the kit's folder, cover the queue, the
 history, the Settings window and the app in full.
 
@@ -30,9 +30,10 @@ python <this folder>/dock.py run --item <the tape> [settings argv...]
 
 `python` is the interpreter that installed the app, so install with the interpreter that
 holds the project's dependencies (`camsplit.md`, "Prerequisites"). The job runs
-`camsplit.py split` on the tape into the work folder, optionally `camsplit.py clean`
-when **Clean clips** is set to `video` or `video+audio`, then `camsplit.py categorize` on
-the clips that run made, and writes a dock record of the tape's clips;
+`camsplit.py split --no-clean` on the tape into the work folder, then `camsplit.py clean`
+(video and audio by default, or video-only when **Clean clips** is `video`, skipped when
+set to `off`), then `camsplit.py categorize` on the clips that run made, and writes a dock
+record of the tape's clips;
 `src/cd_cli.md` covers each step, the two lines it ends with, and its exit codes. A run
 past the `run` command's `timeout_seconds` in `camsplit.dock.json`, set to cover a long
 tape's analyze, cut, and captions, is stopped and recorded as timed out.
@@ -81,9 +82,9 @@ camsplit's own parser refuses fails the job with camsplit's message instead.
 | Output | Keep raw clock crops | `--keep-clock-scratch` when on | off |
 | Output | Keep destination folder | `--dock-keep-dest <folder>` | none |
 | Output | Keep work area active after Keep | `--dock-no-retire` when on | retires |
-| Clean | Clean clips (`off`, `video`, `video+audio`) | `--dock-clean <mode>` | `off` |
+| Clean | Clean clips (`video+audio`, `video`, `off`) | nothing, `--dock-clean video`, `--dock-clean off` | `video+audio` |
 | Clean | Deinterlace (`auto`, `on`, `off`) | `--dock-deinterlace <mode>` | `auto` |
-| Clean | Head-switching band lines | `--dock-band-lines <N>` (0 to 64) | `8` |
+| Clean | Head-switching band lines | `--dock-band-lines <N>` (0 to 64) | `12` |
 | Clean | Chroma shift pixels | `--dock-chroma-shift <N>` (0 to 16) | `4` |
 | Clean | Denoise (`light`, `none`) | `--dock-denoise <mode>` | `light` |
 | Transcript and caption | Transcript (`auto`, `on`, `off`) | nothing, `--transcript`, `--no-transcript` | camsplit's default, shown in gray |
@@ -153,15 +154,17 @@ A finished row offers three buttons, on a Split tapes row and on each other's ro
 All three read the tape's latest dock record in the work folder; with none, each fails with
 `no finished run of <tape name> in the work folder`.
 
-## Doctor and Setup models
+## Doctor, Setup models, and Library / Re-date
 
-`doctor` and `setup-models` are global actions (`scope: "global"`,
-`requires_setting: false` in `camsplit.dock.json`): neither takes `--item` or requires a
-work folder.
+`doctor`, `setup-models`, and `library` are global actions (`scope: "global"` in
+`camsplit.dock.json`): none takes `--item`. `doctor` and `setup-models` set
+`requires_setting: false`; `library` requires the **Work folder** setting
+(`requires_setting: true`).
 
 ```text
 python dock/dock.py doctor [settings argv...]
 python dock/dock.py setup-models [settings argv...]
+python dock/dock.py library [settings argv...]
 ```
 
 - **`doctor`** checks the required Python packages (`scenedetect`, `cv2`, `numpy`,
@@ -179,6 +182,11 @@ python dock/dock.py setup-models [settings argv...]
   afterward. It prints one status line per model, closes with
   `models: <ready> ready · <failed> failed` and a schema-1 `dock-record:` JSON line, and
   exits `1` when any model fails (`0` otherwise).
+- **`library`** (**Library / Re-date**) opens the browser Review UI directly on the
+  **Library / Re-date** tab via the local loopback server, pre-loaded with the configured
+  work folder's categorized runs so you can preview/apply `recategorize` overrides and
+  build `compile` day/month/year compilations without selecting a single tape. It prints
+  `reviewed 1` when closed.
 
 ## Stop
 
@@ -206,7 +214,7 @@ python dock/dock.py --mode install-app
 
 That builds the kit's Swift app, draws its icon from the three drawings in `icon/`,
 signs it with the identity the signing setting names, and installs
-`~/Applications/Camsplit.app`. Open it once afterwards, so macOS asks whether it may post
+`~/Applications/Camsplit.app`. Open it once afterward, so macOS asks whether it may post
 notifications. Install needs Xcode's command-line tools, Inkscape for the icon, and a
 signing identity; the kit's `dock_kit_app.md` lists each refusal and step. Install again
 after moving the project: its path is baked in. Like every dock kit app it runs only
@@ -220,7 +228,7 @@ python dock/dock.py --mode uninstall-app
 
 Every argv but the job commands (`run`, `show`, `report`, `review`, the standalone stage
 commands `analyze`, `cut`, `clean`, `categorize`, `replan`, `compare`, `compare-audio`,
-and `keep`, plus the global commands `doctor` and `setup-models`) goes to the kit (`dock_kit/dock_kit.md` lists every kit mode and option; the table below covers everyday use):
+and `keep`, plus the global commands `doctor`, `setup-models`, and `library`) goes to the kit (`dock_kit/dock_kit.md` lists every kit mode and option; the table below covers everyday use):
 
 | Option | Default | Description |
 | --- | --- | --- |

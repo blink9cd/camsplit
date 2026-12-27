@@ -1,11 +1,14 @@
 """camsplit: split a long home-video tape into standalone clips at every camera stop.
 
 Offline: every program it runs (ffmpeg, ffprobe, tesseract, whisper-cli) and every library
-it uses works on this machine alone. Commands: ``synth``, ``analyze``, ``replan``, ``cut``,
-``split``, ``evaluate``, ``categorize``, ``compare``, ``clean``, and ``keep``. The first
-six register through ``register_<command>`` below (with help, runners, and dispatch in
-src/cs_commands.py); ``categorize`` registers through src/cs_categorize_cli.py, and
-``compare``, ``clean``, and ``keep`` through src/cs_stage_commands.py.
+it uses works on this machine alone. Commands: ``synth``, ``analyze``, ``replan``,
+``reclock``, ``cut``, ``split``, ``evaluate``, ``categorize``, ``recategorize``,
+``compile``, ``compare``, ``clean``, and ``keep``. The first six non-stage commands
+(``synth``, ``analyze``, ``replan``, ``cut``, ``split``, ``evaluate``) register through
+``register_<command>`` below (with help, runners, and dispatch in src/cs_commands.py);
+``categorize`` registers through src/cs_categorize_cli.py, and ``compare``, ``clean``,
+``compile``, ``keep``, ``recategorize``, and ``reclock`` through
+src/cs_stage_commands.py.
 
 Exit codes: 0 success; 1 a run failed (a program it ran failed or timed out, an input changed
 during the run, or ``evaluate`` found the recall below ``--min-recall``); 2 a usage
@@ -20,7 +23,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
-__version__ = "0.5.1"
+__version__ = "0.6.0"
 
 # This project's modules live in src/, which is not what a script's sys.path[0] points
 # at (that is this file's own directory). Inserted unconditionally: the suites insert
@@ -224,10 +227,16 @@ def register_cut(commands: Commands) -> None:
 
 
 def register_split(commands: Commands) -> None:
-    """Add `split`: analyze each tape, then cut it by the plan just written."""
+    """Add `split`: analyze each tape, cut it by the plan just written, and clean."""
     split = cs_commands.add_command(commands, "split")
     _add_analyze_options(split)
     _add_encode_options(split)
+    split.add_argument(
+        "--no-clean",
+        action="store_true",
+        default=False,
+        help="skip cleaning the cut clips after cut",
+    )
     cs_progress.add_option(split)
     split.set_defaults(
         handler=functools.partial(cs_commands.run_split, tool_version=__version__),

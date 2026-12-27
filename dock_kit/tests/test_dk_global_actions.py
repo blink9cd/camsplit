@@ -198,7 +198,7 @@ class GlobalDrainAndCLITests(StateCase):
         self.assertEqual(records[0].item, "")
         self.assertEqual(records[0].summary, "4 swept")
         self.assertEqual(records[0].exit_code, 0)
-        self.assertEqual(notifier.posted[0][0], "Sweep library")
+        self.assertEqual(notifier.posted, [])
 
     def test_global_failure_uses_stderr_reason_without_item(self) -> None:
         manifest = dk_manifest.load_manifest(

@@ -26,6 +26,10 @@ from cs_types import Boundary, FrameScores
 Span = tuple[float, float]
 #: Appended to a date boundary's reason when it was snapped to a frame.
 SNAPPED_REASON = ", at the strongest change"
+#: Fallback strength floor for a frame whose picture hold clearly breaks.
+LOW_HOLD_SNAP_FLOOR = 0.62
+#: Picture hold below which a softer change (down to LOW_HOLD_SNAP_FLOOR) may take a snap.
+LOW_HOLD_SNAP_MAX = 0.5
 
 
 def _check(frames: FrameScores) -> None:
@@ -88,6 +92,18 @@ def _near(seconds: Sequence[float], t: int, taken: Sequence[Span], frames: int) 
     return any(start <= hi and end >= lo for start, end in taken)
 
 
+def _qualifies_strength(
+    frames: FrameScores, t: int, value: float, floor: float
+) -> bool:
+    """True when frame `t` reaches `floor`, or `LOW_HOLD_SNAP_FLOOR` on a hold break."""
+    if value >= floor:
+        return True
+    if frames.hold is None or value < LOW_HOLD_SNAP_FLOOR:
+        return False
+    hold_val = frames.hold[t]
+    return math.isfinite(hold_val) and hold_val < LOW_HOLD_SNAP_MAX
+
+
 def snap_time(
     frames: FrameScores,
     rule: PairRule,
@@ -99,13 +115,15 @@ def snap_time(
     """The time of the strongest frame strictly inside `span`, or None when none qualifies.
 
     A frame qualifies when its time is strictly inside `span`, its strength reaches
-    `floor` (above 0), it is not in `flashes` and no taken span lies under min_scene_len
-    frames of it; the earlier frame wins a tie. `flashes` holds the frames the flash rule calls a
-    flash (`cs_flash.flash_frames`) and, from `decide`, those the motion rule calls motion
-    (`cs_motion.motion_frames`): each rule says they are no cut, so a date mark never
-    moves onto one, and so never onto a flash or motion cut `rejected` lists, whose time
-    is such a frame's. The index range comes from bisecting `seconds`, which the signals
-    file keeps in order; the time test holds the span even if they are not.
+    `floor` (above 0) — or `LOW_HOLD_SNAP_FLOOR` when its picture hold is finite and
+    under `LOW_HOLD_SNAP_MAX` — it is not in `flashes`, and no taken span lies under
+    min_scene_len frames of it; the earlier frame wins a tie. `flashes` holds the frames
+    the flash rule calls a flash (`cs_flash.flash_frames`) and, from `decide`, those the
+    motion rule calls motion (`cs_motion.motion_frames`): each rule says they are no cut,
+    so a date mark never moves onto one, and so never onto a flash or motion cut
+    `rejected` lists, whose time is such a frame's. The index range comes from bisecting
+    `seconds`, which the signals file keeps in order; the time test holds the span even if
+    they are not.
     """
     if floor <= 0:
         return None
@@ -117,7 +135,7 @@ def snap_time(
         t
         for t, value in strength.items()
         if span[0] < seconds[t] < span[1]
-        and value >= floor
+        and _qualifies_strength(frames, t, value, floor)
         and t not in flashes
         and not _near(seconds, t, taken, rule.min_scene_len)
     ]

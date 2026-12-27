@@ -58,6 +58,7 @@ def job_settings(
     action: str,
     state: Path,
     is_folder: Callable[[str], bool] = os.path.isdir,
+    is_file: Callable[[str], bool] = os.path.isfile,
 ) -> JobSettings | str:
     """The settings *action*'s next job runs with, or the reason it may not run.
 
@@ -82,10 +83,10 @@ def job_settings(
             spec.key: values[spec.key]
             for spec in manifest.settings
             if spec.key in values
-            and check_value(spec, values.get(spec.key), is_folder) is None
+            and check_value(spec, values.get(spec.key), is_folder, is_file) is None
         }
     else:
-        reason = check_values(manifest.settings, values, is_folder)
+        reason = check_values(manifest.settings, values, is_folder, is_file)
         if reason is not None:
             return reason
     argv = tuple(settings_argv(manifest.settings, values))

@@ -202,7 +202,7 @@ class LiveStopTest(unittest.TestCase):
         self.assertEqual(dk_history.recent(self.state, 5), [record])
         self.assertFalse((self.state / dk_running.RUNNING_NAME).exists())
         self.assertFalse((self.state / dk_running.STOP_NAME).exists())
-        self.assertEqual(len(self.posted), 1)
+        self.assertEqual(self.posted, [])
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite runs under unittest

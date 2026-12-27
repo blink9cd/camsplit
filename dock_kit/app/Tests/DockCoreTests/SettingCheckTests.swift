@@ -12,11 +12,13 @@ private struct CheckCase: Decodable {
   let setting: SettingSpec
   let value: SettingValue?
   let folderExists: Bool
+  let fileExists: Bool?
   let reason: String?
 
   enum CodingKeys: String, CodingKey {
     case setting, value, reason
     case folderExists = "folder_exists"
+    case fileExists = "file_exists"
   }
 }
 
@@ -48,9 +50,11 @@ private func numberSpec(min: Double? = nil, max: Double? = nil) throws -> Settin
   let cases = try JSONDecoder().decode([CheckCase].self, from: fixture("setting-checks.json"))
   #expect(!cases.isEmpty)
   for check in cases {
-    // A folder's existence is the live layer's to check, so a missing folder passes here.
-    let missing = !check.folderExists && check.reason == SettingCheck.missingFolderReason
-    let expected = missing ? nil : check.reason
+    // A folder's or file's existence is the live layer's to check, so a missing one passes here.
+    let missingFolder = !check.folderExists && check.reason == SettingCheck.missingFolderReason
+    let missingFile =
+      !(check.fileExists ?? false) && check.reason == SettingCheck.missingFileReason
+    let expected = (missingFolder || missingFile) ? nil : check.reason
     #expect(
       SettingCheck.reason(check.setting, check.value) == expected,
       "\(check.setting.key) with \(String(describing: check.value))")
@@ -136,6 +140,12 @@ private func numberSpec(min: Double? = nil, max: Double? = nil) throws -> Settin
     SettingCheck.reason(folder, .text("/" + String(repeating: "a", count: limit - 1))) == nil)
   #expect(
     SettingCheck.reason(folder, .text("/" + String(repeating: "a", count: limit)))
+      == "must be at most \(limit) characters")
+  let file = try spec(["key": "cookies", "label": "Cookies", "group": "Output", "kind": "file"])
+  #expect(
+    SettingCheck.reason(file, .text("/" + String(repeating: "a", count: limit - 1))) == nil)
+  #expect(
+    SettingCheck.reason(file, .text("/" + String(repeating: "a", count: limit)))
       == "must be at most \(limit) characters")
 }
 

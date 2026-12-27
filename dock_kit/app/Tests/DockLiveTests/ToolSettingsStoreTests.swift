@@ -160,3 +160,41 @@ private func detail(item: String, record: String, base: String?) throws -> RunDe
   let plain = try detail(item: scratch.path("Album"), record: ".tool/record.json", base: nil)
   #expect(RecordFile.read(plain, maxBytes: 10) == Data("{}".utf8))
 }
+
+@Test func fileExistsAcceptsRegularFilesAndSymlinksToFilesOnly() throws {
+  let scratch = try LiveScratch()
+  let file = scratch.path("tool")
+  try scratch.write("ok", to: "tool")
+  let link = scratch.path("tool-link")
+  try FileManager.default.createSymbolicLink(atPath: link, withDestinationPath: file)
+  let folder = scratch.path("dir")
+  try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+  let fifo = scratch.path("pipe")
+  #expect(mkfifo(fifo, 0o600) == 0)
+
+  #expect(StatusModel.fileExists(file))
+  #expect(StatusModel.fileExists(link))
+  #expect(!StatusModel.fileExists(folder))
+  #expect(!StatusModel.fileExists(fifo))
+  #expect(!StatusModel.fileExists(scratch.path("missing")))
+}
+
+@Test @MainActor func statusBarTextStaysVisibleWhenToolSettingsAreUnreadable() throws {
+  let settingsJSON = """
+    {"name": "example-tool", "display_name": "Example", "scheme": "example-tool-dock",
+     "interpreter": "/bin/sh", "entry": "/bin/echo",
+     "accepts": {"folders": true, "extensions": []},
+     "settings": [{"key": "gap", "label": "Gap", "group": "Split", "kind": "number"}]}
+    """
+  let appSettings = try JSONDecoder().decode(AppSettings.self, from: Data(settingsJSON.utf8))
+  let model = StatusModel(settings: appSettings)
+  #expect(model.statusBarText == nil)
+  model.toolSettingsUnreadable = true
+  model.statusLine = ToolSettingsFile.unreadableMessage
+  // Selecting a run row or dismissing clears statusLine, but unreadable settings stay surfaced.
+  model.dismissStatusBar()
+  #expect(model.statusLine == nil)
+  #expect(model.statusBarText == ToolSettingsFile.unreadableMessage)
+  model.toolSettingsUnreadable = false
+  #expect(model.statusBarText == nil)
+}
