@@ -28,7 +28,8 @@ import json
 import os
 import re
 import secrets
-from collections.abc import Callable, Sequence
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Final
@@ -79,16 +80,37 @@ class Job:
         return "" if self.item is None else str(self.item)
 
 
-def state_dir(name: str, home: Path) -> Path:
-    """The state folder for the tool *name* under *home*."""
+def is_win32() -> bool:
+    """Whether the current runtime platform is Windows."""
+    return sys.platform == "win32"
+
+
+def state_dir(
+    name: str,
+    home: Path,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> Path:
+    """The state folder for the tool *name* under *home* (or ``%LOCALAPPDATA%`` on Windows)."""
+    if is_win32():
+        if environ is not None:
+            local_app_data = environ.get("LOCALAPPDATA", "").strip()
+            if local_app_data:
+                return Path(local_app_data) / f"{name}-dock"
+        elif home == Path.home():
+            local_app_data = os.environ.get("LOCALAPPDATA", "").strip()
+            if local_app_data:
+                return Path(local_app_data) / f"{name}-dock"
+        return home / "AppData" / "Local" / f"{name}-dock"
     return home / "Library" / "Application Support" / f"{name}-dock"
 
 
 def make_private_dir(path: Path) -> None:
-    """Make *path* (and missing parents) and hold it at mode 0o700 whatever the umask."""
+    """Make *path* (and missing parents) and hold it at mode 0o700 on POSIX."""
     path.mkdir(mode=PRIVATE_DIR_MODE, parents=True, exist_ok=True)
-    # mkdir's mode is masked by the umask and ignored for an existing folder.
-    path.chmod(PRIVATE_DIR_MODE)
+    if sys.platform != "win32":
+        # mkdir's mode is masked by the umask and ignored for an existing folder.
+        path.chmod(PRIVATE_DIR_MODE)
 
 
 def _make_layout(state: Path) -> None:

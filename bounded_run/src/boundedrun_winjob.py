@@ -198,7 +198,7 @@ class _KernelJobApi:
 
     def post_iocp(self, port: int, msg_id: int, key: int) -> None:
         """Post ``(msg_id, key)`` to *port* to wake a blocked waiter."""
-        self._k32.PostQueuedCompletionStatus(port, msg_id, key, None)
+        self._check(self._k32.PostQueuedCompletionStatus(port, msg_id, key, None))
 
     def peak_job_memory(self, job: int) -> int:
         """Read ``PeakJobMemoryUsed`` from *job*'s extended limit info, in bytes."""

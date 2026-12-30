@@ -22,7 +22,7 @@ const SAMPLE_LIBRARY = {
     {
       key: "tape_clip01.mp4",
       tag: "T3-1 c01",
-      tape: "3_51890146_unmarked_cases_2_1_video",
+      tape: "demo_tape_01",
       index: 1,
       relpath: "by_year/1986/1986-11-09 - Kids playing (T3-1 c01).mp4",
       filename: "1986-11-09 - Kids playing (T3-1 c01).mp4",
@@ -39,7 +39,7 @@ const SAMPLE_LIBRARY = {
     {
       key: "tape_clip02.mp4",
       tag: "T3-1 c02",
-      tape: "3_51890146_unmarked_cases_2_1_video",
+      tape: "demo_tape_01",
       index: 2,
       relpath: "undated/T3-1 c02 - Opening gifts.mp4",
       filename: "T3-1 c02 - Opening gifts.mp4",
@@ -56,7 +56,7 @@ const SAMPLE_LIBRARY = {
     {
       key: "tape_clip03.mp4",
       tag: "T3-1 c03",
-      tape: "3_51890146_unmarked_cases_2_1_video",
+      tape: "demo_tape_01",
       index: 3,
       relpath: "undated/T3-1 c03 - Summer trip.mp4",
       filename: "T3-1 c03 - Summer trip.mp4",

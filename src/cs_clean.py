@@ -12,8 +12,10 @@ on or off. Everything here is pure; cs_clean_run runs it.
 from __future__ import annotations
 
 import argparse
+import math
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 import cs_cut
@@ -59,8 +61,16 @@ ROUNDING_ALLOWANCE_S = 0.002
 #: How far a cleaned audio stream's duration may stray from its source's under --audio:
 #: AAC framing and the audio filter chain's flush shift length by tens of milliseconds.
 AUDIO_DURATION_SLACK_S = 0.1
-#: --audio's chain, picked by the owner by ear; every audio stream goes through it.
-AUDIO_CHAIN = "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm"
+#: --audio's chain; every audio stream goes through it.
+#: aresample=async=1:first_pts=0 leads so audio PTS gaps from VHS digitizers are padded
+#: with silence instead of shrinking the stream and breaking A/V sync. afftdn tracks
+#: elevated VHS noise floors (tn=1, nf=-30), dynaudnorm caps peak and max gain
+#: (p=0.80, m=6, s=12) to avoid hiss pumping, and alimiter prevents AAC clipping.
+AUDIO_CHAIN = (
+    "aresample=async=1:first_pts=0,"
+    "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=16:nf=-30:tn=1,"
+    "dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled"
+)
 #: cut's audio bitrate, so a cleaned clip's audio is the size of its source's.
 AUDIO_BITRATE = "192k"
 
@@ -180,11 +190,21 @@ def choose_deinterlace(mode: str, counts: IdetCounts | None) -> Deinterlace:
     return Deinterlace(False, None, f"idet read it {verdict}")
 
 
-def filter_chain(settings: CleanSettings, deinterlace: Deinterlace) -> str:
-    """The one linear chain cleaning a clip, in the fixed order; `null` when all are off."""
+def filter_chain(
+    settings: CleanSettings, deinterlace: Deinterlace, *, fps: float | None = None
+) -> str:
+    """The one linear chain cleaning a clip, in the fixed order; `null` when all are off.
+
+    When `deinterlace.applied` and `fps` is a positive finite rate, `fps=<rate>` follows
+    `bwdif` so a dropped-frame VFR tail cannot stretch the last frame's duration.
+    """
     steps: list[str] = []
     if deinterlace.applied:
         steps.append(BWDIF.format(parity=deinterlace.parity))
+        if fps is not None and math.isfinite(fps) and fps > 0:
+            frac = Fraction(fps).limit_denominator(1001)
+            if frac > 0:
+                steps.append(f"fps={frac}")
     if settings.band_lines:
         n = settings.band_lines
         steps.append(f"drawbox=x=0:y=ih-{n}:w=iw:h={n}:color=black:t=fill")
@@ -203,11 +223,11 @@ def run_timeout(seconds: float) -> float:
 
 
 def idet_argv(ffmpeg: str, clip: Path) -> list[str]:
-    """The interlace measure over the whole clip, read as mp4, logged at info level."""
+    """The interlace measure over the clip's main video stream, read as mp4."""
     return [
         ffmpeg, "-hide_banner", "-nostats", "-nostdin",
         *cs_probe.input_args(clip, demuxer=CLIP_DEMUXER), "-i", cs_proc.ffmpeg_file(clip),
-        "-an", "-vf", "idet", "-f", "null", "-",
+        "-map", "0:v:0", "-an", "-vf", "idet", "-f", "null", "-",
     ]  # fmt: skip
 
 

@@ -68,6 +68,10 @@ extension StatusModel {
         statusLine = Self.unreadText
         return
       }
+      if toolSettingsUnreadable {
+        openSettingsForUnreadableToolSettings()
+        return
+      }
       if let notice = settingNotice {
         openSettingsWindow(at: notice)
         return
@@ -86,7 +90,7 @@ extension StatusModel {
   /// once it starts, unless a hand selection pins the pane (``QueueFollow``).
   func queue(_ drop: DropRun) {
     let follow = drop.items.first.flatMap(ItemURLs.canonicalPath).map {
-      PendingJob(item: $0, listed: rows, followsQueued: false)
+      PendingJob(item: $0, listed: allRows, followsQueued: false)
     }
     run(drop.argv(settings), timeoutSeconds: nil, title: drop.title, following: follow)
   }
@@ -139,11 +143,15 @@ extension StatusModel {
   /// asks for one first; then its sheet when it has one, else at once. Running the item
   /// again is held as a drop is while a tool setting fails its check (``enqueue(_:)``).
   func request(_ intent: Intent, on detail: RunDetail) {
-    if case .action(let info, _, _) = intent, info.name == ActionInfo.run,
-      let notice = settingNotice
-    {
-      openSettingsWindow(at: notice)
-      return
+    if case .action(let info, _, _) = intent, info.name == ActionInfo.run {
+      if toolSettingsUnreadable {
+        openSettingsForUnreadableToolSettings()
+        return
+      }
+      if let notice = settingNotice {
+        openSettingsWindow(at: notice)
+        return
+      }
     }
     let resolved: Intent
     if case .action(let info, let item, nil) = intent, let pick = info.pickFile {
@@ -174,9 +182,15 @@ extension StatusModel {
   /// fail validation (unless `requiresSetting` is false), else asks its confirmation
   /// sheet (when declared) or queues it now.
   func requestGlobal(_ action: ActionInfo) {
-    if action.requiresSetting, let notice = settingNotice {
-      openSettingsWindow(at: notice)
-      return
+    if action.requiresSetting {
+      if toolSettingsUnreadable {
+        openSettingsForUnreadableToolSettings()
+        return
+      }
+      if let notice = settingNotice {
+        openSettingsWindow(at: notice)
+        return
+      }
     }
     let intent = Intent.globalAction(action)
     guard let text = Confirmations.action(action, itemName: "") else {
@@ -204,7 +218,8 @@ extension StatusModel {
       NSApp.activate()
     case .reveal(let path):
       guard FileManager.default.fileExists(atPath: path) else {
-        statusLine = "Could not reveal \(path): file or folder does not exist."
+        let name = (path as NSString).lastPathComponent
+        statusLine = "Could not reveal \(name): file or folder does not exist."
         return
       }
       NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
@@ -226,7 +241,7 @@ extension StatusModel {
   /// run it was started from.
   func perform(_ intent: Intent) {
     let follow = intent.queuedItem.map {
-      PendingJob(item: $0, listed: rows, followsQueued: true)
+      PendingJob(item: $0, listed: allRows, followsQueued: true)
     }
     run(
       intent.argv(settings), timeoutSeconds: intent.timeoutSeconds, title: intent.title,

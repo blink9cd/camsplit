@@ -128,36 +128,35 @@ _PERM_MASK = 0o777
 #: reparse point: each is a path that can hand a reader some other file.
 REPARSE_POINT: Final = 0x400
 
-#: `O_NOFOLLOW` where the platform has it (POSIX): the open itself then fails on a
-#: link at the path's last component. Windows has none, which is why
-#: `read_bytes_nofollow` also checks with `lstat` and `fstat` on every host. A
-#: name of its own, read at each open, so a suite can patch it to 0 and measure
-#: the host without it.
+#: `O_NOFOLLOW` where the platform has it (POSIX); patched to 0 in tests.
 _O_NOFOLLOW: Final = getattr(os, "O_NOFOLLOW", 0)
 
-#: How a host with `O_NOFOLLOW` says the open met a link at the path's last
-#: component: `ELOOP` in POSIX, on Linux and on macOS, `EMLINK` on FreeBSD, and
-#: `EFTYPE` on NetBSD (a number only some hosts have). `ELOOP` also means too
-#: many links met on the way down the path, which the refusal's message allows
-#: for: the open's error alone cannot say which of the two it was.
+#: Errnos indicating `O_NOFOLLOW` met a symlink (or loop) at open time.
 _LINK_AT_OPEN_ERRNOS: Final = frozenset(
     {errno.ELOOP, errno.EMLINK, getattr(errno, "EFTYPE", errno.ELOOP)}
 )
 
-#: The most one `os.read` is asked for. A read may return fewer bytes than asked,
-#: so the loop continues either way; this only keeps a large cap from allocating
-#: its whole size up front for a file of a few hundred bytes.
+#: Per-call `os.read` chunk size so a large cap does not pre-allocate eagerly.
 _READ_CHUNK_BYTES = 64 * 1024
 
 
 class ReadRefused(OSError):
     """`read_bytes_nofollow` would not read what the path names.
 
-    An `OSError`, so a caller that treats every unreadable file alike needs one
-    `except`; its own class, so a caller that must tell "someone put something
-    else here" from "the disk failed" can. A missing file is not a refusal: that
-    stays `FileNotFoundError`, from the check or from the open.
+    An `OSError` subclass with a machine-readable `reason` attribute; a missing
+    file stays `FileNotFoundError`.
     """
+
+    REASON_LINK: Final = "link"
+    REASON_NOT_REGULAR: Final = "not_regular"
+    REASON_UNVERIFIABLE: Final = "unverifiable"
+    REASON_SWAPPED: Final = "swapped"
+    REASON_TOO_LARGE: Final = "too_large"
+
+    def __init__(self, message: str, *, reason: str = "") -> None:
+        """Record *message* and an optional machine-readable refusal *reason*."""
+        super().__init__(message)
+        self.reason = reason
 
 
 class NofollowRead(NamedTuple):
@@ -380,9 +379,14 @@ def is_link_like(mode: int, attributes: int) -> bool:
 def _refuse_unless_plain_file(path: Path, info: os.stat_result) -> None:
     """`ReadRefused` unless `info`, the path's own `lstat`, is a plain regular file."""
     if is_link_like(info.st_mode, getattr(info, "st_file_attributes", 0)):
-        raise ReadRefused(f"{path.name} is a symbolic link or reparse point")
+        raise ReadRefused(
+            f"{path.name} is a symbolic link or reparse point",
+            reason=ReadRefused.REASON_LINK,
+        )
     if not stat.S_ISREG(info.st_mode):
-        raise ReadRefused(f"{path.name} is not a regular file")
+        raise ReadRefused(
+            f"{path.name} is not a regular file", reason=ReadRefused.REASON_NOT_REGULAR
+        )
 
 
 def _refuse_unless_same_file(
@@ -396,12 +400,19 @@ def _refuse_unless_same_file(
     """
     if not _O_NOFOLLOW and not (checked.st_ino and opened.st_ino):
         raise ReadRefused(
-            f"{path.name} cannot be checked against a swap on this volume"
+            f"{path.name} cannot be checked against a swap on this volume",
+            reason=ReadRefused.REASON_UNVERIFIABLE,
         )
     if (opened.st_dev, opened.st_ino) != (checked.st_dev, checked.st_ino):
-        raise ReadRefused(f"{path.name} was replaced between its check and its open")
+        raise ReadRefused(
+            f"{path.name} was replaced between its check and its open",
+            reason=ReadRefused.REASON_SWAPPED,
+        )
     if not stat.S_ISREG(opened.st_mode):
-        raise ReadRefused(f"{path.name} is no longer a regular file")
+        raise ReadRefused(
+            f"{path.name} is no longer a regular file",
+            reason=ReadRefused.REASON_NOT_REGULAR,
+        )
 
 
 def _read_flags() -> int:
@@ -419,29 +430,20 @@ def _read_flags() -> int:
 
 
 def _open_nofollow(path: Path) -> int:
-    """Open `path` for a careful read; `ReadRefused` where the host refuses a link.
-
-    Only with `O_NOFOLLOW` in the flags does one of `_LINK_AT_OPEN_ERRNOS` mean
-    the path became a link after its check, so only then is it a refusal. Every
-    other failure, a file gone missing since the check included, is the host's
-    own error and leaves as it came.
-    """
+    """Open `path` without following symlinks; raise `ReadRefused` on link-at-open."""
     try:
         return os.open(path, _read_flags())
     except OSError as failure:
         if _O_NOFOLLOW and failure.errno in _LINK_AT_OPEN_ERRNOS:
             raise ReadRefused(
-                f"{path.name} is a symbolic link, or its path loops"
+                f"{path.name} is a symbolic link, or its path loops",
+                reason=ReadRefused.REASON_LINK,
             ) from failure
         raise
 
 
 def _read_at_most(descriptor: int, limit: int) -> bytes:
-    """Up to `limit` bytes from `descriptor`: all of it, or the first `limit`.
-
-    A loop because one `os.read` may return fewer bytes than asked with more to
-    come; only an empty read means the end.
-    """
+    """Read up to `limit` bytes from `descriptor` in chunks until EOF or cap."""
     chunks: list[bytes] = []
     remaining = limit
     while remaining > 0:
@@ -483,5 +485,8 @@ def read_bytes_nofollow(path: Path, *, max_bytes: int) -> NofollowRead:
     finally:
         os.close(descriptor)
     if len(data) > max_bytes:
-        raise ReadRefused(f"{path.name} is over {max_bytes} bytes")
+        raise ReadRefused(
+            f"{path.name} is over {max_bytes} bytes",
+            reason=ReadRefused.REASON_TOO_LARGE,
+        )
     return NofollowRead(data, opened)

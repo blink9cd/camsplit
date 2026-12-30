@@ -140,6 +140,7 @@ public struct ProblemRow: View {
       OpensPage(onOpen: openAction) {
         HealthRow(
           light: light, name: name, detail: compact ? inlineDetail : detail, time: time,
+          detailAlignment: time == nil ? .trailing : .leading,
           help: compact ? tooltip : help)
       }
       .opacity(opacity)

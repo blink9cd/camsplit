@@ -50,26 +50,38 @@ def _inside(path: Path, work: Path, step: str) -> str:
     return rel.as_posix()
 
 
+def _run_sort_key(path: Path) -> tuple[int, str]:
+    """Sort key parsing `run-<N>` numerically so `run-10` ranks above `run-9`."""
+    suffix = path.name.removeprefix(cs_area.RUN_PREFIX)
+    if suffix.isascii() and suffix.isdigit():
+        return (int(suffix), path.name)
+    return (-1, path.name)
+
+
 def _latest_run_dir(work: Path, tape: Path, *, required_file: str) -> Path:
     """Latest run folder for *tape* holding *required_file* inside *work*."""
     record = cd_record.latest_record(work, tape)
     if record is not None:
-        candidate = cd_open._resolve_inside(work, work / record["split_run"])
+        candidate = cd_open.resolve_inside(work, work / record["split_run"])
         if candidate is not None and (candidate / required_file).is_file():
             return candidate
     tape_dir = work / cs_area.slug(tape.stem)
     if not tape_dir.is_dir() or cs_resume.is_symlink_or_reparse(tape_dir):
         raise cd_job.JobFailed(f"no run holding {required_file} for {tape.name}")
+    try:
+        entries = list(tape_dir.iterdir())
+    except OSError as exc:
+        raise cd_job.JobFailed(f"cannot read {tape_dir}: {exc}") from exc
     runs = sorted(
         (
             p
-            for p in tape_dir.iterdir()
+            for p in entries
             if p.name.startswith(cs_area.RUN_PREFIX)
             and not cs_resume.is_symlink_or_reparse(p)
             and p.is_dir()
             and (p / required_file).is_file()
         ),
-        key=lambda p: p.name,
+        key=_run_sort_key,
         reverse=True,
     )
     if runs:
@@ -77,7 +89,7 @@ def _latest_run_dir(work: Path, tape: Path, *, required_file: str) -> Path:
     raise cd_job.JobFailed(f"no run holding {required_file} for {tape.name}")
 
 
-def _latest_clips_in_run(run_dir: Path) -> Path | None:
+def latest_clips_in_run(run_dir: Path) -> Path | None:
     """Newest non-symlink `clips` or `clips-N` dir under *run_dir*, or None."""
     try:
         entries = list(run_dir.iterdir())
@@ -99,17 +111,25 @@ def _latest_clips_in_run(run_dir: Path) -> Path | None:
     return found[0][1]
 
 
-def _count_mp4s(folder: Path) -> list[Path]:
+def count_mp4s(folder: Path) -> list[Path]:
     """Sorted regular non-hidden non-part `.mp4` files inside *folder*."""
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
+        return []
     return sorted(
         p
-        for p in folder.iterdir()
+        for p in entries
         if not cs_resume.is_symlink_or_reparse(p)
         and p.is_file()
         and not p.name.startswith(".")
-        and p.suffix == cs_cut.CLIP_SUFFIX
+        and p.suffix.lower() == cs_cut.CLIP_SUFFIX
         and not p.name.endswith(cs_cut.PART_SUFFIX)
     )
+
+
+_latest_clips_in_run = latest_clips_in_run
+_count_mp4s = count_mp4s
 
 
 def _write_pointer_record(
@@ -127,7 +147,10 @@ def _write_pointer_record(
         "categorize_run": _inside(target_run, work, "output"),
         "clips": clips,
     }
-    folder = cd_record.write_record(work, tape, record)
+    try:
+        folder = cd_record.write_record(work, tape, record)
+    except OSError as error:
+        raise cd_job.JobFailed(f"record: {error}") from error
     print(
         f"record: {folder.relative_to(work).as_posix()}/", file=sys.stdout, flush=True
     )
@@ -196,7 +219,8 @@ def _stage_cut(
     if done.code != 0:
         reason = done.errors[-1] if done.errors else f"exited {done.code}"
         raise cd_job.JobFailed(f"cut: {reason}")
-    clips_dir = Path(done.lines[-1].strip()) if done.lines else None
+    raw_dir = done.lines[-1].strip() if done.lines else ""
+    clips_dir = Path(raw_dir) if raw_dir else None
     if clips_dir is None or not clips_dir.is_dir():
         raise cd_job.JobFailed("cut: it named no clips folder")
     rows: list[cd_record.ClipRow] = [
@@ -262,7 +286,8 @@ def _stage_replan(
     if done.code != 0:
         reason = done.errors[-1] if done.errors else f"exited {done.code}"
         raise cd_job.JobFailed(f"replan: {reason}")
-    new_run = Path(done.lines[-1].strip()) if done.lines else None
+    raw_dir = done.lines[-1].strip() if done.lines else ""
+    new_run = Path(raw_dir) if raw_dir else None
     if new_run is None or not (new_run / cd_job.PLAN_NAME).is_file():
         raise cd_job.JobFailed("replan: it named no run folder")
     print("replanned 1", file=sys.stdout, flush=True)
@@ -302,7 +327,7 @@ def _stage_compare(
             break
     if out_dir is None:
         raise cd_job.JobFailed("compare: it named no output folder")
-    page = cd_open._resolve_inside(work, out_dir / "compare.html")
+    page = cd_open.resolve_inside(work, out_dir / "compare.html")
     if page is not None and page.is_file():
         try:
             opener([cd_open.OPEN_BIN, "--", str(page)])
@@ -324,7 +349,7 @@ def _stage_keep(
     sources: list[str] = []
     for key in ("categorize_run", "split_run"):
         rel = record[key]
-        real = cd_open._resolve_inside(work, work / rel)
+        real = cd_open.resolve_inside(work, work / rel)
         if real is not None and rel not in sources:
             sources.append(rel)
     if not sources:

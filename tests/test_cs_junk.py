@@ -124,6 +124,68 @@ class ClassifyRuleTests(unittest.TestCase):
         # Bright achromatic scene with low horizontal noise is picture, not stripes.
         self.assertIsNone(kind_of(feat(y_mean=225.0, y_std=35.0, noise=8.0)))
 
+    def test_mid_luma_vertical_sync_stripes_with_low_v_noise_is_snow(self) -> None:
+        # Neutral-chroma vertical loss-of-sync stripes below y=215 (e.g. y=208 or 195).
+        self.assertEqual(
+            kind_of(feat(y_mean=208.0, y_std=40.0, noise=22.1, v_noise=0.6)),
+            "snow",
+        )
+        self.assertEqual(
+            kind_of(feat(y_mean=195.0, y_std=40.0, noise=23.6, v_noise=0.2)),
+            "snow",
+        )
+
+    def test_mid_luma_neutral_scene_with_vertical_detail_is_content(self) -> None:
+        self.assertIsNone(
+            kind_of(feat(y_mean=195.0, y_std=40.0, noise=22.0, v_noise=10.0))
+        )
+
+    def test_colored_vertical_stripes_with_low_v_noise_is_content(self) -> None:
+        self.assertIsNone(
+            kind_of(
+                feat(
+                    y_mean=195.0,
+                    y_std=40.0,
+                    u_mean=150.0,
+                    v_mean=110.0,
+                    noise=22.0,
+                    v_noise=0.5,
+                )
+            )
+        )
+
+    def test_vhs_tracking_static_high_v_noise_is_snow(self) -> None:
+        # Horizontal-streak tracking static and heavy snow tails with high vertical noise.
+        self.assertEqual(
+            kind_of(
+                feat(
+                    y_mean=96.9,
+                    y_std=67.4,
+                    noise=11.9,
+                    v_noise=28.6,
+                    row_jump=11.4,
+                )
+            ),
+            "snow",
+        )
+        self.assertEqual(
+            kind_of(feat(y_mean=110.0, y_std=55.0, noise=22.0, v_noise=36.0)),
+            "snow",
+        )
+
+    def test_vhs_tracking_static_ratio_and_row_jump_is_snow(self) -> None:
+        self.assertEqual(
+            kind_of(feat(noise=11.0, v_noise=22.0, row_jump=7.0)),
+            "snow",
+        )
+
+    def test_clean_horizontal_stripes_scene_is_content(self) -> None:
+        # Low horizontal noise distinguishes clean horizontal stripes from VHS static.
+        self.assertIsNone(kind_of(feat(noise=3.0, v_noise=35.0, row_jump=35.0)))
+
+    def test_textured_scene_with_low_row_jump_is_content(self) -> None:
+        self.assertIsNone(kind_of(feat(noise=11.0, v_noise=22.0, row_jump=2.0)))
+
 
 class FirstSampleMotionTests(unittest.TestCase):
     def test_zero_motion_never_counts_as_unstable(self) -> None:

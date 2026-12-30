@@ -172,23 +172,41 @@ enum SecretFileStore {
   /// Advance one directory component under *parentFD* with `O_NOFOLLOW`.
   private static func stepDirectory(parentFD: Int32, name: String, create: Bool) throws -> Int32? {
     let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
-    let existing = openat(parentFD, name, flags)
-    if existing >= 0 { return existing }
-    let err = errno
-    if err == ELOOP || err == ENOTDIR { throw SecretStoreError.symlinkOrNonRegularFile }
-    guard err == ENOENT else { throw posixError(err) }
-    guard create else { return nil }
-    if mkdirat(parentFD, name, dirMode) != 0 && errno != EEXIST { throw lastError() }
-    let created = openat(parentFD, name, flags)
-    if created < 0 {
-      let openErr = errno
-      if openErr == ELOOP || openErr == ENOTDIR {
-        throw SecretStoreError.symlinkOrNonRegularFile
-      }
-      throw posixError(openErr)
+    if let existing = try openDirectoryComponent(parentFD: parentFD, name: name, flags: flags) {
+      return existing
     }
-    _ = fchmod(created, dirMode)
+    guard create else { return nil }
+    let didCreate = try ensureDirectoryComponent(parentFD: parentFD, name: name)
+    guard let created = try openDirectoryComponent(parentFD: parentFD, name: name, flags: flags)
+    else { throw posixError(ENOENT) }
+    if didCreate {
+      guard fchmod(created, dirMode) == 0 else {
+        let err = errno
+        close(created)
+        throw posixError(err)
+      }
+    }
     return created
+  }
+
+  /// Open one directory component under *parentFD*; returns nil on `ENOENT`, throws
+  /// `SecretStoreError.symlinkOrNonRegularFile` on `ELOOP`/`ENOTDIR`, else `POSIXError`.
+  private static func openDirectoryComponent(
+    parentFD: Int32, name: String, flags: Int32
+  ) throws -> Int32? {
+    let descriptor = openat(parentFD, name, flags)
+    if descriptor >= 0 { return descriptor }
+    let err = errno
+    if err == ENOENT { return nil }
+    if err == ELOOP || err == ENOTDIR { throw SecretStoreError.symlinkOrNonRegularFile }
+    throw posixError(err)
+  }
+
+  /// Create directory *name* under *parentFD* with `dirMode`; returns true if created now.
+  private static func ensureDirectoryComponent(parentFD: Int32, name: String) throws -> Bool {
+    if mkdirat(parentFD, name, dirMode) == 0 { return true }
+    if errno == EEXIST { return false }
+    throw lastError()
   }
 
   /// Read *leaf* under pinned *parentFD*: returns nil ONLY on `ENOENT`; throws
@@ -209,8 +227,12 @@ enum SecretFileStore {
     guard info.st_mode & S_IFMT == S_IFREG else {
       throw SecretStoreError.symlinkOrNonRegularFile
     }
+    return try readBounded(descriptor: descriptor, maxBytes: SecretCodec.maxBytes)
+  }
 
-    let limit = SecretCodec.maxBytes + 1
+  /// Read up to *maxBytes* from *descriptor*, throwing `SecretWriteError.tooLarge` if larger.
+  private static func readBounded(descriptor: Int32, maxBytes: Int) throws -> Data {
+    let limit = maxBytes + 1
     var data = Data()
     var buffer = [UInt8](repeating: 0, count: 4096)
     while data.count < limit {
@@ -225,9 +247,7 @@ enum SecretFileStore {
       if count == 0 { break }
       data.append(buffer, count: count)
     }
-    if data.count > SecretCodec.maxBytes {
-      throw SecretWriteError.tooLarge
-    }
+    if data.count > maxBytes { throw SecretWriteError.tooLarge }
     return data
   }
 
@@ -241,26 +261,35 @@ enum SecretFileStore {
     var closed = false
     do {
       guard fchmod(tmpFD, fileMode) == 0 else { throw lastError() }
-      try data.withUnsafeBytes { raw in
-        guard let base = raw.baseAddress else { return }
-        var written = 0
-        while written < raw.count {
-          let step = Darwin.write(tmpFD, base.advanced(by: written), raw.count - written)
-          if step < 0 {
-            if errno == EINTR { continue }
-            throw lastError()
-          }
-          written += step
-        }
-      }
+      try writeAll(descriptor: tmpFD, data: data)
       guard fsync(tmpFD) == 0 else { throw lastError() }
       close(tmpFD)
       closed = true
       guard renameat(parentFD, tmpName, parentFD, leaf) == 0 else { throw lastError() }
+      if fsync(parentFD) != 0 {
+        let err = errno
+        if err != EINVAL && err != ENOTSUP { throw posixError(err) }
+      }
     } catch {
       if !closed { close(tmpFD) }
       _ = unlinkat(parentFD, tmpName, 0)
       throw error
+    }
+  }
+
+  /// Write every byte of *data* to *descriptor*, retrying on `EINTR`.
+  private static func writeAll(descriptor: Int32, data: Data) throws {
+    try data.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return }
+      var written = 0
+      while written < raw.count {
+        let step = Darwin.write(descriptor, base.advanced(by: written), raw.count - written)
+        if step < 0 {
+          if errno == EINTR { continue }
+          throw lastError()
+        }
+        written += step
+      }
     }
   }
 

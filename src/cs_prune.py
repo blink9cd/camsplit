@@ -103,8 +103,8 @@ def stamp_changes(
     """Each stable clock jump's and marked day change's reading interval, in tape seconds.
 
     These are the changes a `clock` or `date` mark shows, so the ones a taken run must
-    never hide. A day one on is a recording running past midnight, no change, so
-    it is not listed.
+    never hide. A +1 day midnight rollover (no clock time, or 22:00 to 03:00) is not
+    listed as a date change.
     """
     jumps = [
         (a.t, b.t)

@@ -183,3 +183,46 @@ func aStartThatCannotSpawnReportsWhy() async throws {
   #expect(!handle.isCanceled)
   #expect(report.canceledAtDone == false)
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func cancelDeliversSigtermBeforeEscalatingToSigkill() async throws {
+  let scratch = try Scratch()
+  let pidFile = scratch.folder.appendingPathComponent("leader.pid")
+  let marker = scratch.folder.appendingPathComponent("sigterm.seen")
+  // The leader traps SIGTERM and writes a marker before exiting: SIGKILL cannot be caught,
+  // so the marker only exists when cancel delivers SIGTERM first.
+  let script = """
+    trap 'echo caught > "\(marker.path)"; exit 0' TERM
+    echo $$ > "\(pidFile.path)"
+    while true; do sleep 1 & wait $!; done
+    """
+  let report = start(try scratch.script(script))
+  let pgid = try #require(await writtenPid(pidFile))
+  let handle = try #require(report.handle)
+  handle.cancel()
+  #expect(await eventually(within: ProcessCommandRunner.graceSeconds + 3) { report.reports > 0 })
+  #expect(FileManager.default.fileExists(atPath: marker.path))
+  #expect(report.canceledAtDone == true)
+  #expect(await groupGone(pgid))
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func cancelEscalatesToSigkillWhenSigtermIsIgnored() async throws {
+  let scratch = try Scratch()
+  let pidFile = scratch.folder.appendingPathComponent("stubborn.pid")
+  let script = """
+    trap '' TERM
+    echo $$ > "\(pidFile.path)"
+    sleep 30
+    """
+  let report = start(try scratch.script(script))
+  let pgid = try #require(await writtenPid(pidFile))
+  let handle = try #require(report.handle)
+  handle.cancel()
+  #expect(await eventually(within: ProcessCommandRunner.graceSeconds + 4) { report.reports > 0 })
+  #expect(report.outcome == .exited(code: 128 + SIGKILL, output: Data(), errorTail: ""))
+  #expect(report.canceledAtDone == true)
+  #expect(await groupGone(pgid))
+}

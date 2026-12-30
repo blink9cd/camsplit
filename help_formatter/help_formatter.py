@@ -56,6 +56,7 @@ dependencies and cannot fail at import time.
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 
 # Stand-ins for "-" while argparse wraps. textwrap breaks a word only at a hyphen or an
 # em dash spelled "--", both ASCII "-", and never at another non-whitespace character, so
@@ -171,3 +172,17 @@ class UnsetHidingFormatter(ReqAwareDefaultsFormatter):
         if default is None or (isinstance(default, (list, tuple)) and not default):
             return action.help
         return super()._get_help_string(action)
+
+
+def cli_path(raw: str) -> Path:
+    """Argparse type: filesystem ``Path`` without embedded NUL bytes."""
+    if "\x00" in raw:
+        raise argparse.ArgumentTypeError("path must not contain NUL bytes")
+    return Path(raw)
+
+
+def no_nul_str(raw: str) -> str:
+    """Argparse type: string path option without embedded NUL bytes."""
+    if "\x00" in raw:
+        raise argparse.ArgumentTypeError("path must not contain NUL bytes")
+    return raw

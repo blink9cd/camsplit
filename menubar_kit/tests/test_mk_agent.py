@@ -398,6 +398,18 @@ class InstallFailureTest(AgentCase):
         self.assertEqual(self.install(), 0)
         self.assertFalse(leftover.exists())
 
+    @unittest.skipIf(sys.platform == "win32", "install_app requires POSIX")
+    def test_a_symlinked_staging_path_is_refused(self) -> None:
+        (target := self.kit.home.parent / "outside-staging").mkdir()
+        (sentinel := target / "keep.txt").write_bytes(b"keep")
+        self.kit.paths.data_dir.mkdir(parents=True, exist_ok=True)
+        (staging := self.kit.paths.data_dir / f".staging-{fx.PID}").symlink_to(target)
+        with self.assertRaisesRegex(mk_bundle.Refused, "symlinked staging path"):
+            self.install()
+        state = (staging.is_symlink(), staging.resolve(), sentinel.read_bytes())
+        self.assertEqual(state, (True, target.resolve(), b"keep"))
+        self.assertNotIn("build", self.kit.log)
+
     def test_a_dead_installs_staging_folder_is_swept(self) -> None:
         dead = self.kit.paths.data_dir / f".staging-{fx.DEAD_PID}"
         dead.mkdir(parents=True)

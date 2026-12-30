@@ -235,6 +235,10 @@ class ResumeSecurityAndFingerprintTests(unittest.TestCase):
             cs_categorize_resume.load_reusable(self.cat, self.settings), {}
         )
 
+    def test_run_dirs_returns_empty_on_iterdir_permission_error(self) -> None:
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+            self.assertEqual(cs_categorize_resume._run_dirs(self.cat), [])
+
 
 if __name__ == "__main__":  # pragma: no cover - direct entry point
     unittest.main()

@@ -29,6 +29,7 @@ from typing import Final
 
 import bounded_run
 
+import dk_spool
 from dk_actions import ProgressReading, ProgressSpec
 from dk_history import checked_record_path
 from dk_manifest import fill_template
@@ -110,7 +111,9 @@ def run_streamed(
     callback raised, the tree killed first.
     """
     lines = _Lines(on_line)
-    with bounded_run.stream_bounded(argv, timeout=timeout) as stream:
+    with bounded_run.stream_bounded(
+        argv, timeout=timeout, new_process_group=dk_spool.is_win32()
+    ) as stream:
         on_start(stream.pid)
         while byte := stream.read(1):
             lines.feed(byte)
@@ -148,8 +151,11 @@ def record_path(spec: RecordSpec | None, stdout: str) -> str | None:
     """
     if spec is None:
         return None
-    matches = [m for m in map(spec.pattern.search, stdout.splitlines()) if m]
+    lines = (line.removesuffix("\r") for line in stdout.split("\n"))
+    matches = [m for m in map(spec.pattern.search, lines) if m]
     if not matches:
         return None
     folder = matches[-1].group(RECORD_GROUP)
+    if folder is None:
+        return None
     return checked_record_path(f"{folder}/{spec.file}")

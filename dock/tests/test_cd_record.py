@@ -242,13 +242,13 @@ class RecordFileTest(unittest.TestCase):
             json.dumps(self._mine("huge")).encode("utf-8")
         )
         with mock.patch.object(cd_record, "MAX_RECORD_BYTES", 50):
-            self.assertIsNone(cd_record._parsed(self.dock / "run-05" / "record.json"))
+            self.assertIsNone(cd_record.parsed(self.dock / "run-05" / "record.json"))
         (self.dock / "run-05" / "record.json").unlink()
         # Non-regular record.json (directory, and non-regular fd via fstat).
         (self.dock / "run-06").mkdir()
         (self.dock / "run-06" / "record.json").mkdir()
         with mock.patch.object(cd_record.stat, "S_ISREG", return_value=False):
-            self.assertIsNone(cd_record._parsed(self.dock / "run-01" / "record.json"))
+            self.assertIsNone(cd_record.parsed(self.dock / "run-01" / "record.json"))
         latest = cd_record.latest_record(self.work, self.tape)
         assert latest is not None
         self.assertEqual(latest["split_run"], "good")
@@ -267,6 +267,11 @@ class RecordFileTest(unittest.TestCase):
         with mock.patch.object(cd_record.os, "fsync", wraps=cd_record.os.fsync) as sync:
             cd_record.write_record(self.work, self.tape, _record())
         sync.assert_called_once()
+
+    def test_latest_record_returns_none_on_iterdir_permission_error(self) -> None:
+        self.dock.mkdir(parents=True)
+        with mock.patch.object(Path, "iterdir", side_effect=PermissionError("denied")):
+            self.assertIsNone(cd_record.latest_record(self.work, self.tape))
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite's direct entry point

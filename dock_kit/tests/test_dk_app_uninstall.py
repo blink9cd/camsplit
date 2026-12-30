@@ -7,6 +7,7 @@ is one the scripted install put in a temporary home's Applications folder.
 from __future__ import annotations
 
 import dataclasses
+import errno
 import os
 import plistlib
 import sys
@@ -158,6 +159,24 @@ class UninstallRefusalTest(UninstallCase):
             self.uninstall()
         self.assertIn("could not remove", str(caught.exception))
         self.assertTrue(self.kit.installed().exists())
+
+    def test_a_cross_volume_rename_removes_bundle_in_place(self) -> None:
+        exdev = OSError(errno.EXDEV, "cross-device link")
+        with mock.patch.object(dk_app_install.os, "rename", side_effect=exdev):
+            self.assertTrue(self.uninstall())
+        self.assertFalse(self.kit.installed().exists())
+
+    def test_a_cross_volume_rmtree_failure_is_build_failed(self) -> None:
+        exdev = OSError(errno.EXDEV, "cross-device link")
+        with (
+            mock.patch.object(dk_app_install.os, "rename", side_effect=exdev),
+            mock.patch.object(
+                dk_app_install.shutil, "rmtree", side_effect=PermissionError("denied")
+            ),
+            self.assertRaises(BuildFailed) as caught,
+        ):
+            self.uninstall()
+        self.assertIn("could not remove", str(caught.exception))
 
     def test_run_uninstall_answers_1_for_a_failed_step(self) -> None:
         with mock.patch.object(

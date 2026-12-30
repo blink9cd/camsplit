@@ -319,12 +319,13 @@ class RunWatch:
             running = _with_progress(running, reading)
         if running == self._running:
             return
-        self._running = running
         try:
-            write(self._state, self._running)
+            write(self._state, running)
         except OSError as error:
             # The type alone: the error's text may hold a path naming the home folder.
             self._warn(f"could not update {RUNNING_NAME}: {type(error).__name__}\n")
+        else:
+            self._running = running
 
     def _take_record(self, line: str) -> None:
         """Keep *line*'s record path when it is the first that passes the check."""
@@ -333,6 +334,8 @@ class RunWatch:
         match = self._record_spec.pattern.search(line)
         if match is not None:
             folder = match.group(RECORD_GROUP)
+            if folder is None:
+                return
             path = checked_record_path(f"{folder}/{self._record_spec.file}")
             if path is not None and len(path) <= RECORD_LIMIT:
                 self._record = path

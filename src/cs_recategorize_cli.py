@@ -14,6 +14,7 @@ from typing import Final
 
 import cs_categorize_overrides
 import cs_commands
+import cs_names
 import cs_recategorize
 from cs_errors import UsageError
 
@@ -102,12 +103,13 @@ def run_recategorize(args: argparse.Namespace, *, tool_version: str) -> int:
         print(f"warning: {warning}", file=sys.stderr)
     for change in outcome.changes:
         print(
-            f"{prefix}{change.old_relpath} -> {change.new_relpath}",
+            f"{prefix}{cs_names.printable(str(change.old_relpath))} -> "
+            f"{cs_names.printable(str(change.new_relpath))}",
             file=sys.stdout,
         )
     print(
         f"{prefix}recategorized {outcome.changed_count} of {outcome.total_count} clips "
-        f"in {outcome.target_dir}",
+        f"in {cs_names.printable(str(outcome.target_dir))}",
         file=sys.stdout,
     )
     return 0

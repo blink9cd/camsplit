@@ -62,6 +62,8 @@ def _argv_part(
 ) -> str:
     """One command part with its placeholder filled or its relative path resolved."""
     if part == ITEM_PLACEHOLDER:
+        if item is None:
+            raise ManifestError(f"no item given for {ITEM_PLACEHOLDER}")
         return str(item)
     if part == FILE_PLACEHOLDER:
         if file is None:

@@ -339,10 +339,15 @@ def _run_job(
             values=dict(outcome.values),
         )
         record = _with_record(record, outcome.record, outcome.record_base)
-        dk_history.append(state, record)
+        try:
+            dk_history.append(state, record)
+        except BaseException:
+            if job.item is None and outcome.record is not None:
+                dk_global_record.remove_records(state, (job.job_id,))
+            raise
+        dk_spool.finish(job)
         # The installed app gets the result when it may post it (dk_handoff).
         _announce(manifest, state, job, seams)
-        dk_spool.finish(job)
     finally:
         dk_running.clear_stop(state)
     return record
@@ -434,8 +439,9 @@ def _run_or_refuse(
         if action.progress is None
         else functools.partial(read_progress, action.progress)
     )
+    record_spec = action.record if item is None else manifest.record_for(name)
     watch = dk_running.RunWatch(
-        state, job, started, render, write_through, manifest.record_for(name), base
+        state, job, started, render, write_through, record_spec, base
     )
     timeout = action.timeout_seconds
     try:
@@ -473,12 +479,15 @@ def _finished_outcome(
         reason=stderr_reason(run.stderr, item),
         action=action,
     )
+    record_spec = (
+        manifest.actions[action].record if item is None else manifest.record_for(action)
+    )
     return _Outcome(
         run.exit_code,
         summary,
         stderr,
         summary_values(manifest, run.stdout, action=action),
-        record_path(manifest.record_for(action), run.stdout),
+        record_path(record_spec, run.stdout),
     )
 
 

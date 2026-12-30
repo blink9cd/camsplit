@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 import sys
 
 _HERE = Path(__file__).resolve().parent
@@ -100,7 +101,8 @@ class LoadEdgeTests(unittest.TestCase):
         (notes / "rename_map.json").write_text(
             json.dumps(["not-a-dict"]), encoding="utf-8", newline="\n"
         )
-        self.assertEqual(cs_compile_load._load_rename_map(self.root), {})
+        with self.assertRaises(InputError):
+            cs_compile_load._load_rename_map(self.root)
 
         (notes / "rename_map.json").write_text(
             json.dumps({"good.mp4": "by_year/1994/good.mp4", "bad": 123}),
@@ -201,15 +203,15 @@ class LoadEdgeTests(unittest.TestCase):
             newline="\n",
         )
         probed = iter([_stream(width=720), _stream(width=640)])
-        outcome = cs_compile.compile_categorized(
-            self.root,
-            CompileSettings(groups=("day",), overlay="none", normalize="copy"),
-            out_dir=Path(self._tmp.name) / "out",
-            tool_version="0.6.0",
-            prober=lambda _p: next(probed),
-        )
-        self.assertFalse(outcome.units[0].ok)
-        self.assertIn("incompatible streams", outcome.units[0].reason or "")
+        with self.assertRaisesRegex(UsageError, "incompatible streams"):
+            cs_compile.compile_categorized(
+                self.root,
+                CompileSettings(groups=("day",), overlay="none", normalize="copy"),
+                out_dir=Path(self._tmp.name) / "out",
+                tool_version="0.6.0",
+                runner=mock.Mock(),
+                prober=lambda _p: next(probed),
+            )
 
     def test_filter_clips_rejects_mismatched_month(self) -> None:
         clip_path = self.root / "by_year/1994/1994-12-25/a.mp4"

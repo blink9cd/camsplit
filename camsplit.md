@@ -700,7 +700,7 @@ synchronized with disk paths, and persist merged overrides to `overrides.json` i
 
 | Option | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `--categorized-dir` | yes | — | Existing `categorized/run-NN` folder containing `categorize.json` |
+| `--categorized-dir` | yes | none | Existing `categorized/run-NN` folder containing `categorize.json` |
 | `--overrides` | no | `None` | JSON file mapping raw clip filenames, compact tags (`T3-1 c31`), or on-disk names to verified dates or `{"undated": true}` |
 | `--shift` | no | `[]` | Repeatable `<tape>[ cN\| cN..cM]:<+N\|-N>` year-shift rule (clamps Feb 29 to Feb 28 in non-leap years) |
 | `--out-dir` | no | `None` | Write a separate categorized folder instead of updating in place |
@@ -710,17 +710,19 @@ synchronized with disk paths, and persist merged overrides to `overrides.json` i
 
 `compile` merges dated clips from `--categorized-dir` into chronological day-long,
 month-long, and/or year-long MP4 videos (`src/cs_compile.py`, `src/cs_compile_load.py`,
-`src/cs_compile_cards.py`, `src/cs_compile_media.py`, `src/cs_compile_cli.py`). By default
-it emits `<out-dir>/by_day/<YYYY-MM-DD>.mp4` and `<out-dir>/by_year/<YYYY>.mp4` (`--group day+year`; `month` is
-opt-in via `--group month` or `--group all`), inserts a 2-second date title card whenever
-the calendar date changes (`--overlay date-card`), and embeds MP4 chapter markers titled
-`<YYYY-MM-DD> — <summary>` (disable with `--no-chapters`). Outputs are written atomically
-into `--out-dir` (default `<categorized-dir>/compilations`) alongside `compile.json`;
-undated clips are skipped and recorded in `compile.json`.
+`src/cs_compile_cards.py`, `src/cs_compile_media.py`, `src/cs_compile_poster.py`,
+`src/cs_compile_cli.py`). By default it emits `<out-dir>/by_day/<YYYY>/<YYYY-MM-DD>.mp4`
+and `<out-dir>/by_year/<YYYY>.mp4` (`--group day+year`; `month` is opt-in via `--group
+month` or `--group all`, writing `<out-dir>/by_month/<YYYY>/<YYYY-MM>.mp4`), inserts a
+2-second date title card whenever the calendar date changes (`--overlay date-card`),
+attaches a representative poster frame, and embeds MP4 chapter markers (disable with
+`--no-chapters`). Outputs are written atomically into `--out-dir` (default
+`<categorized-dir>/compilations`) alongside `compile.json`; undated clips are skipped
+and recorded in `compile.json`.
 
 | Option | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `--categorized-dir` | yes | — | Categorized output folder holding `categorize.json` and dated clips |
+| `--categorized-dir` | yes | none | Categorized output folder holding `categorize.json` and dated clips |
 | `--group` | no | `day+year` | Compilations to emit: `day`, `month`, `year`, `day+year`, or `all` |
 | `--year` | no | `[]` | Include only clips from this `YYYY` year (repeatable) |
 | `--month` | no | `[]` | Include only clips from this `YYYY-MM` month (repeatable) |
@@ -1325,6 +1327,7 @@ folder is cut to the part below it.
 | `--date-overrides FILE` | none | JSON file mapping clip file names to verified dates (`{"day": "YYYY-MM-DD", "time": "HH:MM"}`, `time` optional) or `{"undated": true}`, overriding the stamp vote. |
 | `--work DIR` | the nearest ancestor named `work` | The folder `categorized` is made in. |
 | `--min-confidence SHARE` | 0.8 | The share of a clip's stamp readings its date needs to be trusted, above 0 and at most 1. |
+| `--reset-years YEARS` | none | Comma-separated 4-digit years to flag as `reset-clock` (for example `1986` or `1986,1990`), in addition to any year seen with January 1 on a tape. |
 | `--link` | off | Hard-link each clip instead of copying it. One volume only, and never edit a linked clip in place, since that edits the original. |
 | `--resume` | off | Carry over clips that already passed in an earlier matching run (`categorize.json` or `progress.jsonl`) instead of re-running OCR, scene captions, and transcription. |
 | `--clean-names` | off | Name output clips cleanly from date, short scene or title summary, and compact tape tag (`YYYY-MM-DD - <summary> (<tag> cNN).mp4` for dated clips, `<tag> cNN - <summary>.mp4` for undated). When scene captions and title text are unavailable (for example without Ollama or with `--no-scene`), falls back to the clean date and compact tag without a summary. |
@@ -1344,8 +1347,10 @@ folder is cut to the part below it.
 <work>/categorized/run-01/
   by_year/1997/1997-06-14_1541_tape_clip07.mp4   a clip whose date is trusted
   by_year/1997/1997-06-14_1541_tape_clip07.txt   its text record
-  undated/tape_clip08.mp4                        a clip with any flag raised
-  undated/tape_clip08.txt
+  undated/no_date/tape_clip08.mp4                a clip with no date stamp (no-stamp)
+  undated/no_date/tape_clip08.txt
+  undated/untrusted_date/tape_clip09.mp4         a clip with any other flag raised
+  undated/untrusted_date/tape_clip09.txt
   categorize.json                                the run's record
 ```
 
@@ -1363,10 +1368,10 @@ A clip with no dated readings in its span is flagged `no-stamp` and nothing else
 
 | Flag | Raised when |
 | --- | --- |
-| `no-stamp` | No stamp reading inside the clip's span gave a date. |
-| `low-confidence` | The winning date's share of the readings is under `--min-confidence`, or fewer than 3 readings gave a date. |
+| `no-stamp` | No stamp reading inside the clip's span gave a date (routes to `undated/no_date/`). |
+| `low-confidence` | The winning date's share of the readings is under `--min-confidence`, or fewer than 3 readings gave a date (a unanimous 2-of-2 vote passes on clips shorter than 3 s). |
 | `implausible` | The voted year is before 1980 or after this year. |
-| `reset-clock` | The voted date is January 1, which is what a camcorder's reset clock shows. |
+| `reset-clock` | The voted date is January 1, falls in a year seen with January 1 on the same tape (reset-year drift), or falls in `--reset-years`. |
 | `out-of-order` | The voted date is earlier than the nearest dated clips on both sides of it on the same tape. |
 
 ### The text record
@@ -1415,15 +1420,17 @@ its text record are kept. The camera date is the camera clock's, and it may be w
 ### categorize.json
 
 Beside the copies, `categorize.json` records the run: the `schema` and `tool_version`,
-the `settings` (including `this_year`, the latest year taken as plausible), with
-`transcript` as `auto`, `require`, or `off`, `scene` as `auto`, `require`, or `off`,
-`caption_model`, and `ollama_models`, under schema `2`, each input (the clips folder,
-plan, signals, and splits paths, and every file read with its size, modification time,
-SHA-256, and whether it `changed`), one row per clip (its source, tape, index, span,
-destination, vote, flags, title status, each clip's `scene` status and detail beside its
-`transcript` (the caption itself is in the text record), `ok`, and `reason`), and the
-`passed` and `failed` counts. Each input is fingerprinted before the run and confirmed
-after it. An input that changed is recorded, and the run exits 1.
+the `settings` (including `this_year`, the latest year taken as plausible, `clean_names`,
+`separate_notes`, and `reset_years`), with `transcript` as `auto`, `require`, or `off`,
+`scene` as `auto`, `require`, or `off`, `caption_model`, and `ollama_models`, under
+schema `2`, each input (the clips folder, plan, signals, and splits paths, and every file
+read with its size, modification time, SHA-256, and whether it `changed`), one row per
+clip (its source, tape, index, span, destination, `vote` including `override` when
+verified via `--date-overrides` or `recategorize`, flags, title status, each clip's
+`scene` status and detail beside its `transcript` (the caption itself is in the text
+record), `ok`, and `reason`), and the `passed` and `failed` counts. Each input is
+fingerprinted before the run and confirmed after it. An input that changed is recorded,
+and the run exits 1.
 
 ### Exit codes
 
@@ -1776,13 +1783,13 @@ A variant's `name` and `filter`, and `--baseline`, are held to the same checks a
 picture run (the length, one linear chain, the chain ending where it seems to, no
 option beginning with `/`), by the same code, against a second allowlist: the built-in
 list's (`highpass`, `bandreject`, `afftdn`, `adeclick`, `adeclip`,
-`loudnorm`, `dynaudnorm`) and `anull`, `lowpass`, `equalizer`, `volume`, `acompressor`,
-`alimiter`, `agate`, and `speechnorm` (`ALLOWED_AUDIO_FILTERS`). Each was checked in
-`ffmpeg -h filter=<name>` to take no path, but for `loudnorm`, whose `stats_file`
-writes its measurements: like `deshake` in the picture list, it takes only named
-options here, never `stats_file`. `arnndn` is not allowed, since its `model` reads a
-file, and neither is a filter that changes the audio's length or rate (`atempo`,
-`atrim`, `aresample`), which no cleanup needs. Neither list admits the other's names:
+`loudnorm`, `dynaudnorm`) and `anull`, `aresample`, `lowpass`, `equalizer`, `volume`,
+`acompressor`, `alimiter`, `agate`, and `speechnorm` (`ALLOWED_AUDIO_FILTERS`). Each was
+checked in `ffmpeg -h filter=<name>` to take no path, but for `loudnorm`, whose
+`stats_file` writes its measurements: like `deshake` in the picture list, it takes only
+named options here, never `stats_file`. `arnndn` is not allowed, since its `model` reads a
+file, and neither is a filter that changes the audio's speed or trims it (`atempo`,
+`atrim`), which no cleanup needs. Neither list admits the other's names:
 a picture filter under `--audio`, or an audio filter without it, exits 2 naming the
 variant (or `--baseline`) and listing the filters the run allows. Omitted, the
 built-in audio list, in this order:
@@ -1982,7 +1989,7 @@ in range or one of the listed words, so no text typed on the command line reache
 
 | Step | Option | Default | Filter |
 | --- | --- | --- | --- |
-| Deinterlace | `--deinterlace {auto,on,off}` | `auto` | `bwdif=mode=send_frame:parity=<tff or bff>:deint=all` |
+| Deinterlace | `--deinterlace {auto,on,off}` | `auto` | `bwdif=mode=send_frame:parity=<tff or bff>:deint=all,fps=<rate>` |
 | Head-switching band | `--band-lines LINES`, 0 to 64 | `12` | `drawbox=x=0:y=ih-LINES:w=iw:h=LINES:color=black:t=fill` |
 | Chroma shift | `--chroma-shift PIXELS`, 0 to 16 | `4` | `chromashift=cbh=-PIXELS:crh=-PIXELS` |
 | Denoise | `--denoise {light,none}` | `light` | `hqdn3d=2:1.5:3:2.25` |
@@ -2011,8 +2018,7 @@ idet's counts, even when the verdict is not `interlaced`: bottom first when it r
 more bottom-first frames than top-first, and top first on a tie or with no reading. A
 clip cut and re-encoded carries no field order of its own, and `bwdif` told nothing
 would assume top first; a grainy interlaced clip that idet reads `undetermined`, forced
-with `--deinterlace on`, still gets the order most of its called frames showed. `send_frame` keeps one frame per frame, so a
-clip's rate and length are unchanged.
+with `--deinterlace on`, still gets the order most of its called frames showed. `send_frame` keeps one frame per frame, and `fps=<rate>` immediately after `bwdif` normalizes constant frame rate from the clip's probed rate so a dropped-frame VFR tail cannot stretch the last frame's duration.
 
 ### The encode
 
@@ -2042,10 +2048,12 @@ one fixed chain, in this order, and encodes it as AAC at 192k, the format and bi
 everywhere (`--no-audio` copies every audio stream unchanged instead):
 
 ```text
-highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm
+aresample=async=1:first_pts=0,highpass=f=80,adeclip=w=15:o=50,afftdn=nr=16:nf=-30:tn=1,dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled
 ```
 
-An 80 Hz high-pass takes out rumble, `adeclip=w=15:o=50` repairs clipped peaks before the
+`aresample=async=1:first_pts=0` leads so audio PTS gaps from VHS digitizer captures are
+padded with silence instead of shrinking the decoded stream and breaking A/V sync. An
+80 Hz high-pass takes out rumble, `adeclip=w=15:o=50` repairs clipped peaks before the
 denoiser changes the waveform (with a 15 ms window and 50% overlap so heavily saturated
 audio stays faster than real time instead of stalling in `adeclip`'s default 55 ms / 75%
 window), a medium `afftdn` takes the tape hiss down, and
@@ -2076,13 +2084,13 @@ last:
   "source": "clips",
   "settings": {"deinterlace": "auto", "band_lines": 12, "chroma_shift": 4,
                "denoise": "light", "crf": 18, "preset": "medium",
-               "audio": {"codec": "aac", "filter": "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm", "bitrate": "192k"}},
+               "audio": {"codec": "aac", "filter": "aresample=async=1:first_pts=0,highpass=f=80,adeclip=w=15:o=50,afftdn=nr=16:nf=-30:tn=1,dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled", "bitrate": "192k"}},
   "clips": [
     {"file": "<slug>_clip01.mp4", "status": "OK", "reason": null,
      "idet": {"tff": 3, "bff": 2810, "progressive": 40, "undetermined": 61,
               "verdict": "interlaced"},
      "deinterlace": {"applied": true, "parity": "bff", "why": "idet read it interlaced"},
-     "filter": "bwdif=mode=send_frame:parity=bff:deint=all,drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25"}
+     "filter": "bwdif=mode=send_frame:parity=bff:deint=all,fps=30000/1001,drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25"}
   ],
   "skipped": [{"file": "notes.txt", "reason": "not a .mp4 clip"}]
 }
@@ -2141,7 +2149,7 @@ options:
   --preset PRESET       x264 speed preset, ultrafast to placebo: slower packs
                         smaller (default: medium)
   --audio               filter every audio stream through the chosen chain
-                        (highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm)
+                        (aresample=async=1:first_pts=0,highpass=f=80,adeclip=w=15:o=50,afftdn=nr=16:nf=-30:tn=1,dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled)
                         into AAC at 192k (default: True)
   --no-audio            copy every audio stream unchanged instead of filtering
                         it
@@ -2262,11 +2270,13 @@ skip writing the marker.
   excerpt, reads the stream, length and level probes, checks each file's length, and
   builds every argv, all pure; `cs_compare_audio_page.py` writes its `compare.json` and
   `compare.html`; and `cs_compare_audio_cli.py` holds the audio run itself.
-  `clean` keeps to four modules of its own:
+  `clean` keeps to modules of its own:
   `cs_clean.py` checks its settings and builds each clip's deinterlace choice, filter
   chain and `ffmpeg` argv, all pure; `cs_clean_run.py` runs a clips folder;
-  `cs_clean_record.py` writes `clean.json`; and `cs_clean_cli.py` holds the command's
-  parser and its runner. `cs_names.py`, which both share, cuts folder paths out of a
+  `cs_poster.py` selects a representative poster frame and muxes it into the MP4 as an
+  `attached_pic` stream; `cs_clean_record.py` writes `clean.json`; and `cs_clean_cli.py`
+  holds the command's parser and its runner. `cs_names.py`, which both share, cuts folder
+  paths out of a
   failure reason and escapes control characters in what is printed.
   `cs_stage_commands.py` adds `compare`'s, `clean`'s, `compile`'s, `keep`'s,
   `recategorize`'s, and `reclock`'s parsers, so `camsplit.py` makes one call for all six.
@@ -2308,14 +2318,17 @@ skip writing the marker.
     validates `--date-overrides` JSON files; `cs_categorize_validate.py` validates
     `--categorized-dir` and input paths; `cs_categorize_names.py` builds clean clip
     names (`--clean-names`) and mirrored `notes/` sidecar paths (`--separate-notes`);
+    `cs_categorize_reread.py` samples extra frames for borderline date votes;
     `cs_ollama_server.py` manages the private
     loopback Ollama server; `cs_ollama_api.py` sends loopback-only caption requests; and
     `cs_scene.py` masks frames, prompts the vision model, and cleans the caption.
   - `recategorize`, `compile`, `keep`, `reclock`, and interactive review:
-    `cs_recategorize.py`, `cs_recategorize_plan.py`, and `cs_recategorize_cli.py` plan and
+    `cs_recategorize.py`, `cs_recategorize_fs.py`, `cs_recategorize_plan.py`, and
+    `cs_recategorize_cli.py` plan and
     apply in-place or `--out-dir` date overrides and year shifts without re-running OCR,
     captions, or transcription; `cs_compile.py`, `cs_compile_load.py`,
-    `cs_compile_cards.py`, `cs_compile_media.py`, and `cs_compile_cli.py` group dated
+    `cs_compile_cards.py`, `cs_compile_media.py`, `cs_compile_poster.py`, and
+    `cs_compile_cli.py` group dated
     clips, render date cards or corner overlays, and mux chronological day/month/year MP4
     compilations with chapters; `cs_keep.py` and `cs_keep_cli.py` copy chosen outputs out
     of `--work` without overwriting and write `.scratch-done`; `cs_reclock.py` and
@@ -2506,7 +2519,7 @@ named are `analyze`'s.
 | `cut+date` | high | A hard cut the clock cannot judge, with a different stable date on each side of it within `--clock-window`. |
 | `cut` | medium | A hard cut with no clock reading on one side of it within `--clock-window`. The reason says the clock is unreadable, or `cut, date-only stamp` when neither side has a clock reading and a stable date lies on both sides and is the same, or on one side only: a date never rejects a cut. |
 | `clock` | medium | A clock jump between two stable readings with no junk run and no other boundary between them, placed midway, for recordings joined without a visible cut. A jump one misread digit explains at a minute rollover or a whole number of days off (`--misread-digits`), or one the clock reverts within `--revert-window`, is rejected instead (below). |
-| `date` | medium | A change of stable date with no junk run and no other boundary between the two readings, placed midway, or on the strongest picture change between them when one reaches `--date-snap-floor` (below). A clock boundary counts across the whole span of its own two readings, ends included, so one recording change never gives both, and a stamped reading that ends a clock pair also blocks a day pair that starts at it. A change of exactly one day on is a recording running past midnight and is not a boundary. A change the date reverts within `--revert-window` is rejected instead (below). |
+| `date` | medium | A change of stable date with no junk run and no other boundary between the two readings, placed midway, or on the strongest picture change between them when one reaches `--date-snap-floor` (below). A clock boundary counts across the whole span of its own two readings, ends included, so one recording change never gives both, and a stamped reading that ends a clock pair also blocks a day pair that starts at it. A change of exactly one day on is treated as a recording running past midnight (not a boundary) when either reading has no clock time or the times fall in the `22:00` to `03:00` rollover window. A change the date reverts within `--revert-window` is rejected instead (below). |
 
 A `date` boundary is only known to lie between two readings, the last of the old day and
 the first of the new, and the real change is usually a cut too soft for the cut rule
@@ -2831,15 +2844,15 @@ frames (`cs_locate.LOCATE_MEMORY_LIMIT`), encoding cut clips (`cs_cut.ENCODE_MEM
 and grabbing report thumbnails (`cs_report.THUMB_MEMORY_LIMIT`), `tesseract`
 reading the stamp's line images (`cs_clock.OCR_MEMORY_LIMIT`) and a clip's frames for
 its title (`cs_titles.OCR_MEMORY_LIMIT`), the title read's `ffmpeg` frame grab
-(`cs_titles.FRAME_MEMORY_LIMIT`), the transcript's `ffmpeg` extract and
+(`cs_titles.FRAME_MEMORY_LIMIT`), the borderline date-vote re-read (`cs_categorize_reread.py`), the transcript's `ffmpeg` extract and
 `whisper-cli` (`cs_transcribe.EXTRACT_MEMORY_LIMIT` and `WHISPER_MEMORY_LIMIT`), every
 `ffmpeg` and `ffprobe` call of a picture `compare`, whose default runner is
 `cs_compare_parts.run_compare` (`COMPARE_MEMORY_LIMIT`), with the clip probe of both
 kinds of `compare` and of `clean`, the rest of `compare --audio`'s, through
 `cs_compare_parts.run_compare_audio` (`COMPARE_AUDIO_MEMORY_LIMIT`), `clean`'s
 `ffmpeg` calls, through `cs_clean_run.run_clean` (`CLEAN_MEMORY_LIMIT`), and `compile`'s
-`ffprobe` and `ffmpeg` calls (`cs_probe.PROBE_MEMORY_LIMIT` and
-`cs_compile_media.COMPILE_MEMORY_LIMIT`). The raw stream
+`ffprobe` and `ffmpeg` calls (`cs_probe.PROBE_MEMORY_LIMIT`,
+`cs_compile_media.COMPILE_MEMORY_LIMIT`, and `cs_compile_poster.py`). The raw stream
 `ffmpeg` decodes a whole tape into, its feature and stamp planes and its sound, is read
 as it comes through `bounded_run`'s streaming entry point, under
 `cs_proc.STREAM_MEMORY_LIMIT`. Past its bound a program's whole process tree is killed,

@@ -108,12 +108,16 @@ child's stdin; without it the child gets `DEVNULL`, as above, and `argv`, `clock
 Kept a separate named function rather than a `text=` switch so each has one reason to exist and
 mypy needs no `@overload`.
 
-### `stream_bounded(argv, *, timeout, cwd=None, env=None, kill_tree_fn=kill_tree, hide_window=False, memory_limit=None, tree_observer=None)`
+### `stream_bounded(argv, *, timeout, cwd=None, env=None, kill_tree_fn=kill_tree, hide_window=False, new_process_group=False, memory_limit=None, tree_observer=None)`
 
 Returns a `BoundedStream` over `argv`'s stdout, as bytes, for a `with` statement. It exists for
 a child whose output is too large to hold until it ends, a decoder writing raw frames for one:
 the caller reads stdout as it comes, while the child's whole tree stays under the same
 `timeout` and `memory_limit` as `run_bounded`'s, killed by the same `kill_tree_fn`.
+
+`new_process_group=True` adds `CREATE_NEW_PROCESS_GROUP` on Windows so `CTRL_BREAK_EVENT` can
+target the child's process group without signaling the parent, and is ignored elsewhere (see
+`src/boundedrun_spawn_flags.py`). `hide_window` means what it does in `run_bounded`.
 
 ```python
 with bounded_run.stream_bounded(argv, timeout=600, memory_limit=2 << 30) as stream:

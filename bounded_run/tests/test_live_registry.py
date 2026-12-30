@@ -117,7 +117,7 @@ class RegistryTests(unittest.TestCase):
         """Run the bounded call with *proc* standing in for the child ``Popen`` starts."""
         with mock.patch.object(subprocess, "Popen", lambda *_a, **_k: proc):
             bounded_run.run_bounded(
-                ["fake"], timeout=1.0, kill_tree_fn=lambda _pid: None
+                [sys.executable], timeout=1.0, kill_tree_fn=lambda _pid: None
             )
 
     def test_a_child_is_registered_only_while_it_is_drained(self) -> None:

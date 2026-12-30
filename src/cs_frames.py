@@ -107,6 +107,8 @@ def features_of(
     """Measure one frame's planes; `previous_y` is the last sample's Y, None for the first.
 
     `noise` is the mean horizontal neighbor difference (high for snow, low for picture);
+    `v_noise` is the mean vertical neighbor difference and `row_jump` the mean absolute
+    difference between adjacent row luma means (both high for VHS horizontal-streak static);
     `motion` the mean absolute difference from the previous sample's Y. With
     `previous_y` None (the first sample), `motion` is 0.0, meaning "no previous sample":
     it cannot be told from a static frame, so consumers should not read it as evidence.
@@ -114,6 +116,8 @@ def features_of(
     # float32 before any subtraction: uint8 arithmetic would wrap a negative difference.
     yf = y.astype(np.float32)
     noise = float(np.mean(np.abs(np.diff(yf, axis=1))))
+    v_noise = float(np.mean(np.abs(np.diff(yf, axis=0))))
+    row_jump = float(np.mean(np.abs(np.diff(np.mean(yf, axis=1)))))
     motion = 0.0
     if previous_y is not None:
         motion = float(np.mean(np.abs(yf - previous_y.astype(np.float32))))
@@ -125,6 +129,8 @@ def features_of(
         v_mean=float(np.mean(v, dtype=np.float32)),
         noise=noise,
         motion=motion,
+        v_noise=v_noise,
+        row_jump=row_jump,
     )
 
 

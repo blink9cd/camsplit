@@ -12,6 +12,8 @@ htmlcov/
 # `pip install ".[test]"` builds in place, leaving these beside the sources.
 build/
 *.egg-info/
+# Node dependencies if web tests/lint are run locally.
+node_modules
 # A work area kept inside the clone by mistake: its tapes, clips and frames are footage,
 # and its reviewed boundary lists are a tape's real dates and times, never source.
 # camsplit writes beside the nearest `inputs` folder above a tape.

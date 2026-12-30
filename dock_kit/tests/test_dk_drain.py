@@ -16,6 +16,7 @@ import sys
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -42,6 +43,7 @@ class DrainCase(StateCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(mock.patch.object(dk_spool, "is_win32", return_value=False))
         self.manifest = load_manifest(self.home / "tool" / "dock")
         self.tool = FakeTool()
         self.notifier = FakeNotifier()

@@ -85,8 +85,9 @@ class RulesTests(unittest.TestCase):
             cv.ALLOWED_AUDIO_FILTERS,
             frozenset(
                 {"highpass", "bandreject", "afftdn", "adeclick", "adeclip",
-                 "loudnorm", "dynaudnorm", "anull", "lowpass", "equalizer", "volume",
-                 "acompressor", "alimiter", "agate", "speechnorm"}
+                 "loudnorm", "dynaudnorm", "anull", "aresample", "lowpass",
+                 "equalizer", "volume", "acompressor", "alimiter", "agate",
+                 "speechnorm"}
             ),
         )  # fmt: skip
         self.assertEqual(cv.AUDIO_PATH_OPTIONS, {"loudnorm": "stats_file"})
@@ -196,7 +197,7 @@ class AudioAllowlistTests(unittest.TestCase):
             # arnndn reads a model file; amovie and ametadata open files by name.
             "arnndn=m=model.rnnn": "arnndn",
             "atempo=2": "atempo",
-            "aresample=8000": "aresample",
+            "atrim=end=5": "atrim",
             "amovie=x.wav": "amovie",
             "ametadata=mode=print:file=clip.mp4": "ametadata",
             "afftdn,ametadata=mode=print:file=clip.mp4": "ametadata",

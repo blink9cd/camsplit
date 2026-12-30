@@ -4,6 +4,7 @@
 // Excluded from coverage as a real-host AppKit seam; verified live by
 // MenubarKitViewsSmokeTests.
 import AppKit
+import MenubarKitCore
 import SwiftUI
 
 /// Hosts a tray app's `MenuView` inside a regular, resizable `NSWindow` when reopened from
@@ -33,8 +34,22 @@ public final class StandaloneMenuWindowController {
   public func show<Content: View>(@ViewBuilder content: () -> Content) {
     let win = window ?? makeWindow(content: content)
     window = win
+    if win.isMiniaturized {
+      win.deminiaturize(nil)
+    }
     win.makeKeyAndOrderFront(nil)
     NSApplication.shared.activate(ignoringOtherApps: true)
+  }
+
+  /// Show the standalone menu window on an interactive Finder, Spotlight, or Dock launch,
+  /// staying quiet in the menu bar when started by `launchd` as a LaunchAgent.
+  public func showIfInteractiveLaunch<Content: View>(
+    label: String? = Bundle.main.bundleIdentifier,
+    @ViewBuilder content: () -> Content
+  ) {
+    if !LaunchContext.isLaunchAgent(label: label) {
+      show(content: content)
+    }
   }
 
   private func makeWindow<Content: View>(@ViewBuilder content: () -> Content) -> NSWindow {

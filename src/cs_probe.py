@@ -120,7 +120,7 @@ def probe(
         raise InputError(f"cannot read {path}: {cs_names.error_text(exc)}") from exc
 
 
-def _is_attached_pic(stream: dict[str, Any]) -> bool:
+def is_attached_pic(stream: dict[str, Any]) -> bool:
     """True when *stream* is an attached cover-art picture rather than video."""
     disp = stream.get("disposition")
     return isinstance(disp, dict) and disp.get("attached_pic") == 1
@@ -149,7 +149,7 @@ def _facts_from(doc: Any) -> ProbeFacts:
     """Build ProbeFacts from ffprobe's parsed JSON; a missing field raises KeyError."""
     streams = doc["streams"]
     video = next(
-        (s for s in streams if s["codec_type"] == "video" and not _is_attached_pic(s)),
+        (s for s in streams if s["codec_type"] == "video" and not is_attached_pic(s)),
         None,
     )
     if video is None:
@@ -158,6 +158,8 @@ def _facts_from(doc: Any) -> ProbeFacts:
     if not math.isfinite(duration) or duration < 0:
         raise InputError(f"invalid duration: {duration}")
     width, height = int(video["width"]), int(video["height"])
+    if width <= 0 or height <= 0:
+        raise InputError(f"invalid video dimensions: {width}x{height}")
     rot = _rotation_degrees(video)
     if math.isfinite(rot) and abs(round(rot)) % 180 == 90:
         width, height = height, width
@@ -185,8 +187,9 @@ def _stream_duration(stream: dict[str, Any]) -> float | None:
 
 
 def _parse_rate(rate: str) -> float:
-    """Parse ffprobe's `num/den` frame rate; a zero denominator raises InputError."""
-    num, den = rate.split("/")
-    if int(den) == 0:
+    """Parse ffprobe's `num/den` frame rate; non-positive numerator/denominator raises InputError."""
+    num_s, den_s = rate.split("/")
+    num, den = int(num_s), int(den_s)
+    if num <= 0 or den <= 0:
         raise InputError(f"bad frame rate {rate!r}")
-    return int(num) / int(den)
+    return num / den

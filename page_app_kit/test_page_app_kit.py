@@ -32,8 +32,8 @@ import page_app_kit  # noqa: E402 - the subject
 #: than derived: raise an entry whenever a test is added.
 _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_pak_cli.py": 19,
-    "test_pak_install.py": 40,
-    "test_pak_install_extra.py": 11,
+    "test_pak_install.py": 43,
+    "test_pak_install_extra.py": 12,
     "test_pak_manifest.py": 44,
     "test_pak_manifest_extra.py": 32,
     "test_pak_manifest_paths.py": 16,
@@ -43,7 +43,7 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_pak_portable.py": 17,
     "test_pak_quick_action.py": 14,
     "test_pak_rename.py": 12,
-    "test_pak_web.py": 5,
+    "test_pak_web.py": 6,
 }
 
 

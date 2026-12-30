@@ -235,7 +235,15 @@ def _read_marker(folder: int) -> str | None:  # pragma: only-on posix
     try:
         if not stat.S_ISREG(os.fstat(marker).st_mode):
             return None
-        data = os.read(marker, MARKER_MAX_BYTES + 1)
+        chunks: list[bytes] = []
+        remaining = MARKER_MAX_BYTES + 1
+        while remaining > 0:
+            chunk = os.read(marker, remaining)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
     except OSError:
         return None
     finally:

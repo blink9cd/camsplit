@@ -114,6 +114,19 @@ class PlantedParentTests(_PrivateCase):
         assert lock is not None
         lock.release()
 
+    def test_existing_parent_symlink_is_refused(self) -> None:
+        elsewhere = self.root / "elsewhere"
+        elsewhere.mkdir(mode=0o700)
+        make_symlink(self, self.lock_path.parent, elsewhere, folder=True)
+        self.assert_refused(self.acquire, "not a real directory")
+        self.assertFalse((elsewhere / "run.lock").exists())
+
+    def test_existing_parent_owned_by_another_user_is_refused(self) -> None:
+        self.lock_path.parent.mkdir(mode=0o755)
+        self.as_another_user()
+        self.assert_refused(self.acquire, "owned by another user")
+        self.assertFalse(self.lock_path.exists())
+
 
 class PlantedLockFileTests(_PrivateCase):
     """A lock file already at the path that is not this user's own, single-named file."""
@@ -174,7 +187,11 @@ class PlantedLockFileTests(_PrivateCase):
             for call in self.calls():
                 with self.assertRaises(OSError):
                     call()
-        self.assertEqual(len(closed), 2, "each refusal must close what it opened")
+        # Windows `_dir_facts` opens and closes an fd on the existing parent during acquire.
+        expected = 3 if sys.platform == "win32" else 2
+        self.assertEqual(
+            len(closed), expected, "each refusal must close what it opened"
+        )
 
     @unittest.skipIf(sys.platform == "win32", _NO_MODE_BITS)
     def test_a_file_open_to_other_users_is_refused_by_both_calls(self) -> None:

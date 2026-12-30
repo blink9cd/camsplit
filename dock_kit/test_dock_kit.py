@@ -53,6 +53,7 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_dk_cli.py": 29,
     "test_dk_cli_modes.py": 28,
     "test_dk_cli_via_app.py": 8,
+    "test_dk_cover.py": 14,
     "test_dk_drain.py": 24,
     "test_dk_drain_faults.py": 5,
     "test_dk_drain_reason.py": 12,
@@ -74,10 +75,14 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_dk_manifest_run.py": 19,
     "test_dk_media_callouts.py": 31,
     "test_dk_notify.py": 15,
+    "test_dk_page_bridge.py": 12,
+    "test_dk_page_views.py": 9,
     "test_dk_pick_file_flow.py": 10,
     "test_dk_quick_action.py": 37,
     "test_dk_quick_action_icon.py": 17,
     "test_dk_quick_action_menu.py": 5,
+    "test_dk_r4_manifest.py": 8,
+    "test_dk_r4_regressions.py": 10,
     "test_dk_remove_race.py": 5,
     "test_dk_roles.py": 12,
     "test_dk_running.py": 18,
@@ -97,6 +102,8 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_dk_summary_defaults.py": 9,
     "test_dk_toml_switches.py": 13,
     "test_dk_view_spec.py": 18,
+    "test_dk_windows_runtime.py": 12,
+    "test_dk_windows_stop_open.py": 12,
 }
 
 #: The same floor for the hand-verification sample's own tests under samples/. The sample

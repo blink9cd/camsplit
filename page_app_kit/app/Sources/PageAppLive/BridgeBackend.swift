@@ -49,11 +49,18 @@ extension BridgeHandler {
     start(id: id, spec: spec, file: file, runtime: resolvedRuntime, source: source)
   }
 
+  /// Wait after `SIGTERM` before escalating to `SIGKILL` for cancelable actions, giving
+  /// `bounded_run.kill_live_trees()` (`KILL_GRACE_SECONDS = 5.0`) full headroom to reap
+  /// child trees cleanly on Stop Run or app quit.
+  static let cancelableTermGraceSeconds: Double = 6.0
+
   /// Spawn the run for `spec` over the request `file`, and answer `id` at `source` when it ends.
   private func start(
     id: String, spec: ActionSpec, file: URL, runtime: PageAppCore.ResolvedHomebrewRuntime?,
     source: WindowRole
   ) {
+    let termGraceSeconds =
+      spec.cancelable ? Self.cancelableTermGraceSeconds : Command.defaultTermGraceSeconds
     let command: Command
     if let runtime {
       switch buildArgv(spec, runtime: runtime, requestPath: file.path) {
@@ -77,13 +84,13 @@ extension BridgeHandler {
         let path = PageAppCore.HomebrewRuntime.childPath(for: runtime, inheritedPath: envPath)
         command = Command(
           executable: "/usr/bin/env", arguments: ["PATH=\(path)"] + argv,
-          timeoutSeconds: spec.timeoutSeconds)
+          timeoutSeconds: spec.timeoutSeconds, termGraceSeconds: termGraceSeconds)
       }
     } else {
       let argv = buildArgv(spec, python: settings.python ?? "", requestPath: file.path)
       command = Command(
         executable: argv[0], arguments: Array(argv.dropFirst()),
-        timeoutSeconds: spec.timeoutSeconds)
+        timeoutSeconds: spec.timeoutSeconds, termGraceSeconds: termGraceSeconds)
     }
     let requests = requests
     let runID = UUID()

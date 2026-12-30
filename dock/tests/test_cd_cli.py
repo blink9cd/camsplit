@@ -176,6 +176,14 @@ class CliTest(dock_case.JobCase):
     def test_the_default_camsplit_is_the_projects_own(self) -> None:
         self.assertEqual(cd_cli.CAMSPLIT_PY, PROJECT / "camsplit.py")
 
+    def test_review_defaults_rejects_zero_min_confidence(self) -> None:
+        import cd_route
+
+        routed_zero = cd_route.Routed(self.work, [], ["--min-confidence=0.0"])
+        self.assertNotIn("min_confidence", cd_cli._global_defaults(routed_zero))
+        routed_pos = cd_route.Routed(self.work, [], ["--min-confidence=0.5"])
+        self.assertEqual(cd_cli._global_defaults(routed_pos)["min_confidence"], 0.5)
+
 
 class ParserTest(unittest.TestCase):
     """The parser registers each subcommand by name, so a doc gate can read it."""

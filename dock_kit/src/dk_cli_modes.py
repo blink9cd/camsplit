@@ -59,8 +59,10 @@ JOB_MODES: Final = frozenset({"stop", "remove"})
 FORGET_MODE: Final = "forget"
 #: The status formats: Phase 1's text report, or the status document.
 FORMATS: Final = ("text", "json")
-#: The modes that install, build, or remove the Dock app, importing signed_app.
-APP_MODES: Final = frozenset({"install-app", "uninstall-app", "build-portable"})
+#: The modes that install, build, check, or remove the Dock app.
+APP_MODES: Final = frozenset(
+    {"install-app", "uninstall-app", "status-app", "build-portable"}
+)
 #: The signing setting install-app reads unless told otherwise: signed_app's and
 #: swift_gate's own, outside every checkout. ``~/`` is the home the CLI runs for.
 DEFAULT_SIGNING_CONFIG: Final = "~/.config/swift_gate/signing.toml"
@@ -120,6 +122,8 @@ class Context:
     app_host: HostFactory | None = None
     #: Finds a dropped folder's albums, for a manifest whose ``expand`` is ``albums``.
     albums: dk_expand.AlbumFinder | None = None
+    #: Path to the manifest JSON file (used by Windows app install).
+    manifest_path: Path | None = None
 
 
 def run_mode(request: Request, context: Context) -> int:
@@ -138,13 +142,9 @@ def install_path_env() -> str | None:
 
 
 def _install_quick_action(_request: Request, context: Context) -> int:
-    """Install the Quick Action, baking in this interpreter, the entry and PATH.
-
-    It carries the manifest's menu image when one is named and can be drawn, and the
-    app's icon as its Finder icon when it can be set, prints how to switch it on and
-    that Finder needs a relaunch to show the image, and ends by refreshing the Services
-    cache, so the menu shows the change without a log out.
-    """
+    """Install the Quick Action, baking in this interpreter, the entry and PATH."""
+    if dk_spool.is_win32():  # pragma: no cover - Windows installer excluded in export
+        raise OSError("Windows Quick Action installer is not shipped in this export")
     entry_argv = [sys.executable, str(context.entry.resolve())]
     bundle = dk_quick_action.install(
         context.manifest,
@@ -171,6 +171,8 @@ def _install_quick_action(_request: Request, context: Context) -> int:
 
 def _uninstall_quick_action(_request: Request, context: Context) -> int:
     """Remove the Quick Action, only if the kit made it."""
+    if dk_spool.is_win32():  # pragma: no cover - Windows installer excluded in export
+        raise OSError("Windows Quick Action uninstaller is not shipped in this export")
     removed = dk_quick_action.uninstall(context.manifest, context.home)
     line = "removed the Quick Action" if removed else "nothing installed"
     print(line, file=context.out)
@@ -352,15 +354,13 @@ def _forget(request: Request, context: Context) -> int:
     return EXIT_DONE
 
 
-def _install_app(request: Request, context: Context) -> int:  # pragma: only-on posix
-    """Build, sign and install the Dock app (``dk_app_install``).
-
-    The installer is imported only here and in `_uninstall_app`, so no other mode
-    imports signed_app.
-    """
-    try:
+def _install_app(request: Request, context: Context) -> int:
+    """Build, sign and install the Dock app (``dk_win_install`` or ``dk_app_install``)."""
+    if dk_spool.is_win32():  # pragma: no cover - Windows installer excluded in export
+        raise OSError("Windows Dock app installer is not shipped in this export")
+    try:  # pragma: only-on posix
         import dk_app_install
-    except ImportError as error:
+    except ImportError as error:  # pragma: only-on posix
         raise _missing_signed_app(error) from None
     host = (  # pragma: only-on posix
         context.app_host or dk_app_install.real_host_for
@@ -379,7 +379,9 @@ def _install_app(request: Request, context: Context) -> int:  # pragma: only-on 
 
 
 def _uninstall_app(_request: Request, context: Context) -> int:
-    """Remove the Dock app when it is the kit's own (``dk_app_install``)."""
+    """Remove the Dock app when it is the kit's own."""
+    if dk_spool.is_win32():  # pragma: no cover - Windows installer excluded in export
+        raise OSError("Windows Dock app uninstaller is not shipped in this export")
     try:
         import dk_app_install
     except ImportError as error:
@@ -388,6 +390,16 @@ def _uninstall_app(_request: Request, context: Context) -> int:
         context.app_host or dk_app_install.real_host_for
     )(context.entry)
     return dk_app_install.run_uninstall(context.manifest, host)  # pragma: only-on posix
+
+
+def _status_app(request: Request, context: Context) -> int:
+    """Check whether the Dock app is installed and healthy; 0 healthy, 1 missing, 2 error."""
+    as_json = request.format == "json"
+    if dk_spool.is_win32():  # pragma: no cover - Windows installer excluded in export
+        raise OSError("Windows Dock app status is not shipped in this export")
+    return dk_app_open.status_darwin_app(
+        context.manifest, context.state, as_json=as_json, out=context.out
+    )
 
 
 def _build_portable(request: Request, context: Context) -> int:
@@ -451,5 +463,6 @@ _HANDLERS: Final[dict[str, Callable[[Request, Context], int]]] = {
     "uninstall-quick-action": _uninstall_quick_action,
     "install-app": _install_app,
     "uninstall-app": _uninstall_app,
+    "status-app": _status_app,
     "build-portable": _build_portable,
 }

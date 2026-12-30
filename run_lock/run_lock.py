@@ -420,6 +420,9 @@ def _make_private_dirs(path: Path) -> None:
         if directory.parent == directory:
             break
         directory = directory.parent
+    if not missing:
+        _refuse_unless_own_dir(path, check_shared=False)
+        return
     for directory in reversed(missing):
         try:
             os.mkdir(directory, _PRIVATE_DIR_MODE)
@@ -427,7 +430,7 @@ def _make_private_dirs(path: Path) -> None:
             _refuse_unless_own_dir(directory)
 
 
-def _refuse_unless_own_dir(directory: Path) -> None:
+def _refuse_unless_own_dir(directory: Path, *, check_shared: bool = True) -> None:
     """Raise OSError unless *directory* is a real directory, ours, closed to everyone else.
 
     Its exact mode cannot be demanded, since what this process makes is 0o700 less the umask;
@@ -439,7 +442,7 @@ def _refuse_unless_own_dir(directory: Path) -> None:
         reason = "is not a real directory"
     elif not found.is_ours:
         reason = "is owned by another user"
-    elif found.is_shared:
+    elif check_shared and found.is_shared:
         reason = "is open to other users"
     else:
         return

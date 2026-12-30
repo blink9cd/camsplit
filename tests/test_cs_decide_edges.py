@@ -68,13 +68,13 @@ class EdgeJunkTests(unittest.TestCase):
         sig = signals(20.0, {(0.0, 0.5): "unstable", (0.5, 1.5): "snow"})
         result = decide(sig, DecideConfig())
         self.assertEqual(result.boundaries, ())
-        self.assertEqual([(c.start, c.end) for c in result.clips], [(1.5, 20.0)])
+        self.assertEqual([(c.start, c.end) for c in result.clips], [(1.6, 20.0)])
 
     def test_unstable_after_trailing_snow(self) -> None:
         sig = signals(20.0, {(18.5, 19.9): "snow", (19.9, 20.0): "unstable"})
         result = decide(sig, DecideConfig())
         self.assertEqual(result.boundaries, ())
-        self.assertEqual([(c.start, c.end) for c in result.clips], [(0.0, 18.5)])
+        self.assertEqual([(c.start, c.end) for c in result.clips], [(0.0, 18.4)])
 
     def test_no_content_sample_means_no_clips(self) -> None:
         sig = signals(5.0, {(0.0, 2.0): "unstable", (2.0, 5.0): "snow"})
@@ -187,7 +187,7 @@ class CalibrationTests(unittest.TestCase):
         result = decide(sig, DecideConfig())
         self.assertEqual([b.kind for b in result.boundaries], ["gap", "gap"])
         spans = [(c.index, c.start, c.end) for c in result.clips]
-        self.assertEqual(spans, [(1, 0.0, 10.0), (2, 13.0, 20.0)])
+        self.assertEqual(spans, [(1, 0.0, 9.9), (2, 13.1, 20.0)])
         kept = decide(sig, DecideConfig(min_clip_s=None)).clips
         self.assertEqual([c.flags for c in kept], [(), ("short",), ()])
 

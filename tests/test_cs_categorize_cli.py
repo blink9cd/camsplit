@@ -56,7 +56,7 @@ with open(prefix + ".txt", "w", encoding="utf-8") as handle:
     handle.write("hello there, in " + language + "\\n")
 """
 DATED = "by_year/1997/1997-06-14_1541_family_clip01.mp4"
-UNDATED = "undated/family_clip02.mp4"
+UNDATED = "undated/no_date/family_clip02.mp4"
 
 
 class CategorizeCliTests(fx.CategorizeCase):
@@ -111,6 +111,20 @@ class CategorizeCliTests(fx.CategorizeCase):
         self.assertEqual(code, 0, err)
         text = (self.run_dir / DATED).with_suffix(".txt").read_text(encoding="utf-8")
         self.assertIn("hello there, in auto", text)
+
+    def test_reset_years_option_flags_matching_year_and_rejects_bad_value(
+        self,
+    ) -> None:
+        code, out, err = self.run_categorize("--reset-years", "1997, 1986")
+        self.assertEqual(code, 0, err)
+        self.assertIn(
+            "OK family_clip01.mp4 -> undated/untrusted_date/family_clip01.mp4 (reset-clock)",
+            out,
+        )
+        self.assertEqual(self.record()["settings"]["reset_years"], [1986, 1997])
+        with self.assertRaises(SystemExit) as caught:
+            self.run_categorize("--reset-years", "abc")
+        self.assertEqual(caught.exception.code, 2)
 
     def test_resume_flag_reuses_completed_clips_in_new_run(self) -> None:
         code, _out, err = self.run_categorize()

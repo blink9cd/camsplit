@@ -425,7 +425,8 @@ class InstallRefusalAndErrorTests(InstallTestCase):
             self.assertEqual(code, 2)
             self.assertIn(needle, err)
 
-    def test_symlinked_dirs_and_race_file_exists_handled_safely(self) -> None:
+    @unittest.skipIf(os.name == "nt", "POSIX symlinks")
+    def test_symlinked_dirs_refused_safely(self) -> None:
         real_dir = self.home / "real_agents"
         real_dir.mkdir()
         lib = self.home / "Library"
@@ -446,9 +447,26 @@ class InstallRefusalAndErrorTests(InstallTestCase):
         self.assertIn("symlinked", err_u)
         self.assertEqual(runner.calls, [])
 
-        # Replace symlink with a real dir and verify race FileExistsError -> exit 1.
+    def test_race_file_exists_and_open_dir_errors_handled_safely(self) -> None:
+        lib = self.home / "Library"
+        lib.mkdir()
+        agents_dir = lib / "LaunchAgents"
+        agents_dir.write_bytes(b"not a dir")
+        host, runner = self.make_host("darwin")
+        code_f, _out_f, err_f = self.run_cli(
+            [*_BASE, "--install", "--apply"], host=host
+        )
+        self.assertEqual(code_f, 2)
+        self.assertIn("not a directory", err_f)
+        self.assertEqual(runner.calls, [])
         agents_dir.unlink()
         agents_dir.mkdir()
+        with mock.patch.object(Path, "is_symlink", return_value=True):
+            code_s, _out_s, err_s = self.run_cli(
+                ["--name", "nightly", "--uninstall", "--apply"], host=host
+            )
+        self.assertEqual(code_s, 2)
+        self.assertIn("symlinked", err_s)
         with mock.patch.object(
             sched_cli, "_write_atomically", side_effect=FileExistsError("raced")
         ):
@@ -458,7 +476,6 @@ class InstallRefusalAndErrorTests(InstallTestCase):
         self.assertEqual(code_r, 1)
         self.assertIn("already exists", err_r)
 
-        # Open dir failure on install and uninstall -> exit 2.
         with mock.patch.object(
             sched_install, "_open_dir_nofollow", side_effect=OSError("eloop")
         ):
@@ -473,7 +490,6 @@ class InstallRefusalAndErrorTests(InstallTestCase):
             self.assertEqual(code_ou, 2)
             self.assertIn("eloop", err_ou)
 
-        # Uninstall when file missing inside an existing dir -> exit 0.
         code_ok, _out_ok, err_ok = self.run_cli(
             ["--name", "nightly", "--uninstall", "--apply"], host=host
         )

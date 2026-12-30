@@ -15,12 +15,15 @@ library on ``sys.path``.
 
 from __future__ import annotations
 
+import ctypes
 import subprocess
-from collections.abc import Sequence
+import sys
+from collections.abc import Callable, Sequence
 from typing import Final
 
 from bounded_run import run_bounded
 
+import dk_spool
 from dk_notify import (
     END_OF_OPTIONS,
     MESSAGE_LIMIT,
@@ -29,6 +32,17 @@ from dk_notify import (
     Runner,
     clean_field,
 )
+
+#: Win32 MessageBoxW flags for the large-drop confirmation dialog.
+MB_OKCANCEL: Final = 0x00000001
+MB_ICONQUESTION: Final = 0x00000020
+MB_SETFOREGROUND: Final = 0x00010000
+#: Win32 MessageBoxW return value when the user chooses OK.
+IDOK: Final = 1
+#: Combined Win32 MessageBoxW flags used by `confirm`.
+WIN32_DIALOG_FLAGS: Final = MB_OKCANCEL | MB_ICONQUESTION | MB_SETFOREGROUND
+#: Injectable Win32 MessageBoxW seam: (title, question, flags) -> button id.
+WinMessageBox = Callable[[str, str, int], int]
 
 #: How long the dialog waits for an answer before it counts as a no.
 ANSWER_SECONDS: Final = 300
@@ -62,8 +76,46 @@ def dialog_argv(title: str, question: str) -> list[str]:
     ]
 
 
-def confirm(title: str, question: str, run: Runner) -> bool:
-    """Ask *question*; True only when it was shown and answered Queue. Never raises."""
+def _win32_message_box(
+    title: str, question: str, flags: int
+) -> int:  # pragma: no cover - real Win32 UI dialog, replaced in every test
+    """Show a native Win32 MessageBoxW dialog and return its button id."""
+    if sys.platform != "win32":
+        raise OSError("MessageBoxW is Windows-only")
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+    box = user32.MessageBoxW
+    box.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_wchar_p,
+        ctypes.c_wchar_p,
+        ctypes.c_uint,
+    ]
+    box.restype = ctypes.c_int
+    return int(box(None, question, title, flags))
+
+
+def confirm(
+    title: str,
+    question: str,
+    run: Runner,
+    *,
+    message_box: WinMessageBox | None = None,
+) -> bool:
+    """Ask *question*; True only when it was shown and confirmed. Never raises."""
+    if dk_spool.is_win32():
+        if message_box is not None or run is real_run:
+            box = _win32_message_box if message_box is None else message_box
+            try:
+                return (
+                    box(
+                        clean_field(title, TITLE_LIMIT),
+                        clean_field(question, MESSAGE_LIMIT),
+                        WIN32_DIALOG_FLAGS,
+                    )
+                    == IDOK
+                )
+            except (OSError, ValueError):
+                return False
     try:
         return run(dialog_argv(title, question)) == 0
     except (OSError, ValueError, subprocess.SubprocessError):

@@ -24,7 +24,7 @@ extension StatusModel {
   /// the run goes on, its progress line.
   func recordKey(_ detail: RunDetail, path: String) -> String {
     let writer = status?.history.first { run in
-      if run.item == detail.item { return true }
+      if !detail.item.isEmpty, run.item == detail.item { return true }
       let named = run.record.flatMap {
         RecordPath.resolve(item: run.item, record: $0, base: run.recordBase)
       }

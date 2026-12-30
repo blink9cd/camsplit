@@ -193,8 +193,15 @@ def _update_plan(body: Mapping[str, object]) -> dict[str, object]:
             )
         except (CamsplitError, OSError) as exc:
             warnings.append(f"thumbnails not updated: {exc}")
-        cs_review.refresh_report_atomic(run_dir, edited)
-        state = cs_review.load_review_state(run_dir)
+        try:
+            cs_review.refresh_report_atomic(run_dir, edited)
+        except (CamsplitError, OSError) as exc:
+            warnings.append(f"report not refreshed: {exc}")
+        try:
+            state = cs_review.load_review_state(run_dir)
+        except (CamsplitError, OSError) as exc:
+            warnings.append(f"review state reload failed: {exc}")
+            state = {"ok": True, "run_dir": str(run_dir)}
     except CamsplitError as exc:
         return error_reply(2, str(exc))
     return _ok_reply(
@@ -262,15 +269,25 @@ def _cut_plan(body: Mapping[str, object]) -> dict[str, object]:
     tape = _require_path(body, "tape")
     enc = _parse_encode_settings(body)
     try:
+        csa_stages.validate_post_cut_options(body, optional_path=_optional_path)
+    except (CamsplitError, ValueError) as exc:
+        raise BadRequest(str(exc)) from exc
+    try:
         clips_dir = cs_cut.cut_tape(tape, run_dir / "plan.json", enc)
         post = csa_stages.post_cut_pipeline(
             body, run_dir, tape, clips_dir, optional_path=_optional_path
         )
-    except (CamsplitError, ValueError) as exc:
+    except (CamsplitError, ValueError, OSError) as exc:
         return error_reply(1, str(exc))
+    warnings = list(post.warnings)
+    try:
+        entries = list(clips_dir.iterdir())
+    except OSError as exc:
+        entries = []
+        warnings.append(f"could not count cut clips: {exc}")
     count = sum(
         1
-        for p in clips_dir.iterdir()
+        for p in entries
         if not p.is_symlink()
         and p.is_file()
         and not p.name.startswith(".")
@@ -289,7 +306,7 @@ def _cut_plan(body: Mapping[str, object]) -> dict[str, object]:
         },
         report,
         exit_code=0 if post.failed_stage is None else 1,
-        warnings=post.warnings,
+        warnings=warnings,
     )
 
 

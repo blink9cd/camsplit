@@ -78,7 +78,8 @@ class CleanCliTests(CleanCliCase):
         self.assertEqual(
             encode[encode.index("-vf") + 1],
             # The second clip reads progressive, but its counts lean bottom first.
-            "bwdif=mode=send_frame:parity=bff:deint=all,chromashift=cbh=-2:crh=-2",
+            "bwdif=mode=send_frame:parity=bff:deint=all,"
+            "fps=30000/1001,chromashift=cbh=-2:crh=-2",
         )
         self.assertEqual(encode[encode.index("-crf") + 1], "20")
         self.assertEqual(encode[encode.index("-preset") + 1], "fast")

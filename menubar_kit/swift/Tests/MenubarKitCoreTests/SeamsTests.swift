@@ -8,8 +8,13 @@ import Testing
   #expect(command.executable == "/bin/echo")
   #expect(command.arguments == ["hi"])
   #expect(command.timeoutSeconds == 5)
+  #expect(command.termGraceSeconds == Command.defaultTermGraceSeconds)
   #expect(command == Command(executable: "/bin/echo", arguments: ["hi"], timeoutSeconds: 5))
   #expect(command != Command(executable: "/bin/echo", arguments: [], timeoutSeconds: 5))
+  let customGrace = Command(
+    executable: "/bin/echo", arguments: ["hi"], timeoutSeconds: 5, termGraceSeconds: 0.5)
+  #expect(customGrace.termGraceSeconds == 0.5)
+  #expect(command != customGrace)
 }
 
 @Test func eachOutcomeComparesByWhatItCarries() {

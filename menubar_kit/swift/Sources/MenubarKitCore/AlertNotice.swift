@@ -85,7 +85,8 @@ public enum AlertURL {
     guard !scheme.isEmpty,
       url.scheme?.lowercased() == scheme.lowercased(),
       url.host(percentEncoded: true)?.lowercased() == alertHost,
-      url.user == nil, url.port == nil, url.query == nil, url.fragment == nil
+      url.user == nil, url.password == nil, url.port == nil, url.query == nil,
+      url.fragment == nil
     else { return false }
     let path = url.path(percentEncoded: true)
     return path.isEmpty || path == "/"

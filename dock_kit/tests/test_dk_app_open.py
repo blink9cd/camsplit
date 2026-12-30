@@ -27,6 +27,7 @@ from test_dk_handoff import Recorder  # noqa: E402 - the recording runner
 import dk_app_open  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_handoff  # noqa: E402 - on sys.path once _dk_seams is imported
 import dk_manifest  # noqa: E402 - on sys.path once _dk_seams is imported
+import dk_spool  # noqa: E402 - on sys.path once _dk_seams is imported
 
 #: A job id as the spool makes them.
 JOB_ID = "00000000000000001000-0123abcd"
@@ -119,6 +120,7 @@ class InstalledSchemeTest(StateCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(mock.patch.object(dk_spool, "is_win32", return_value=False))
         self.manifest = app_manifest(self.home / "tool")
 
     def scheme(self) -> str | None:
@@ -198,6 +200,7 @@ class ShowInAppTest(StateCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(mock.patch.object(dk_spool, "is_win32", return_value=False))
         self.manifest = app_manifest(self.home / "tool")
         self.err = ""
 

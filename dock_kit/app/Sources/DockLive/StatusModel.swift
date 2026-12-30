@@ -177,16 +177,27 @@ final class StatusModel {
   /// Pre-launch finished rows hidden until the user restores old history.
   var sessionHistory: SessionHistory
   /// Base home directory for TOML switch files; replaced in tests to stay inside scratch.
-  @ObservationIgnored var tomlSwitchHome: String = NSHomeDirectory()
+  @ObservationIgnored var tomlSwitchHome: String
+  /// Base home directory for secret files; replaced in tests to stay inside scratch.
+  @ObservationIgnored var secretHome: String
+  /// Generation counters guarding off-actor secret and TOML switch disk reads.
+  @ObservationIgnored var secretRefreshGeneration = 0
+  @ObservationIgnored var tomlSwitchRefreshGeneration = 0
+  @ObservationIgnored var secretStatusLoaded = false
+  @ObservationIgnored var tomlSwitchLoaded = false
 
   init(
     settings: AppSettings,
     swapLimit: Duration = StatusModel.swapLimit,
-    showPriorHistory: Bool = false
+    showPriorHistory: Bool = false,
+    tomlSwitchHome: String = NSHomeDirectory(),
+    secretHome: String = NSHomeDirectory()
   ) {
     self.settings = settings
     self.swapLimit = swapLimit
     self.sessionHistory = SessionHistory(showingPrior: showPriorHistory)
+    self.tomlSwitchHome = tomlSwitchHome
+    self.secretHome = secretHome
     runner = Runner(
       environment: ChildEnvironment.make(
         inherited: ProcessInfo.processInfo.environment, settings: settings))
@@ -263,6 +274,7 @@ final class StatusModel {
   func dismissStatusBar() {
     statusProblem = nil
     statusLine = nil
+    tomlSwitchError = nil
   }
 
   /// Run *work* on a task held until it ends, so no command is ever left unawaited.
@@ -317,7 +329,7 @@ final class StatusModel {
   /// Make *choice* the selection. ``pane`` is set first, so the selection's own change
   /// marks against it. An unchanged id changes nothing else, but its new origin may let
   /// the run be marked: a click on the row already shown, or a notification opening it.
-  private func choose(_ choice: PaneSelection) {
+  func choose(_ choice: PaneSelection) {
     let unchanged = choice.id == selection
     pane = choice
     selection = choice.id
@@ -346,8 +358,10 @@ final class StatusModel {
     loadSeen(document)
     loadPreferences(document)
     loadToolSettings(document)
-    refreshSecretStatus()
-    refreshTomlSwitches()
+    let historyChanged =
+      previous?.history.map(\.jobID) != document.history.map(\.jobID)
+    if !secretStatusLoaded || historyChanged { refreshSecretStatus() }
+    if !tomlSwitchLoaded || historyChanged { refreshTomlSwitches() }
     setBadge()
     if !notifierStarted {
       notifierStarted = true
@@ -364,33 +378,5 @@ final class StatusModel {
     // A run selected while it ran is seen once this read lists it as finished, and, when
     // the pane followed it there, the drainer is idle (``QueueFollow/holdsMark(_:in:)``).
     markSelectionSeen()
-  }
-
-  /// Settle the wait for a drop's or an action's job against *document*, then move the
-  /// selection in the order DockCore sets (``QueueFollow/settle(_:previous:status:picked:)``),
-  /// *previous* the read before it.
-  private func settleSelection(previous: StatusDocument?, document: StatusDocument) {
-    var picked: String?
-    switch pendingJob?.resolve(in: document) {
-    case .select(let job):
-      pendingJob = nil
-      picked = job
-    case .leave:
-      pendingJob = nil
-    case .notYet, nil:
-      break
-    }
-    let settled = sessionHistory.visibleSelection(
-      QueueFollow.settle(pane, previous: previous, status: document, picked: picked),
-      in: document)
-    if settled != pane { choose(settled) }
-  }
-
-  /// Set the Dock badge from the latest status and the runs seen (``Badge``). Set again
-  /// once the notification permission settles, since macOS shows a notifying app's badge
-  /// only once it may badge, and after each run is marked seen.
-  func setBadge() {
-    NSApp.dockTile.badgeLabel = Badge.label(status, seen: seen ?? .fresh(now: .now))
-    NSApp.dockTile.display()
   }
 }

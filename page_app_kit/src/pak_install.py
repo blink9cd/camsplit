@@ -14,9 +14,8 @@ Install runs ``validate -> act -> confirm -> record``:
    bundle.
 2. **Act.** In the state folder, made private: sweep the work folders of installs no
    longer running; build the Swift package beside this kit (``app/``) in release into a
-   private folder under the system temporary folder; reuse a prebuilt sibling
-   ``AppIcon.icns`` when present, or draw the icon from the manifest's two drawings;
-   write ``page-app.json`` (`pak_manifest.baked_settings`); assemble the
+   private temp folder; reuse a sibling ``AppIcon.icns`` or draw the icon from the
+   manifest's two drawings; write ``page-app.json`` (`pak_manifest.baked_settings`); assemble the
    bundle, a regular Dock app, in a private staging folder, with the web root copied in
    (only the entries its ``web_include`` names) and each ``web_extra`` file beside them;
    sign it with the hardened runtime and verify it there; swap it into ``~/Applications``
@@ -56,6 +55,7 @@ import app_bundle
 import app_icon
 import app_install
 import app_location
+import atomic_write
 import sa_notarize
 from app_bundle import BuildFailed, Refused
 from app_host import Host, real_host
@@ -323,7 +323,10 @@ def _install(  # pragma: only-on posix
     app_install.sweep_stale_work(state, host.pid, host.err)
     app_location.require_app_folder(final.parent, state, host.uid)
     staging = state / f".staging-{host.pid}"
-    if staging.exists():
+    if os.path.lexists(staging):
+        st = staging.lstat()
+        if atomic_write.is_link_like(st.st_mode, getattr(st, "st_file_attributes", 0)):
+            raise Refused(f"refusing symlinked staging path {staging}")
         shutil.rmtree(staging)
     app_install.make_private(staging)
     try:

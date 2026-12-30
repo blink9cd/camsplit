@@ -32,7 +32,8 @@ _READ_CHUNK_BYTES: Final = 64 * 1024
 #: Where categorize copies a clip whose date it trusts.
 DATED_PREFIX: Final = "by_year/"
 #: A record folder's name, and the number it is ordered by.
-_RUN_NAME: Final = re.compile(rf"{re.escape(cs_area.RUN_PREFIX)}(\d+)")
+RUN_NAME: Final = re.compile(rf"{re.escape(cs_area.RUN_PREFIX)}(\d+)")
+_RUN_NAME: Final = RUN_NAME
 #: The keys every clip row holds, and the outcomes it may have.
 _ROW_KEYS: Final = ("name", "outcome", "date", "why")
 _OUTCOMES: Final = ("dated", "undated", "failed")
@@ -114,7 +115,7 @@ def counts(rows: Sequence[ClipRow]) -> tuple[int, int, int]:
     return len(rows), dated, len(rows) - dated
 
 
-def _strictly_inside(work: Path, target: Path) -> bool:
+def strictly_inside(work: Path, target: Path) -> bool:
     """Whether *target* resolves strictly inside *work* (never equal to *work*)."""
     real_work = Path(os.path.realpath(work))
     real_target = Path(os.path.realpath(target))
@@ -169,7 +170,7 @@ def write_record(work: Path, tape: Path, record: DockRecord) -> Path:
     file appears whole: written to a temporary file beside it, fsynced, then renamed over.
     """
     dock_dir = _dock_dir(work, tape)
-    if not _strictly_inside(work, dock_dir):
+    if not strictly_inside(work, dock_dir):
         raise OSError(
             errno.EPERM, "dock folder is outside the work folder", str(dock_dir)
         )
@@ -197,7 +198,7 @@ def _is_row(row: object) -> bool:
     )
 
 
-def _parsed(path: Path) -> DockRecord | None:
+def parsed(path: Path) -> DockRecord | None:
     """The record in *path* when it reads as schema 1 with every field, else None."""
     try:
         raw = read_json_bytes(path, max_bytes=MAX_RECORD_BYTES)
@@ -224,17 +225,21 @@ def latest_record(work: Path, tape: Path) -> DockRecord | None:
     path string this compares against.
     """
     folder = _dock_dir(work, tape)
-    if not folder.is_dir() or not _strictly_inside(work, folder):
+    if not folder.is_dir() or not strictly_inside(work, folder):
+        return None
+    try:
+        entries = list(folder.iterdir())
+    except OSError:
         return None
     numbered = [
         (int(match.group(1)), path)
-        for path in folder.iterdir()
+        for path in entries
         if (match := _RUN_NAME.fullmatch(path.name))
         and not path.is_symlink()
         and path.is_dir()
     ]
     for _number, path in sorted(numbered, reverse=True):
-        record = _parsed(path / RECORD_FILE)
+        record = parsed(path / RECORD_FILE)
         if record is not None and record["tape"] == str(tape):
             return record
     return None

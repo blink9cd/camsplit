@@ -111,6 +111,14 @@ class RecordTests(unittest.TestCase):
         payload = cs_clean_record.clean_json(run)
         self.assertEqual(json.loads(payload), cs_clean_record.clean_doc(run))
 
+    def test_custom_audio_bitrate_is_recorded(self) -> None:
+        run = CleanRun("1", "clips", CleanSettings(audio_bitrate="256k"), (), ())
+        settings = cs_clean_record.clean_doc(run)["settings"]
+        assert isinstance(settings, dict)
+        audio = settings["audio"]
+        assert isinstance(audio, dict)
+        self.assertEqual(audio["bitrate"], "256k")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -22,9 +22,11 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+import cs_area
 import cs_categorize_names
 import cs_categorize_overrides
 import cs_clip_txt
+import cs_recategorize_fs
 import cs_recategorize_plan
 from cs_categorize_overrides import DateOverride
 from cs_categorize_types import Scene, TitleRead, Transcript
@@ -48,15 +50,11 @@ class ChangeRecord:
     def as_dict(self) -> dict[str, object]:
         """Serialize as a JSON-friendly dictionary."""
         return {
-            "key": self.key,
-            "tag": self.tag,
-            "old_relpath": str(self.old_relpath),
-            "new_relpath": str(self.new_relpath),
-            "old_day": self.old_day,
-            "new_day": self.new_day,
-            "old_flags": list(self.old_flags),
-            "new_flags": list(self.new_flags),
-        }
+            "key": self.key, "tag": self.tag,
+            "old_relpath": str(self.old_relpath), "new_relpath": str(self.new_relpath),
+            "old_day": self.old_day, "new_day": self.new_day,
+            "old_flags": list(self.old_flags), "new_flags": list(self.new_flags),
+        }  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -92,19 +90,12 @@ def _write_atomic(target: Path, payload: bytes) -> None:
         raise
 
 
-def _unique_backup_path(run_dir: Path, folder: PurePosixPath, stem: str) -> Path:
-    """Pick a non-existing backup path under *folder*, adding `-2`, `-3`, ... on ties."""
-    candidate_rel = folder / f"{stem}.json"
-    dest = cs_recategorize_plan.check_inside_dir(run_dir, candidate_rel)
-    if not dest.exists():
-        return dest
-    suffix = 2
-    while True:
-        candidate_rel = folder / f"{stem}-{suffix}.json"
-        dest = cs_recategorize_plan.check_inside_dir(run_dir, candidate_rel)
-        if not dest.exists():
-            return dest
-        suffix += 1
+_unique_backup_path = cs_recategorize_fs.unique_backup_path
+_rollback_renames = cs_recategorize_fs.rollback_renames
+_new_stage_path = cs_recategorize_fs.new_stage_path
+_same_path = cs_recategorize_fs.same_path
+_prune_empty_dirs = cs_recategorize_fs.prune_empty_dirs
+_check_out_dir_parents = cs_recategorize_fs.check_out_dir_parents
 
 
 def _backup_categorize_json(run_dir: Path, raw_bytes: bytes) -> Path:
@@ -119,11 +110,9 @@ def _backup_categorize_json(run_dir: Path, raw_bytes: bytes) -> Path:
             run_dir, PurePosixPath("categorize.bak.json")
         )
         dest = (
-            plain
-            if not plain.exists()
-            else _unique_backup_path(
-                run_dir, PurePosixPath(), f"categorize.bak-{stamp}"
-            )
+            _unique_backup_path(run_dir, PurePosixPath(), f"categorize.bak-{stamp}")
+            if plain.exists()
+            else plain
         )
     _write_atomic(dest, raw_bytes)
     return dest
@@ -151,7 +140,7 @@ def _fold_rel(rel: PurePosixPath) -> str:
 
 
 def _check_collisions(
-    run_dir: Path, moves: Sequence[PlannedMove], *, in_place: bool
+    run_dir: Path, moves: Sequence[PlannedMove], *, in_place: bool, separate_notes: bool
 ) -> None:
     """Refuse duplicate target paths or collisions with unrelated files on disk."""
     seen: set[str] = set()
@@ -159,6 +148,18 @@ def _check_collisions(
         _fold_rel(m.clip.current_relpath)
         for m in moves
         if m.changed and m.new_placement.relpath != m.clip.current_relpath
+    }
+    root_real = run_dir.resolve()
+    moving_txts = {
+        _fold_rel(
+            PurePosixPath(
+                *m.clip.current_txt_path.resolve().relative_to(root_real).parts
+            )
+        )
+        for m in moves
+        if m.changed
+        and m.clip.current_txt_path is not None
+        and m.clip.current_txt_path.resolve().is_relative_to(root_real)
     }
     for move in moves:
         dest_rel = move.new_placement.relpath
@@ -172,36 +173,25 @@ def _check_collisions(
                 raise UsageError(
                     f"destination {dest_rel} already exists on disk; refusing to overwrite"
                 )
-
-
-def _rollback_renames(done: Sequence[tuple[Path, Path]]) -> None:
-    """Undo completed `(src, dst)` renames in reverse order, best-effort."""
-    for src, dst in reversed(done):
-        with contextlib.suppress(OSError):
-            os.replace(dst, src)
-
-
-def _new_stage_path(directory: Path) -> Path:
-    """Reserve a unique temporary staging path in *directory*."""
-    fd, name = tempfile.mkstemp(prefix=".cs-", suffix=".tmp", dir=directory)
-    os.close(fd)
-    return Path(name)
-
-
-def _same_path(first: Path, second: Path) -> bool:
-    """True when *first* and *second* point to the same inode or case-folded path."""
-    if str(first.resolve()).casefold() == str(second.resolve()).casefold():
-        return True
-    try:
-        return os.path.samefile(first, second)
-    except OSError:  # pragma: no cover - defensive on vanishing file
-        return False
+        if in_place and move.changed:
+            txt_rel = cs_recategorize_plan.sidecar_relpath(
+                dest_rel, separate_notes=separate_notes
+            )
+            txt_path = cs_recategorize_plan.check_inside_dir(run_dir, txt_rel)
+            if txt_path.exists() and _fold_rel(txt_rel) not in moving_txts:
+                raise UsageError(
+                    f"destination sidecar {txt_rel} already exists on disk; refusing to overwrite"
+                )
 
 
 def _apply_in_place(
-    run: LoadedRun, moves: Sequence[PlannedMove], updated_bytes: bytes
+    run: LoadedRun,
+    moves: Sequence[PlannedMove],
+    updated_bytes: bytes,
+    existing_overrides: Mapping[str, DateOverride],
+    resolved: Mapping[str, DateOverride],
 ) -> None:
-    """Move `.mp4` files, write sidecars, and commit `categorize.json` with rollback."""
+    """Move `.mp4` files, write sidecars/overrides, and commit `categorize.json`."""
     done: list[tuple[Path, Path]] = []
     staged: list[tuple[Path, Path]] = []
     old_txts_to_unlink: list[Path] = []
@@ -209,49 +199,68 @@ def _apply_in_place(
     overwritten_txts: list[tuple[Path, bytes]] = []
     written_txts: list[Path] = []
     pending_stage: Path | None = None
+    ov_path = cs_recategorize_plan.check_inside_dir(
+        run.run_dir, PurePosixPath(cs_categorize_names.NOTES_DIR, "overrides.json")
+    )
+    prior_ov = ov_path.read_bytes() if ov_path.exists() else None
+    ov_written = False
     try:
-        # Phase 1: stage moving .mp4 files with unique temp names to avoid collisions.
         for move in moves:
-            if not move.changed:
+            if (
+                not move.changed
+                or move.clip.current_relpath == move.new_placement.relpath
+            ):
                 continue
-            old_rel, new_rel = move.clip.current_relpath, move.new_placement.relpath
-            if old_rel == new_rel:
-                continue
-            old_mp4 = cs_recategorize_plan.check_inside_dir(run.run_dir, old_rel)
-            new_mp4 = cs_recategorize_plan.check_inside_dir(run.run_dir, new_rel)
+            old_mp4 = cs_recategorize_plan.check_inside_dir(
+                run.run_dir, move.clip.current_relpath
+            )
+            new_mp4 = cs_recategorize_plan.check_inside_dir(
+                run.run_dir, move.new_placement.relpath
+            )
             if not old_mp4.is_file():
-                raise InputError(f"clip file missing on disk: {old_rel}")
+                raise InputError(
+                    f"clip file missing on disk: {move.clip.current_relpath}"
+                )
             pending_stage = _new_stage_path(old_mp4.parent)
             os.replace(old_mp4, pending_stage)
             done.append((old_mp4, pending_stage))
             staged.append((pending_stage, new_mp4))
             pending_stage = None
-        # Phase 2: move staged .mp4 files to final destinations.
         for stage_mp4, new_mp4 in staged:
             new_mp4.parent.mkdir(parents=True, exist_ok=True)
             os.replace(stage_mp4, new_mp4)
             done.append((stage_mp4, new_mp4))
-        # Phase 3: write `.txt` sidecars; defer unlinking old sidecars until JSON commits.
         for move in moves:
             if not move.changed:
                 continue
-            new_txt_rel = cs_recategorize_plan.sidecar_relpath(
-                move.new_placement.relpath, separate_notes=run.separate_notes
+            new_txt = cs_recategorize_plan.check_inside_dir(
+                run.run_dir,
+                cs_recategorize_plan.sidecar_relpath(
+                    move.new_placement.relpath, separate_notes=run.separate_notes
+                ),
             )
-            new_txt = cs_recategorize_plan.check_inside_dir(run.run_dir, new_txt_rel)
             if new_txt.exists():
                 overwritten_txts.append((new_txt, new_txt.read_bytes()))
             else:
                 new_txts_created.append(new_txt)
             _write_atomic(new_txt, _rewrite_sidecar_text(move).encode("utf-8"))
             written_txts.append(new_txt)
-            old_txt = move.clip.current_txt_path
-            if old_txt is not None and old_txt.exists():
-                old_txts_to_unlink.append(old_txt)
+            if (
+                move.clip.current_txt_path is not None
+                and move.clip.current_txt_path.exists()
+            ):
+                old_txts_to_unlink.append(move.clip.current_txt_path)
+        _persist_overrides(existing_overrides, run.run_dir, resolved, run.clips)
+        ov_written = True
         _write_atomic(run.run_dir / "categorize.json", updated_bytes)
     except BaseException:
         if pending_stage is not None:
             pending_stage.unlink(missing_ok=True)
+        if ov_written:
+            with contextlib.suppress(OSError):
+                ov_path.unlink(missing_ok=True) if prior_ov is None else _write_atomic(
+                    ov_path, prior_ov
+                )
         for created in new_txts_created:
             created.unlink(missing_ok=True)
         for overwritten, prior_bytes in reversed(overwritten_txts):
@@ -265,31 +274,18 @@ def _apply_in_place(
     _prune_empty_dirs(run.run_dir)
 
 
-def _prune_empty_dirs(run_dir: Path) -> None:
-    """Remove empty `by_year/<YYYY>`, `undated`, and mirrored `notes/` subdirectories."""
-    notes_dir = run_dir / cs_categorize_names.NOTES_DIR
-    prefixes = [run_dir, notes_dir] if not notes_dir.is_symlink() else [run_dir]
-    for base in (p / "by_year" for p in prefixes):
-        if base.is_dir() and not base.is_symlink():
-            for child in list(base.iterdir()):
-                if (
-                    child.is_dir()
-                    and not child.is_symlink()
-                    and not any(child.iterdir())
-                ):
-                    child.rmdir()
-            if not any(base.iterdir()):
-                base.rmdir()
-    for undated in (p / "undated" for p in prefixes):
-        if undated.is_dir() and not undated.is_symlink() and not any(undated.iterdir()):
-            undated.rmdir()
-
-
 def _copy_to_out_dir(
-    run: LoadedRun, moves: Sequence[PlannedMove], out_dir: Path
+    run: LoadedRun,
+    moves: Sequence[PlannedMove],
+    out_dir: Path,
+    updated_bytes: bytes,
+    existing_overrides: Mapping[str, DateOverride],
+    resolved: Mapping[str, DateOverride],
 ) -> None:
-    """Populate a brand-new *out_dir* with all clips and updated sidecars."""
-    if out_dir.is_symlink() or out_dir.exists():
+    """Populate a brand-new *out_dir* with clips, sidecars, categorize.json, and overrides."""
+    cs_area.check_output_allowed(out_dir, [run.run_dir])
+    _check_out_dir_parents(out_dir)
+    if out_dir.exists():
         raise UsageError(
             f"output folder {out_dir} already exists; refusing to overwrite"
         )
@@ -316,6 +312,8 @@ def _copy_to_out_dir(
             else:
                 txt_body = move.clip.prior_txt
             _write_atomic(new_txt, txt_body.encode("utf-8"))
+        _write_atomic(out_dir / "categorize.json", updated_bytes)
+        _persist_overrides(existing_overrides, out_dir, resolved, run.clips)
     except BaseException:
         shutil.rmtree(out_dir, ignore_errors=True)
         raise
@@ -331,14 +329,10 @@ def _updated_doc(run: LoadedRun, moves: Sequence[PlannedMove]) -> dict[str, obje
         assert isinstance(row, dict)
         row["destination"] = str(move.new_placement.relpath)
         vote_doc: dict[str, object] = {
-            "day": (
-                move.new_vote.day.isoformat() if move.new_vote.day is not None else None
-            ),
-            "time": move.new_vote.hhmm,
-            "share": move.new_vote.share,
-            "voters": move.new_vote.voters,
-            "winners": move.new_vote.winners,
-        }
+            "day": move.new_vote.day.isoformat() if move.new_vote.day is not None else None,
+            "time": move.new_vote.hhmm, "share": move.new_vote.share,
+            "voters": move.new_vote.voters, "winners": move.new_vote.winners,
+        }  # fmt: skip
         if move.new_vote.override:
             vote_doc["override"] = True
         row["vote"] = vote_doc
@@ -374,12 +368,24 @@ def _persist_overrides(
             for key in stale:
                 merged.pop(key, None)
     merged.update(new_overrides)
-    payload = {
-        k: cs_categorize_overrides.override_to_json(v)
-        for k, v in sorted(merged.items())
-    }
+    payload: dict[str, dict[str, object]] = {}
+    for key, val in sorted(merged.items()):
+        serialized = cs_categorize_overrides.override_to_json(val)
+        cs_categorize_overrides.parse_override_entry(key, serialized)
+        payload[key] = serialized
     out_path = cs_recategorize_plan.check_inside_dir(target_dir, ov_rel)
     _write_atomic(out_path, (json.dumps(payload, indent=2) + "\n").encode("utf-8"))
+
+
+def _change_record(m: PlannedMove) -> ChangeRecord:
+    """Summarize one changed `PlannedMove` into a `ChangeRecord`."""
+    old_day = m.clip.vote.day.isoformat() if m.clip.vote.day else None
+    new_day = m.new_vote.day.isoformat() if m.new_vote.day else None
+    return ChangeRecord(
+        m.clip.raw_key, m.clip.tag, m.clip.current_relpath, m.new_placement.relpath,
+        old_day, new_day, tuple(f.value for f in m.clip.flags),
+        tuple(f.value for f in m.new_flags),
+    )  # fmt: skip
 
 
 def recategorize(
@@ -405,49 +411,30 @@ def recategorize(
     )
     moves = cs_recategorize_plan.plan_moves(run, resolved)
     in_place = out_dir is None
-    _check_collisions(run.run_dir, moves, in_place=in_place)
-    changes = tuple(
-        ChangeRecord(
-            key=m.clip.raw_key,
-            tag=m.clip.tag,
-            old_relpath=m.clip.current_relpath,
-            new_relpath=m.new_placement.relpath,
-            old_day=m.clip.vote.day.isoformat() if m.clip.vote.day else None,
-            new_day=m.new_vote.day.isoformat() if m.new_vote.day else None,
-            old_flags=tuple(f.value for f in m.clip.flags),
-            new_flags=tuple(f.value for f in m.new_flags),
-        )
-        for m in moves
-        if m.changed
+    _check_collisions(
+        run.run_dir, moves, in_place=in_place, separate_notes=run.separate_notes
     )
+    changes = tuple(_change_record(m) for m in moves if m.changed)
     target = run.run_dir if out_dir is None else out_dir
     if dry_run or (in_place and not changes):
         return RecategorizeOutcome(
-            target_dir=target,
-            dry_run=dry_run,
-            backup_path=None,
-            changes=changes,
-            total_count=len(moves),
-            warnings=tuple(warn_list),
+            target, dry_run, None, changes, len(moves), tuple(warn_list)
         )
     existing_overrides = _load_existing_overrides(run.run_dir)
-    updated = _updated_doc(run, moves)
-    updated_bytes = (json.dumps(updated, indent=2) + "\n").encode("utf-8")
-    backup: Path | None = None
+    updated_bytes = (json.dumps(_updated_doc(run, moves), indent=2) + "\n").encode(
+        "utf-8"
+    )
+    backup = (
+        _backup_categorize_json(run.run_dir, run.raw_bytes) if out_dir is None else None
+    )
     if out_dir is None:
-        backup = _backup_categorize_json(run.run_dir, run.raw_bytes)
-        _apply_in_place(run, moves, updated_bytes)
+        _apply_in_place(run, moves, updated_bytes, existing_overrides, resolved)
     else:
-        _copy_to_out_dir(run, moves, out_dir)
-        _write_atomic(target / "categorize.json", updated_bytes)
-    _persist_overrides(existing_overrides, target, resolved, run.clips)
+        _copy_to_out_dir(
+            run, moves, out_dir, updated_bytes, existing_overrides, resolved
+        )
     return RecategorizeOutcome(
-        target_dir=target,
-        dry_run=False,
-        backup_path=backup,
-        changes=changes,
-        total_count=len(moves),
-        warnings=tuple(warn_list),
+        target, False, backup, changes, len(moves), tuple(warn_list)
     )
 
 
@@ -458,11 +445,7 @@ def load_library_summary(categorized_dir: Path) -> dict[str, object]:
     flag_counts: Counter[str] = Counter()
     items: list[dict[str, object]] = []
     for clip in run.clips:
-        year = (
-            f"{clip.vote.day.year:04d}"
-            if (not clip.flags and clip.vote.day is not None)
-            else None
-        )
+        year = f"{clip.vote.day.year:04d}" if not clip.flags and clip.vote.day else None
         if year is not None:
             years.add(year)
         for fl in clip.flags:

@@ -16,7 +16,9 @@ import {
   applyLoopbackControls,
   bindPathPickers,
   createStageRunners,
+  extractWarnings,
   focusSettingField,
+  isReviewPayload,
 } from "./stages.js";
 
 const els = collectElements();
@@ -35,17 +37,12 @@ function metaContent(name) {
 
 const reviewToken = metaContent("camsplit-review-token");
 const isLoopbackBrowser =
-  Boolean(reviewToken) &&
-  !(
-    /** @type {any} */ (window).webkit &&
-    /** @type {any} */ (window).webkit.messageHandlers &&
-    /** @type {any} */ (window).webkit.messageHandlers.pageApp
-  );
+  Boolean(reviewToken) && !(/** @type {any} */ (window).webkit?.messageHandlers?.pageApp);
 
 /** @param {{id: string, action: string, request: Record<string, any>}} message */
 function postToHost(message) {
   const win = /** @type {any} */ (window);
-  const handler = win.webkit && win.webkit.messageHandlers && win.webkit.messageHandlers.pageApp;
+  const handler = win.webkit?.messageHandlers?.pageApp;
   if (handler) {
     handler.postMessage(message);
     return;
@@ -66,7 +63,7 @@ function postToHost(message) {
       } catch {
         reply = null;
       }
-      if (!resp.ok || !reply || !bridge.receive(reply)) {
+      if (!resp.ok || !reply || reply.id !== message.id || !bridge.receive(reply)) {
         const detail =
           reply && reply.error && typeof reply.error.detail === "string"
             ? reply.error.detail
@@ -108,11 +105,7 @@ function showBanner(text, isError = false) {
 }
 
 function clearBanner() {
-  if (els.bannerText) {
-    els.bannerText.textContent = "";
-  } else {
-    els.banner.textContent = "";
-  }
+  (els.bannerText || els.banner).textContent = "";
   els.banner.classList.remove("error");
   els.banner.classList.add("hidden");
 }
@@ -121,19 +114,12 @@ function clearBanner() {
 function setBusy(busy, cancelable = false) {
   isBusy = busy;
   for (const btn of [
-    els.openRunBtn,
-    els.doctorBtn,
-    els.setupModelsBtn,
-    els.doctorFixBtn,
-    els.doctorRecheckBtn,
-    els.pickTapeBtn,
-    els.cutBtn,
-    els.cleanClipsBtn,
-    els.categorizeClipsBtn,
-    els.replanRunBtn,
-    els.compareVideoBtn,
-    els.compareAudioBtn,
-    els.keepOutputsBtn,
+    els.openRunBtn, els.doctorBtn, els.setupModelsBtn, els.doctorFixBtn,
+    els.doctorRecheckBtn, els.pickTapeBtn, els.cutBtn, els.cleanClipsBtn,
+    els.categorizeClipsBtn, els.replanRunBtn, els.compareVideoBtn,
+    els.compareAudioBtn, els.keepOutputsBtn, els.addCutBtn, els.manualCutInput,
+    els.cleanModeSelect, els.categorizeToggle, els.crfInput, els.presetSelect,
+    els.bitrateInput,
   ]) {
     if (btn) {
       btn.disabled = busy;
@@ -141,6 +127,8 @@ function setBusy(busy, cancelable = false) {
   }
   els.applyEditsBtn.disabled = busy || !hasPendingEdits(reviewState);
   els.cancelBtn.classList.toggle("hidden", isLoopbackBrowser || !(busy && cancelable));
+  renderReview();
+  libraryCtrl?.syncBusy();
 }
 
 function renderReview() {
@@ -202,19 +190,16 @@ async function saveEdits() {
     showBanner(reply.report || "Failed to update plan.", true);
     return { ok: false, warnings: [] };
   }
+  const warnings = extractWarnings(reply);
+  if (!isReviewPayload(reply.result)) {
+    const detail = warnings.length > 0 ? warnings.join("; ") : "Review state reload failed.";
+    showBanner(`Saved plan, but could not reload review state: ${detail}`, true);
+    return { ok: false, warnings };
+  }
   reviewState = createReviewState(reply.result);
   renderReview();
-  const warnings = Array.isArray(reply.warnings)
-    ? reply.warnings.filter((w) => typeof w === "string" && w.length > 0)
-    : [];
-  if (warnings.length > 0) {
-    showBanner(
-      `Updated plan (${reply.result.clips.length} clips). Warning: ${warnings.join("; ")}`,
-      true,
-    );
-  } else {
-    showBanner(`Updated plan (${reply.result.clips.length} clips).`);
-  }
+  const suffix = warnings.length > 0 ? ` Warning: ${warnings.join("; ")}` : "";
+  showBanner(`Updated plan (${reply.result.clips.length} clips).${suffix}`, warnings.length > 0);
   return { ok: true, warnings };
 }
 
@@ -278,14 +263,14 @@ async function runCut() {
         els.revealBtn.classList.remove("hidden");
       }
     }
+    const allWarnings = [...saved.warnings, ...extractWarnings(reply)];
+    const anyWarn = allWarnings.length > 0;
+    const finalWarn = anyWarn ? ` Warning: ${allWarnings.join("; ")}` : "";
     if (reply.exit !== 0) {
-      showBanner(`${reply.report || "Cut failed."}${warnSuffix}`, true);
+      showBanner(`${reply.report || "Cut failed."}${finalWarn}`, true);
       return;
     }
-    showBanner(
-      `Cut ${reply.result.clip_count} clips into ${lastClipsDir}.${warnSuffix}`,
-      hasWarnings,
-    );
+    showBanner(`Cut ${reply.result.clip_count} clips into ${lastClipsDir}.${finalWarn}`, anyWarn);
   } catch (err) {
     showBanner(
       `Cut stopped or failed: ${/** @type {Error} */ (err).message}${warnSuffix}`,
@@ -376,6 +361,7 @@ const stages = createStageRunners({
   showBanner,
   loadRun,
   isLoopback: isLoopbackBrowser,
+  keepRetire: metaContent("camsplit-review-keep-retire") !== "false",
 });
 
 if (els.bannerDismissBtn) {
@@ -459,14 +445,20 @@ els.setupModelsBtn.addEventListener("click", () => void runSetupModels());
 /** @type {ReturnType<typeof initLibraryController> | null} */
 let libraryCtrl = null;
 if (!isLoopbackBrowser) {
-  bindPathPickers(els, bridge, showBanner);
+  bindPathPickers(els, bridge, showBanner, () => isBusy, setBusy);
 } else if (reviewToken) {
   applyLoopbackControls(els, metaContent("camsplit-review-keep-dest"));
   els.closeReviewBtn.addEventListener("click", async () => {
-    libraryCtrl?.stopPolling();
     setBusy(true);
     try {
-      await fetch("/api/close", { method: "POST", headers: { "X-Review-Token": reviewToken } });
+      const resp = await fetch("/api/close", {
+        method: "POST",
+        headers: { "X-Review-Token": reviewToken },
+      });
+      if (!resp.ok) {
+        throw new Error(`HTTP ${resp.status}`);
+      }
+      libraryCtrl?.stopPolling();
       showBanner("Review server stopped. You can close this tab.");
       els.closeReviewBtn.disabled = true;
     } catch (err) {
@@ -480,10 +472,18 @@ const initialRun = metaContent("camsplit-review-run");
 const initialTape = metaContent("camsplit-review-tape");
 const initialLibrary = metaContent("camsplit-review-library");
 const initialTab = metaContent("camsplit-review-tab");
+const initialCleanMode = metaContent("camsplit-review-clean-mode");
 if (initialTape) {
   els.tapeInput.value = initialTape;
 }
-if (initialRun) {
+if (
+  initialCleanMode &&
+  els.cleanModeSelect &&
+  ["off", "video", "video+audio"].includes(initialCleanMode)
+) {
+  els.cleanModeSelect.value = initialCleanMode;
+}
+if (initialRun && initialTab !== "library") {
   void loadRun(initialRun);
 }
 libraryCtrl = initLibraryController({

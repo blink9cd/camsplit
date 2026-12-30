@@ -26,18 +26,29 @@ public protocol MenubarClock: AnyObject {
 
 /// One program to run: its path, its arguments, and how long it may take.
 public struct Command: Sendable, Equatable {
+  /// Default wait after `SIGTERM` before escalating to `SIGKILL`, in seconds.
+  public static let defaultTermGraceSeconds: Double = 2.0
+
   /// The program's absolute path.
   public let executable: String
   /// Its arguments, without the program itself.
   public let arguments: [String]
   /// How long it may run before it is stopped and counted as timed out.
   public let timeoutSeconds: Double
+  /// How long to wait after `SIGTERM` before escalating to `SIGKILL`.
+  public let termGraceSeconds: Double
 
   /// A command running `executable` with `arguments`, stopped after `timeoutSeconds`.
-  public init(executable: String, arguments: [String], timeoutSeconds: Double) {
+  public init(
+    executable: String,
+    arguments: [String],
+    timeoutSeconds: Double,
+    termGraceSeconds: Double = Self.defaultTermGraceSeconds
+  ) {
     self.executable = executable
     self.arguments = arguments
     self.timeoutSeconds = timeoutSeconds
+    self.termGraceSeconds = termGraceSeconds
   }
 }
 

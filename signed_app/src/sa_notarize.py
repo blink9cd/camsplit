@@ -99,6 +99,8 @@ def _resolve_work_dir(work_dir: Path, home: Path) -> Path:
     tail: list[str] = []
     probe = anchored
     while not os.path.lexists(probe):
+        if probe.parent == probe:
+            break
         tail.append(probe.name)
         probe = probe.parent
     existing = require_signable_folder(probe, home)
@@ -206,6 +208,10 @@ def _notarytool_submit(host: Host, submit_zip: Path, keychain_profile: str) -> s
     return submission_id
 
 
+#: Hard cap on notarized release archive size read into memory (512 MiB).
+_MAX_ARCHIVE_BYTES = 512 * 1024 * 1024
+
+
 def _read_regular_and_hash(path: Path) -> tuple[bytes, str]:
     """Read regular file `path` via a nofollow descriptor and return `(bytes, sha256)`."""
     fd = os.open(path, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK | _O_BINARY)
@@ -215,8 +221,12 @@ def _read_regular_and_hash(path: Path) -> tuple[bytes, str]:
             raise OSError(f"{path} is not a regular file")
         hasher = hashlib.sha256()
         chunks: list[bytes] = []
+        total = 0
         with os.fdopen(fd, "rb", closefd=False) as handle:
             while chunk := handle.read(_READ_CHUNK_BYTES):
+                total += len(chunk)
+                if total > _MAX_ARCHIVE_BYTES:
+                    raise OSError(f"{path} exceeds {_MAX_ARCHIVE_BYTES} bytes")
                 hasher.update(chunk)
                 chunks.append(chunk)
         return b"".join(chunks), hasher.hexdigest()

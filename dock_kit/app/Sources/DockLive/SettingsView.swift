@@ -78,8 +78,12 @@ struct SettingsView: View {
     }
     .padding(20)
     .frame(width: needsWide ? Self.toolsWidth : Self.width)
-    .onAppear { daysText = String(current.days) }
+    .onAppear {
+      daysText = String(current.days)
+      clearStaleSettingsFocus()
+    }
     .onChange(of: current.days) { _, newDays in daysText = String(newDays) }
+    .onChange(of: model.settingsFocus) { clearStaleSettingsFocus() }
     .onChange(of: daysFocused) { _, isFocused in
       if !isFocused { commitDays() }
     }
@@ -94,6 +98,15 @@ struct SettingsView: View {
         "The unreadable \(ToolSettingsFile.fileName) will be moved aside as a backup and "
           + "replaced with empty defaults.")
     }
+  }
+
+  /// Clear `settingsFocus` when no declared tool setting owns that key so a stale focus
+  /// request does not linger after Settings opens.
+  private func clearStaleSettingsFocus() {
+    guard let key = model.settingsFocus,
+      !model.toolSpecs.contains(where: { $0.key == key })
+    else { return }
+    model.settingsFocus = nil
   }
 
   /// Keep the field's text as the days when it is a whole number (clamped), then show the

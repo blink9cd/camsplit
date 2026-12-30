@@ -96,7 +96,9 @@ class FadeKeptTests(unittest.TestCase):
         clock = ticking(0, 12, SIX) + ticking(13, 30, LATER)
         result = run(fade_tape(clock))
         self.assert_gap(result)
-        self.assertEqual(spans(result), [(0.0, FADE_START), (FADE_END, DURATION)])
+        self.assertEqual(
+            spans(result), [(0.0, FADE_START - 0.1), (FADE_END + 0.1, DURATION)]
+        )
 
     def test_a_run_at_the_bound_is_a_gap(self) -> None:
         self.assert_gap(run(fade_tape(ticking(0, 30, SIX), end=15.0)))

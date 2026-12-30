@@ -193,6 +193,7 @@ class WriteThroughHandleTests(HandleTestCase):
         self.assertIn(_PROGRAM.encode(), target.read_bytes())
         self.assertEqual(self.fake.live, {})
 
+    @unittest.skipIf(os.name == "nt", "POSIX symlinks")
     def test_a_dangling_link_counts_as_existing(self) -> None:
         link = self.root / "job.crontab"
         os.symlink(self.root / "absent", link)
@@ -242,7 +243,18 @@ class InstallThroughHandleTests(HandleTestCase):
             ],
         )
 
-    def test_an_existing_file_or_dangling_link_stops_the_install(self) -> None:
+    def test_an_existing_file_stops_the_install(self) -> None:
+        self.units.mkdir(parents=True)
+        (self.units / "job.service").write_bytes(b"keep\n")
+        code, out, err = self.install()
+        self.assertEqual((code, out), (1, ""))
+        self.assertIn("job.service already exists", err)
+        self.assertEqual((self.units / "job.service").read_bytes(), b"keep\n")
+        self.assertEqual(self.commands, [])
+        self.assert_one_handle_used_and_closed(self.units)
+
+    @unittest.skipIf(os.name == "nt", "POSIX symlinks")
+    def test_a_dangling_link_stops_the_install(self) -> None:
         self.units.mkdir(parents=True)
         (self.units / "job.service").write_bytes(b"keep\n")
         os.symlink(self.root / "absent", self.units / "job.timer")

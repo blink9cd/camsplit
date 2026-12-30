@@ -416,7 +416,9 @@ class SpawnInterruptedTests(unittest.TestCase):
             mock.patch.object(bounded_run.subprocess, "Popen", side_effect=_Interrupt),
             self.assertRaises(_Interrupt),
         ):
-            bounded_run.run_bounded(["x"], timeout=1, kill_tree_fn=kills.append)
+            bounded_run.run_bounded(
+                [sys.executable], timeout=1, kill_tree_fn=kills.append
+            )
         self.assertEqual(kills, [])
         self.assertEqual(boundedrun_live.live_pids(), ())
 

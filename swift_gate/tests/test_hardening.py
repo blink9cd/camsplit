@@ -178,6 +178,28 @@ class MinPercentValidationTests(unittest.TestCase):
                     swift_gate.main(["--path", str(root), "--min-percent", bad])
                 self.assertEqual(caught.exception.code, 2)
 
+    def test_cli_validates_timeout_and_nul_paths_and_report_value_error(self) -> None:
+        parser = swift_gate.build_parser()
+        for bad in ("0", "-1", "nan", "inf", "abc"):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit) as ctx:
+                parser.parse_args(["--path", ".", "--timeout-seconds", bad])
+            self.assertEqual(ctx.exception.code, 2)
+        parsed = parser.parse_args(["--path", ".", "--timeout-seconds", "15"])
+        self.assertEqual(parsed.timeout_seconds, 15.0)
+        for argv in (
+            ["--path", "a\x00b"],
+            ["--path", ".", "--exclude", "a\x00b"],
+            ["--path", ".", "--scratch-path", "a\x00b"],
+            ["--path", ".", "--signing-config", "a\x00b"],
+        ):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as ctx:
+                parser.parse_args(argv)
+            self.assertEqual(ctx.exception.code, 2)
+        with TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+            nul_report = str(scratch / "a\x00b.json") + "\n"
+            self.assertIsNone(swgate_stages._report_path(nul_report, scratch))
+
     def test_gate_options_rejects_non_finite_and_out_of_range_min_percent(self) -> None:
         for bad in (float("nan"), float("inf"), float("-inf"), -1.0, 100.5):
             with self.subTest(bad=bad), self.assertRaises(ConfigError):

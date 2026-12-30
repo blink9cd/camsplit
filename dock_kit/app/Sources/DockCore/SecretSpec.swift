@@ -197,7 +197,7 @@ public enum SecretCodec {
     return .success(text)
   }
 
-  private static func escapeQuoted(_ value: String) -> String {
+  static func escapeQuoted(_ value: String) -> String {
     value
       .replacingOccurrences(of: "\\", with: "\\\\")
       .replacingOccurrences(of: "\"", with: "\\\"")
@@ -246,7 +246,7 @@ public enum SecretCodec {
   private static func envValuePresent(in text: String, key: String) -> Bool {
     for line in splitLines(text) {
       guard let rhs = envAssignment(line, key: key) else { continue }
-      let cleaned = rhs.trimmingCharacters(in: .whitespaces)
+      let cleaned = stripInlineComment(rhs)
       let unquoted = stripQuotes(cleaned)
       if !unquoted.isEmpty { return true }
     }
@@ -271,128 +271,57 @@ public enum SecretCodec {
     return joinLines(result)
   }
 
-  private static func stripQuotes(_ text: String) -> String {
+  static func stripQuotes(_ text: String) -> String {
     guard text.count >= 2,
       (text.hasPrefix("\"") && text.hasSuffix("\""))
         || (text.hasPrefix("'") && text.hasSuffix("'"))
     else { return text }
     return String(text.dropFirst().dropLast())
   }
-}
 
-extension SecretCodec {
-  enum TomlHeader {
-    case table(String)
-    case arrayTable
-  }
-
-  static func tomlHeader(_ line: String) -> TomlHeader? {
-    let trimmed = line.trimmingCharacters(in: .whitespaces)
-    if trimmed.hasPrefix("[[") { return .arrayTable }
-    guard trimmed.hasPrefix("["), let close = trimmed.firstIndex(of: "]") else { return nil }
-    let name = trimmed[trimmed.index(after: trimmed.startIndex)..<close]
-      .trimmingCharacters(in: .whitespaces)
-    return .table(name)
-  }
-
-  static func tomlAssignment(_ line: String, key: String) -> Substring? {
-    let trimmed = line.drop(while: { $0 == " " || $0 == "\t" })
-    guard trimmed.hasPrefix(key) else { return nil }
-    let afterKey = trimmed.dropFirst(key.count).drop(while: { $0 == " " || $0 == "\t" })
-    guard afterKey.hasPrefix("=") else { return nil }
-    return afterKey.dropFirst()
-  }
-
-  static func applyHeader(
-    _ header: TomlHeader, currentSection: inout String?, inArrayTable: inout Bool
-  ) {
-    switch header {
-    case .table(let name):
-      currentSection = name
-      inArrayTable = false
-    case .arrayTable:
-      currentSection = nil
-      inArrayTable = true
-    }
-  }
-
-  private static func tomlValuePresent(in text: String, section: String?, key: String) -> Bool {
-    var currentSection: String?
-    var inArrayTable = false
-    for line in splitLines(text) {
-      if let header = tomlHeader(line) {
-        applyHeader(header, currentSection: &currentSection, inArrayTable: &inArrayTable)
-        continue
+  /// Strip an unquoted inline `#` comment from *text*, respecting quotes and backslash escapes.
+  static func stripInlineComment(_ text: Substring) -> String {
+    var inDouble = false
+    var inSingle = false
+    var escaped = false
+    var index = text.startIndex
+    while index < text.endIndex {
+      if stepQuoteState(
+        text[index], inDouble: &inDouble, inSingle: &inSingle, escaped: &escaped)
+      {
+        return text[..<index].trimmingCharacters(in: .whitespaces)
       }
-      guard !inArrayTable, currentSection == section, let rhs = tomlAssignment(line, key: key)
-      else { continue }
-      let cleaned = rhs.trimmingCharacters(in: .whitespaces)
-      if !stripQuotes(cleaned).isEmpty { return true }
+      index = text.index(after: index)
+    }
+    return text.trimmingCharacters(in: .whitespaces)
+  }
+
+  /// Advance quote/escape state for one character; returns true when *char* starts an
+  /// unquoted `#` comment.
+  private static func stepQuoteState(
+    _ char: Character, inDouble: inout Bool, inSingle: inout Bool, escaped: inout Bool
+  ) -> Bool {
+    if inDouble {
+      if escaped {
+        escaped = false
+      } else if char == "\\" {
+        escaped = true
+      } else if char == "\"" {
+        inDouble = false
+      }
+      return false
+    }
+    if inSingle {
+      if char == "'" { inSingle = false }
+      return false
+    }
+    if char == "\"" {
+      inDouble = true
+    } else if char == "'" {
+      inSingle = true
+    } else if char == "#" {
+      return true
     }
     return false
-  }
-
-  private static func updateToml(
-    _ text: String, section: String?, key: String, value: String
-  ) -> String {
-    updateTomlEntry(text, section: section, key: key, entry: "\(key) = \"\(escapeQuoted(value))\"")
-  }
-
-  static func updateTomlEntry(
-    _ text: String, section: String?, key: String, entry: String
-  ) -> String {
-    var lines = splitLines(text)
-    var currentSection: String?
-    var inArrayTable = false
-    var sectionEnd: Int?
-
-    for index in lines.indices {
-      if let header = tomlHeader(lines[index]) {
-        if !inArrayTable && currentSection == section && sectionEnd == nil {
-          sectionEnd = index
-        }
-        applyHeader(header, currentSection: &currentSection, inArrayTable: &inArrayTable)
-        continue
-      }
-      if !inArrayTable, currentSection == section, tomlAssignment(lines[index], key: key) != nil {
-        lines[index] = entry
-        return joinLines(lines)
-      }
-    }
-
-    guard let section else {
-      lines.insert(entry, at: sectionEnd ?? lines.count)
-      return joinLines(lines)
-    }
-    if !inArrayTable && currentSection == section {
-      lines.append(entry)
-      return joinLines(lines)
-    }
-    if let insertAt = sectionEnd {
-      lines.insert(entry, at: insertAt)
-      return joinLines(lines)
-    }
-    if !lines.isEmpty && !lines[lines.count - 1].isEmpty { lines.append("") }
-    lines.append("[\(section)]")
-    lines.append(entry)
-    return joinLines(lines)
-  }
-
-  private static func removeToml(_ text: String, section: String?, key: String) -> String {
-    var currentSection: String?
-    var inArrayTable = false
-    var kept: [String] = []
-    for line in splitLines(text) {
-      if let header = tomlHeader(line) {
-        applyHeader(header, currentSection: &currentSection, inArrayTable: &inArrayTable)
-        kept.append(line)
-        continue
-      }
-      if !inArrayTable, currentSection == section, tomlAssignment(line, key: key) != nil {
-        continue
-      }
-      kept.append(line)
-    }
-    return joinLines(kept)
   }
 }

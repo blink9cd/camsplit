@@ -55,6 +55,9 @@ OWN_OUTPUT_READS: Mapping[Key, tuple[int, str]] = {
     ("cs_compare", "stack_probe_argv"): (1, "compare's own side-by-side video"),
     # synth's encode, muxing in the WAV it wrote a moment before.
     ("cs_synth_write", "write_tape"): (1, "synth's own WAV"),
+    # poster muxers reading the JPEG thumbnail camsplit extracted itself, as -f image2.
+    ("cs_poster", "mux_poster_argv"): (1, "poster's own JPEG"),
+    ("cs_compile_poster", "mux_chapters_argv"): (1, "compile's own poster JPEG"),
 }
 #: Functions whose `ffmpeg_file(...)` sits outside any literal, each an output: how many
 #: such calls each makes, and what they write.

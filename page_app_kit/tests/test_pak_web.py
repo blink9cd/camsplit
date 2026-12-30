@@ -11,6 +11,7 @@ import os
 import shutil
 import sys
 import unittest
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from unittest import mock
 
@@ -100,6 +101,28 @@ class WebCopyTest(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertTrue((web / name).is_symlink())
                 self.assertEqual(os.readlink(web / name), home)
+
+    def test_an_unreadable_included_folder_propagates_walk_error(self) -> None:
+        manifest = self.kit.manifest()
+        error = PermissionError("unreadable")
+
+        def failing_walk(
+            _top: object,
+            *,
+            onerror: Callable[[OSError], object] | None = None,
+            **_kwargs: object,
+        ) -> Iterator[tuple[str, list[str], list[str]]]:
+            if onerror is None:
+                self.fail("refuse_web_links must pass an onerror handler to os.walk")
+            onerror(error)
+            return iter(())
+
+        with (
+            mock.patch.object(pak_web.os, "walk", failing_walk),
+            self.assertRaises(PermissionError) as caught,
+        ):
+            pak_web.refuse_web_links(manifest)
+        self.assertIs(caught.exception, error)
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite's direct entry point

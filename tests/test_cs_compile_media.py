@@ -120,10 +120,10 @@ class MediaHelperTests(unittest.TestCase):
             )
 
     def test_target_profile_and_color_flags_and_argv_variants(self) -> None:
-        fallback = cs_compile_media.target_profile_from(
-            _stream(width=0, height=-1, fps_str="0/1", color_space="")
-        )
-        self.assertEqual(fallback, TargetProfile(720, 480, "30000/1001", "smpte170m"))
+        with self.assertRaises(InputError):
+            cs_compile_media.target_profile_from(
+                _stream(width=0, height=-1, fps_str="0/1", color_space="")
+            )
 
         hd = cs_compile_media.target_profile_from(
             _stream(width=1920, height=1080, fps_str="30/1", color_space="bt709")
@@ -227,7 +227,7 @@ class MediaHelperTests(unittest.TestCase):
                     "field_order": "progressive",
                     "color_space": "smpte170m",
                     "color_primaries": "smpte170m",
-                    "color_trc": "smpte170m",
+                    "color_transfer": "smpte170m",
                     "tags": {"rotate": "0"},
                 },
                 {
@@ -263,7 +263,7 @@ class MediaHelperTests(unittest.TestCase):
             ("time_base", "1/90000"),
             ("avg_frame_rate", "25/1"),
             ("color_primaries", "bt709"),
-            ("color_trc", "bt709"),
+            ("color_transfer", "bt709"),
         ):
             mod = json.loads(json.dumps(base_doc))
             mod["streams"][0][key] = val
@@ -341,6 +341,143 @@ class MediaHelperTests(unittest.TestCase):
         )
         with self.assertRaises(InputError):
             cs_compile_media.target_profile_from(huge_sar)
+
+    def test_m5_probe_reads_color_transfer_skips_attached_pic_and_emits_vui_flags(
+        self,
+    ) -> None:
+        self.assertIn("color_transfer", cs_compile_media._STREAM_ENTRIES)
+        self.assertNotIn("color_trc", cs_compile_media._STREAM_ENTRIES)
+        doc = {
+            "format": {"duration": "3.0"},
+            "streams": [
+                {
+                    "codec_type": "video",
+                    "codec_name": "mjpeg",
+                    "width": 320,
+                    "height": 240,
+                    "disposition": {"attached_pic": 1},
+                },
+                {
+                    "codec_type": "video",
+                    "codec_name": "h264",
+                    "width": 720,
+                    "height": 480,
+                    "r_frame_rate": "30000/1001",
+                    "color_space": "smpte170m",
+                    "color_primaries": "smpte170m",
+                    "color_transfer": "smpte170m",
+                    "disposition": {"attached_pic": 0},
+                },
+            ],
+        }
+        info = cs_compile_media._stream_from_doc(doc)
+        self.assertEqual(info.width, 720)
+        self.assertEqual(info.color_trc, "smpte170m")
+
+        sd_flags = cs_compile_media._color_flags("smpte170m")
+        self.assertIn("-color_range", sd_flags)
+        self.assertIn("tv", sd_flags)
+        self.assertIn("-x264-params", sd_flags)
+        self.assertIn(
+            "colorprim=smpte170m:transfer=smpte170m:colormatrix=smpte170m", sd_flags
+        )
+
+    def test_h6_normalize_audio_loudness_afade_apad_pts_and_v0_map(self) -> None:
+        profile = TargetProfile(640, 480, "30000/1001", "smpte170m")
+        argv = cs_compile_media.normalize_clip_argv(
+            "ffmpeg",
+            Path("clip.mp4"),
+            profile,
+            Path("out.mp4"),
+            has_audio=True,
+            corner_overlay=False,
+            crf=18,
+            preset="medium",
+            audio_bitrate="192k",
+            duration=5.0,
+        )
+        fc = argv[argv.index("-filter_complex") + 1]
+        self.assertIn("[0:v:0]setpts=PTS-STARTPTS,", fc)
+        self.assertIn("asetpts=PTS-STARTPTS", fc)
+        self.assertIn(
+            "dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled", fc
+        )
+        self.assertIn("afade=t=in:d=0.04", fc)
+        self.assertIn("afade=t=out:st=4.960:d=0.04", fc)
+        self.assertIn("apad", fc)
+        self.assertIn("-t", argv)
+        self.assertEqual(argv[argv.index("-t") + 1], "5.000000")
+        self.assertIn("-video_track_timescale", argv)
+        self.assertEqual(argv[argv.index("-video_track_timescale") + 1], "30000")
+
+    def test_l3_card_exact_frames_and_modal_target_profile(self) -> None:
+        profile = TargetProfile(640, 480, "30000/1001", "smpte170m")
+        argv = cs_compile_media.card_encode_argv(
+            "ffmpeg",
+            profile,
+            Path("card.mp4"),
+            crf=18,
+            preset="medium",
+            audio_bitrate="192k",
+        )
+        self.assertIn("-frames:v", argv)
+        self.assertEqual(argv[argv.index("-frames:v") + 1], "60")
+        self.assertIn("-video_track_timescale", argv)
+        self.assertEqual(argv[argv.index("-video_track_timescale") + 1], "30000")
+
+        # Modal selection: 2x 720x480 beats 1x 1920x1080.
+        sd = _stream(width=720, height=480)
+        hd = _stream(width=1920, height=1080, color_space="bt709")
+        modal = cs_compile_media.target_profile_from([hd, sd, sd])
+        self.assertEqual((modal.width, modal.height), (720, 480))
+        # Tie-break: 1x 720x480 vs 1x 1920x1080 picks largest pixel area (1920x1080).
+        tied = cs_compile_media.target_profile_from([sd, hd])
+        self.assertEqual((tied.width, tied.height), (1920, 1080))
+        # Rotated 90/270-degree clip swaps width and height.
+        portrait = cs_compile_media.target_profile_from(
+            StreamInfo(
+                duration=2.0,
+                video_codec="h264",
+                video_profile="High",
+                width=720,
+                height=480,
+                sar="1:1",
+                pix_fmt="yuv420p",
+                fps_str="30/1",
+                fps=30.0,
+                color_space="smpte170m",
+                has_audio=True,
+                audio_codec="aac",
+                audio_sample_rate=48000,
+                audio_channels=2,
+                rotation=90,
+            )
+        )
+        self.assertEqual((portrait.width, portrait.height), (480, 720))
+        with self.assertRaises(InputError):
+            cs_compile_media.target_profile_from([])
+
+    def test_m3_mux_poster_and_chapters_argv(self) -> None:
+        both = cs_compile_media.mux_chapters_argv(
+            "ffmpeg",
+            Path("concat.mp4"),
+            Path("out.mp4"),
+            poster=Path("poster.jpg"),
+            with_chapters=True,
+        )
+        self.assertIn("attached_pic", both)
+        self.assertIn("mjpeg", both)
+        self.assertEqual(both[both.index("-map_chapters") + 1], "2")
+
+        poster_only = cs_compile_media.mux_chapters_argv(
+            "ffmpeg",
+            Path("concat.mp4"),
+            Path("out.mp4"),
+            poster=Path("poster.jpg"),
+            with_chapters=False,
+        )
+        self.assertIn("attached_pic", poster_only)
+        self.assertNotIn("-map_chapters", poster_only)
 
 
 if __name__ == "__main__":

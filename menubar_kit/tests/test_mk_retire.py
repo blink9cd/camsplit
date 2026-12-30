@@ -108,6 +108,18 @@ class KeepTest(RetireCase):
         self.assert_kept_with_warning("is a link")
         self.assertTrue(target.exists())
 
+    def test_a_symlinked_contents_folder_is_kept(self) -> None:
+        target = self.data / "elsewhere"
+        target.mkdir()
+        (target / "Info.plist").write_bytes(
+            plistlib.dumps({"CFBundleIdentifier": self.kit.layout.bundle_id})
+        )
+        self.old.mkdir()
+        (self.old / "Contents").symlink_to(target)
+        self.retire()
+        self.assert_kept_with_warning("no readable Info.plist")
+        self.assertTrue(target.is_dir())
+
     def test_a_file_is_kept(self) -> None:
         self.old.write_bytes(b"not a folder\n")
         self.retire()

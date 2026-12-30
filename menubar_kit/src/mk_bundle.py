@@ -53,7 +53,7 @@ import os
 import re
 import sys
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Final
@@ -64,6 +64,7 @@ import swgate_signing
 from app_bundle import BuildFailed, Refused, bundle_executable, verify_argv
 from app_host import Host
 from app_install import make_private
+from mk_about import read_about_plist
 from mk_layout import Layout
 
 __all__ = [
@@ -77,6 +78,7 @@ __all__ = [
     "build_bundle",
     "bundle_executable",
     "info_plist",
+    "read_about_plist",
     "read_identity",
     "run_build",
     "scratch_path",
@@ -379,6 +381,7 @@ def build_bundle(
     options: BundleOptions = DEFAULT_OPTIONS,
 ) -> Path:  # pragma: only-on posix
     """Build `package`, assemble and, with an `identity`, sign and verify; return the bundle."""
+    about_extra = read_about_plist(host.home)
     validated_runtime = (
         None
         if options.homebrew_runtime is None
@@ -391,7 +394,9 @@ def build_bundle(
     folder = _output_folder(host, out_dir, identity)
     scratch = _prepare_scratch(host, layout, package)
     built = app_bundle.swift_build(host, package, scratch, layout.executable)
-    plist = info_plist(layout, options)
+    merged_extra: dict[str, object] = {**about_extra, **options.plist_extra}
+    effective_options = replace(options, plist_extra=merged_extra)
+    plist = info_plist(layout, effective_options)
     resources = _resources(host, scratch, options, validated_runtime)
     bundle = app_bundle.assemble(layout, folder, built, plist, resources=resources)
     if identity is not None:

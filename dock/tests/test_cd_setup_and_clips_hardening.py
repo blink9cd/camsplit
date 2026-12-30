@@ -258,6 +258,51 @@ class SetupModelsHardeningTests(unittest.TestCase):
             ):
                 cd_setup_models.write_verified_stream(io.BytesIO(data), spec, dest)
 
+    def test_round4_setup_models_redaction_sanitization_and_tmpdir_guard(self) -> None:
+        import subprocess
+        import urllib.request
+
+        spec = _fake_spec(b"abc")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            dest = root / "secret-dl" / spec.name
+            opener = mock.Mock()
+            opener.open.side_effect = OSError(errno.EACCES, "denied", str(dest))
+            with (
+                mock.patch.object(urllib.request, "build_opener", return_value=opener),
+                self.assertRaises(cd_setup_models.DownloadError) as dl_ctx,
+            ):
+                cd_setup_models._default_download(spec, dest)
+            self.assertIn(f"'{dest}'", str(dl_ctx.exception))
+            ollama_dir = root / "secret-ollama" / "models"
+            pull_res = subprocess.CompletedProcess(
+                ["ollama"], 1, "", f"open {ollama_dir / 'blobs'}: denied\n"
+            )
+            code, detail = cd_setup_models.pull_via_private_server(
+                ollama_dir, "qwen2.5vl:3b",
+                start_server=lambda _d, **_kw: mock.Mock(port=11439),
+                run_cmd=lambda _a, **_kw: pull_res,  # type: ignore[arg-type]
+                find_tool=lambda _n: "/usr/local/bin/ollama",
+            )  # fmt: skip
+            self.assertEqual(code, 1)
+            self.assertNotIn("secret-ollama", detail)
+            err_tmp = OSError(errno.EACCES, "no tmp", str(ollama_dir / "tmp"))
+            with mock.patch.object(tempfile, "TemporaryDirectory", side_effect=err_tmp):
+                code_t, detail_t = cd_setup_models.pull_via_private_server(
+                    ollama_dir, "qwen2.5vl:3b", find_tool=lambda _n: "/usr/bin/ollama"
+                )
+            self.assertEqual(code_t, 1)
+            self.assertIn("could not create Ollama log folder", detail_t)
+            self.assertNotIn("secret-ollama", detail_t)
+            buf = io.StringIO()
+            code_s, _res = cd_setup_models.run_setup_models(
+                caption_model="bad\nmodel\x1b[31m",
+                manifest=(spec,), seams=_seams(root), stream=buf,
+            )  # fmt: skip
+            self.assertEqual(code_s, 1)
+            self.assertNotIn("\x1b", buf.getvalue())
+            self.assertNotIn("bad\nmodel", buf.getvalue())
+
 
 class LatestClipsAndSplitsTests(unittest.TestCase):
     """_latest_clips_dir validates all listed/planned clips; splits_for filters."""

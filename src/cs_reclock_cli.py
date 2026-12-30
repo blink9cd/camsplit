@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Final
 
 import cs_commands
+import cs_names
 import cs_options
 import cs_proc
 import cs_reclock
@@ -101,5 +102,5 @@ def run_reclock(args: argparse.Namespace, *, tool_version: str) -> int:
         tool_version=tool_version,
         keep_clock_scratch=args.keep_clock_scratch,
     )
-    print(run, file=sys.stdout)
+    print(cs_names.printable(str(run)), file=sys.stdout)
     return 0

@@ -251,6 +251,13 @@ class DroppedSpanEdgeTests(unittest.TestCase):
             [(0.0, 10.0), (15.0, 60.0)],
         )
 
+    def test_validate_indices_rejects_bool_index(self) -> None:
+        import cs_review_edits
+        from cs_errors import InputError
+
+        with self.assertRaises(InputError):
+            cs_review_edits.validate_indices([True], 3, "delete")
+
 
 if __name__ == "__main__":  # pragma: no cover - direct test execution
     unittest.main()

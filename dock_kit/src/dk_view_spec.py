@@ -227,7 +227,7 @@ def parse_app(value: object, tool_dir: Path) -> AppSpec:
         menu_icon=None
         if menu_icon is None
         else _icon(menu_icon, tool_dir, "app.menu_icon"),
-        help_line=nonempty_string(fields["help_line"], "app.help_line"),
+        help_line=one_line(fields["help_line"], "app.help_line"),
         cover=None if cover is None else _cover(cover),
         choose_label=None if choose is None else _choose_label(choose),
     )
@@ -238,12 +238,7 @@ def _choose_label(value: object) -> str:
     # Its own bound first, so a label past the shared one-line bound names this one.
     if len(nonempty_string(value, "app.choose_label")) > MAX_CHOOSE_LABEL:
         raise ManifestError(f"app.choose_label is over {MAX_CHOOSE_LABEL} characters")
-    label = one_line(value, "app.choose_label")
-    if any(unicodedata.category(mark) in _SEPARATORS for mark in label):
-        raise ManifestError("app.choose_label holds a line break")
-    if any(unicodedata.category(mark) in _CONTROL for mark in label):
-        raise ManifestError(f"app.choose_label holds a control character: {label!r}")
-    return label
+    return one_line(value, "app.choose_label")
 
 
 def _cover(value: object) -> CoverSpec:

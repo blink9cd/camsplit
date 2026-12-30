@@ -15,6 +15,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 import os_schedule_gen as sa
 import sched_cli
 import sched_install
+from sched_escape import with_cli_option
 
 _PROGRAM = "/opt/example/bin/report"
 _BASE = ["--name", "nightly", "--time", "02:30", "--program", _PROGRAM]
@@ -119,6 +120,12 @@ class BinaryPinningTests(unittest.TestCase):
         self.assertEqual(code_u, 0, err_u)
         self.assertEqual(calls_u[0][0], r"E:\WinNT\System32\schtasks.exe")
 
+        code_s, _o, err_s, calls_s = self._run(
+            win_args, platform="win32", environ={"SystemRoot": "C:/Windows"}
+        )
+        self.assertEqual(code_s, 0, err_s)
+        self.assertEqual(calls_s[0][0], r"C:\Windows\System32\schtasks.exe")
+
         for bad_root in (
             r"relative\win",
             r"\\attacker\share",
@@ -128,6 +135,10 @@ class BinaryPinningTests(unittest.TestCase):
             "C:\\Win\nbad",
             "C:\\Win\tbad",
             "C:\\Win\x7fbad",
+            "C:\\Win\x85bad",
+            "C:\\Win\u202ebad",
+            r"C:\Windows:stream",
+            r"C:\Win:dows",
             r"C:\Windows\..\Evil",
             "C:/Windows/../Evil",
             r"É:\Windows",
@@ -139,3 +150,99 @@ class BinaryPinningTests(unittest.TestCase):
                 self.assertEqual(code_b, 2)
                 self.assertIn("SystemRoot", err_b)
                 self.assertEqual(calls_b, [])
+
+    def test_unsupported_install_and_uninstall_targets_raise_value_error(self) -> None:
+        host = sched_install.InstallHost(
+            platform="linux",
+            home=self.home,
+            uid=501,
+            environ={},
+            has_systemd=True,
+            run_cmd=_FakeRunner(),
+        )
+        for bad_target in ("cron", "unknown"):
+            with self.subTest(bad_target=bad_target):
+                with self.assertRaises(ValueError):
+                    sched_install.build_install_plan(
+                        bad_target,
+                        "nightly",
+                        [("nightly.out", b"x")],
+                        host,
+                        log_dir=None,
+                        force=False,
+                    )
+                with self.assertRaises(ValueError):
+                    sched_install.build_uninstall_plan(bad_target, "nightly", host)
+
+    def test_task_xml_warnings_suppressed_when_another_target_fails(self) -> None:
+        out, err = io.StringIO(), io.StringIO()
+        argv = [
+            "--name",
+            "job",
+            "--time",
+            "06:30",
+            "--program",
+            r"C:\Tools\run.bat",
+            "--working-directory",
+            r"C:\work",
+            "--target",
+            "task-xml",
+            "--target",
+            "systemd",
+            "--stdout",
+        ]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sa.main(argv)
+        self.assertEqual(code, 2)
+        self.assertIn("cannot render the systemd target", err.getvalue())
+        self.assertNotIn("warning:", err.getvalue())
+
+    def test_run_does_not_mutate_caller_namespace(self) -> None:
+        host = sched_install.InstallHost(
+            platform="darwin",
+            home=self.home,
+            uid=501,
+            environ={},
+            has_systemd=False,
+            run_cmd=_FakeRunner(),
+        )
+        args = sa.build_parser().parse_args([*_BASE, "--install"])
+        self.assertIsNone(args.description)
+        self.assertIsNone(args.target)
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sched_cli.run(args, today=lambda: date(2026, 1, 5), host=host)
+        self.assertEqual(code, 0, err.getvalue())
+        self.assertIsNone(args.description)
+        self.assertIsNone(args.target)
+
+    def test_with_cli_option_maps_env_and_log_prefixes(self) -> None:
+        self.assertTrue(
+            with_cli_option("environment['X'] contains bad char").startswith(
+                "--env (environment)"
+            )
+        )
+        self.assertTrue(
+            with_cli_option("stdout_log contains forbidden control").startswith(
+                "--log-dir (stdout_log)"
+            )
+        )
+        self.assertTrue(
+            with_cli_option("stderr_log contains forbidden control").startswith(
+                "--log-dir (stderr_log)"
+            )
+        )
+        out, err = io.StringIO(), io.StringIO()
+        argv = [
+            *_BASE,
+            "--env",
+            "DYLD_INSERT_LIBRARIES=/tmp/x.dylib",
+            "--target",
+            "launchd",
+            "--stdout",
+        ]
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = sa.main(argv)
+        self.assertEqual(code, 2)
+        self.assertIn("--env", err.getvalue())
+        self.assertIn("DYLD_INSERT_LIBRARIES", err.getvalue())

@@ -171,7 +171,7 @@ def swift_build(host: Host, package: Path, scratch: Path, executable: str) -> Pa
 def _validate_resources(resources: Mapping[str, Path]) -> None:
     """Refused when a resource name is not plain or any source/nested entry is a symlink."""
     for name, source in resources.items():
-        if not name or "/" in name or name in _DOT_PARTS:
+        if not name or "/" in name or "\\" in name or ":" in name or name in _DOT_PARTS:
             raise Refused(
                 f"a bundle resource's name must be one file name, not {name!r}"
             )

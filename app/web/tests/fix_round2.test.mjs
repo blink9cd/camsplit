@@ -50,9 +50,9 @@ function makeEl(tag) {
       list.push(fn);
       listeners.set(evt, list);
     },
-    async trigger(evt) {
+    async trigger(evt, arg) {
       for (const fn of listeners.get(evt) || []) {
-        await fn();
+        await fn(arg);
       }
     },
   };
@@ -248,4 +248,129 @@ test("stopPolling prevents closed-server poll error from overwriting stop banner
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test("M3/L4/M4 library row keydown ignores checkbox target, choose-folder sets busy, warnings shown", async () => {
+  const { byId, fakeDoc } = makeFakeDom();
+  const prevDoc = globalThis.document;
+  globalThis.document = /** @type {any} */ (fakeDoc);
+  try {
+    /** @type {Array<{ msg: string, isError: boolean }>} */
+    const banners = [];
+    /** @type {boolean[]} */
+    const busyLog = [];
+    let isBusy = false;
+    const bridge = {
+      /** @param {string} action */
+      call: async (action) => {
+        if (action === "load-library") {
+          return { exit: 0, report: "", result: LIB_PAYLOAD };
+        }
+        if (action === "choose-folder") {
+          return { exit: 0, path: "/work/categorized/run-02" };
+        }
+        if (action === "preview-recategorize") {
+          return { exit: 0, report: "", warnings: ["unmatched key"], result: { changes: [] } };
+        }
+        return { exit: 0, report: "", result: {} };
+      },
+    };
+    initLibraryController({
+      bridge,
+      showBanner: (msg, isError = false) => banners.push({ msg, isError }),
+      reviewToken: "tok",
+      isLoopback: true,
+      isBusy: () => isBusy,
+      setBusy: (b) => {
+        isBusy = b;
+        busyLog.push(b);
+      },
+    });
+    await byId["btn-lib-choose"].trigger("click");
+    assert.deepEqual(busyLog, [true, false]);
+    assert.equal(byId["lib-dir-input"].value, "/work/categorized/run-02");
+
+    await byId["btn-lib-load"].trigger("click");
+    const tr = byId["lib-clips-tbody"].children[0];
+    const cb = tr.children[0].children[0];
+    let prevented = false;
+    await tr.trigger("keydown", {
+      key: " ",
+      target: cb,
+      preventDefault: () => {
+        prevented = true;
+      },
+    });
+    assert.equal(prevented, false);
+
+    await byId["btn-lib-preview"].trigger("click");
+    const last = banners[banners.length - 1];
+    assert.match(last.msg, /unmatched key/);
+    assert.equal(last.isError, true);
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("M4/L4/N2 stages invokeStage renders warnings, bindPathPickers sets busy, keep prompt honors keepRetire", async () => {
+  const { bindPathPickers, createStageRunners } = await import("../js/stages.js");
+  /** @type {Array<{ msg: string, isError: boolean }>} */
+  const banners = [];
+  /** @type {boolean[]} */
+  const busyLog = [];
+  let isBusy = false;
+  const pickBtn = makeEl("button");
+  const optWork = makeEl("input");
+  const bridge = {
+    /** @param {string} action */
+    call: async (action) => {
+      if (action === "choose-folder") {
+        return { path: "/picked/work" };
+      }
+      return { exit: 0, report: "Cleaned\n", warnings: ["dock warn"], result: { ok: true } };
+    },
+  };
+  bindPathPickers(
+    { pickWorkBtn: pickBtn, optWork },
+    /** @type {any} */ (bridge),
+    (msg, isError = false) => banners.push({ msg, isError }),
+    () => isBusy,
+    (b) => {
+      isBusy = b;
+      busyLog.push(b);
+    },
+  );
+  await pickBtn.trigger("click");
+  assert.deepEqual(busyLog, [true, false]);
+  assert.equal(optWork.value, "/picked/work");
+
+  /** @type {string[]} */
+  const prompts = [];
+  const runners = createStageRunners({
+    els: {
+      cleanModeSelect: Object.assign(makeEl("select"), { value: "video" }),
+      tapeInput: Object.assign(makeEl("input"), { value: "/tape.mp4" }),
+      optKeepDest: Object.assign(makeEl("input"), { value: "/dest" }),
+    },
+    bridge: /** @type {any} */ (bridge),
+    getState: () => ({ runDir: "/work/t/run-01" }),
+    isBusy: () => isBusy,
+    setBusy: (b) => {
+      isBusy = b;
+    },
+    showBanner: (msg, isError = false) => banners.push({ msg, isError }),
+    loadRun: async () => {},
+    isLoopback: true,
+    keepRetire: false,
+    confirmKeep: (m) => {
+      prompts.push(m);
+      return true;
+    },
+  });
+  await runners.runClean();
+  assert.equal(banners[banners.length - 1].isError, true);
+  assert.match(banners[banners.length - 1].msg, /dock warn/);
+  await runners.runKeep();
+  assert.equal(prompts.length, 1);
+  assert.doesNotMatch(prompts[0], /retired/i);
 });

@@ -112,6 +112,11 @@ def is_nested_checkout(directory: Path) -> bool:
         if directory.name in VOLUME_METADATA_DIRS:
             return False
         raise
+    attrs = getattr(info, "st_file_attributes", 0)
+    if isinstance(attrs, int) and (
+        attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    ):
+        return False
     if stat.S_ISDIR(info.st_mode):
         return True
     if not stat.S_ISREG(info.st_mode):

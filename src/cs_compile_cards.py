@@ -16,6 +16,8 @@ import cv2
 import numpy as np
 import numpy.typing as npt
 
+from cs_errors import ProcessError
+
 #: Duration of each inserted date title card in seconds.
 CARD_DURATION_S: Final = 2.0
 #: Duration that the subtle corner-date overlay remains visible on each clip.
@@ -90,17 +92,18 @@ def render_date_card_rgb(day: str, width: int, height: int) -> npt.NDArray[np.ui
     p_scale = _fit_scale(primary, _FONT, max_text_w, height / 360.0, p_thick)
     s_scale = _fit_scale(day, _SUB_FONT, max_text_w, height / 620.0, s_thick)
 
-    (pw, ph), _ = cv2.getTextSize(primary, _FONT, p_scale, p_thick)
-    (sw, sh), _ = cv2.getTextSize(day, _SUB_FONT, s_scale, s_thick)
+    (pw, ph), p_base = cv2.getTextSize(primary, _FONT, p_scale, p_thick)
+    (sw, sh), s_base = cv2.getTextSize(day, _SUB_FONT, s_scale, s_thick)
 
     gap = max(8, height // 24)
-    total_h = ph + gap + sh
+    rule_pad = max(4, gap // 2)
+    total_h = ph + p_base + rule_pad * 2 + sh + s_base
     p_x = max(0, (width - pw) // 2)
     p_y = max(ph, (height - total_h) // 2 + ph)
+    rule_y = min(height - 2, p_y + p_base + rule_pad)
     s_x = max(0, (width - sw) // 2)
-    s_y = min(height - 2, p_y + gap + sh)
+    s_y = min(height - s_base - 2, rule_y + rule_pad + sh)
 
-    rule_y = p_y + gap // 2
     rule_half = min(width // 4, max(pw // 3, 24))
     cx = width // 2
     cv2.line(
@@ -132,7 +135,8 @@ def render_date_card_png(day: str, width: int, height: int) -> bytes:
     rgb = render_date_card_rgb(day, width, height)
     bgr = cv2.cvtColor(rgb, cv2.COLOR_RGB2BGR)
     ok, encoded = cv2.imencode(".png", bgr)
-    assert ok  # PNG encoding of a valid uint8 BGR image always succeeds
+    if not ok:  # pragma: no cover - OpenCV PNG encode failure on valid uint8 BGR
+        raise ProcessError("failed to encode date card PNG")
     return encoded.tobytes()
 
 
@@ -182,7 +186,8 @@ def render_corner_date_png(day: str, width: int, height: int) -> bytes:
     rgba = render_corner_date_rgba(day, width, height)
     bgra = cv2.cvtColor(rgba, cv2.COLOR_RGBA2BGRA)
     ok, encoded = cv2.imencode(".png", bgra)
-    assert ok  # PNG encoding of a valid uint8 BGRA image always succeeds
+    if not ok:  # pragma: no cover - OpenCV PNG encode failure on valid uint8 BGRA
+        raise ProcessError("failed to encode corner date PNG")
     return encoded.tobytes()
 
 

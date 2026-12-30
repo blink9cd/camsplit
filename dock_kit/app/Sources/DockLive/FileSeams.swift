@@ -83,17 +83,13 @@ final class PathWatch {
 enum NotificationsFileWriter {
   /// The folder's mode when this writer has to make it, as the kit makes its state folder.
   static let folderMode = 0o700
+  /// The file's mode: owner-only, matching `MenubarKitViews.NotificationsPermissionWriter`.
+  static let fileMode = 0o600
 
   /// Write `{"allowed": <allowed>}` to *path* atomically (a temporary file, then a rename),
   /// making its folder, private, when it is missing.
   static func write(allowed: Bool, to path: String) throws {
-    let folder = (path as NSString).deletingLastPathComponent
-    if !FileManager.default.fileExists(atPath: folder) {
-      try FileManager.default.createDirectory(
-        atPath: folder, withIntermediateDirectories: true,
-        attributes: [.posixPermissions: folderMode])
-    }
-    try NotificationsFile.data(allowed: allowed).write(to: URL(filePath: path), options: .atomic)
+    try StateFile.write(NotificationsFile.data(allowed: allowed), to: path, mode: fileMode)
   }
 }
 
@@ -116,10 +112,10 @@ enum SeenFile {
     return lstat(path, &info) != 0 && errno == ENOENT ? nil : Data()
   }
 
-  /// Write *seen* to *path* atomically (a temporary file, then a rename), making its
-  /// folder, private, when it is missing, as the notifications file is written.
+  /// Write *seen* to *path* atomically at mode `0600`, making its folder, private, when
+  /// it is missing, as the notifications file is written.
   static func write(_ seen: Seen, to path: String) throws {
-    try StateFile.write(seen.data, to: path)
+    try StateFile.write(seen.data, to: path, mode: NotificationsFileWriter.fileMode)
   }
 }
 
@@ -131,9 +127,10 @@ enum PreferencesFile {
     AppPreferences.read(RecordFile.readNoFollow(path: path, maxBytes: AppPreferences.maxBytes))
   }
 
-  /// Write *preferences* to *path* atomically, making its folder, private, when missing.
+  /// Write *preferences* to *path* atomically at mode `0600`, making its folder, private,
+  /// when missing.
   static func write(_ preferences: AppPreferences, to path: String) throws {
-    try StateFile.write(preferences.data, to: path)
+    try StateFile.write(preferences.data, to: path, mode: NotificationsFileWriter.fileMode)
   }
 }
 
@@ -214,28 +211,20 @@ enum ToolSettingsStore {
 
 /// Writes one of the app's own files in the state folder.
 enum StateFile {
-  /// Write *data* to *path* atomically (a temporary file, then a rename), making its
-  /// folder, private, when it is missing, as the notifications file is written.
-  static func write(_ data: Data, to path: String) throws {
-    let folder = (path as NSString).deletingLastPathComponent
-    if !FileManager.default.fileExists(atPath: folder) {
-      try FileManager.default.createDirectory(
-        atPath: folder, withIntermediateDirectories: true,
-        attributes: [.posixPermissions: NotificationsFileWriter.folderMode])
-    }
-    try data.write(to: URL(filePath: path), options: .atomic)
-  }
-
-  /// Write *data* to *path* as ``write(_:to:)`` does, the file made with *mode* from the
-  /// start: a temporary file beside it, created exclusively with that mode by `open`
-  /// before a byte is written, then a rename over the path, so the data is never in a file
-  /// readable more widely.
+  /// Write *data* to *path* atomically (a temporary file created exclusively with *mode*
+  /// before a byte is written, then a rename over *path*), ensuring its parent folder is
+  /// private (`0700`) whether created fresh or tightened from an existing directory.
   static func write(_ data: Data, to path: String, mode: Int) throws {
     let folder = (path as NSString).deletingLastPathComponent
     if !FileManager.default.fileExists(atPath: folder) {
       try FileManager.default.createDirectory(
         atPath: folder, withIntermediateDirectories: true,
         attributes: [.posixPermissions: NotificationsFileWriter.folderMode])
+    } else {
+      let dirFd = open(folder, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+      guard dirFd >= 0 else { throw lastError() }
+      defer { close(dirFd) }
+      _ = fchmod(dirFd, mode_t(NotificationsFileWriter.folderMode))
     }
     let name = ".\((path as NSString).lastPathComponent).\(UUID().uuidString).tmp"
     let temporary = (folder as NSString).appendingPathComponent(name)

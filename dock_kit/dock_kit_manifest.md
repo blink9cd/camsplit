@@ -212,10 +212,11 @@ are optional, and a section without them loads as before. Each path is dotted na
 | Optional key | Meaning |
 | --- | --- |
 | `overrides` | At most 8 objects of `path`, `equals` (a string), `outcome` and `tone`. The first whose `path` holds a string equal to `equals` sets the outcome shown and its tone, ahead of `outcomes` and `look_if_nonempty`. |
-| `reasons` | At most 8 objects of `path` and `text`. A `path` reaching an object gives one line; a list of objects, one line per entry. `text` is one line of at most 200 characters, and its only placeholders are `{name}`, `name` matching `[a-z_][a-z0-9_]*`, each filled from that key of the object; a missing key or a value that is not a string, number, or boolean fills as `unavailable`. |
+| `reasons` | At most 8 objects of `path` and `text`. A `path` reaching an object gives one line; a list of objects, one line per entry; an empty `path` (`""`) reads directly from the track root object. `text` is one line of at most 200 characters, and its only placeholders are `{name}`, `name` matching `[a-z_][a-z0-9_]*`, each filled from that key of the object; a missing key or a value that is not a string, number, or boolean fills as `unavailable`. |
 | `notes` | Outcome value to one line of at most 200 characters, at most 32 entries. |
 | `changes` | The path in the track of a list of strings, each one change the run made to it, shown under a track whose tone is `done`. |
 | `run_notes` | The path in the record of a list of strings about the run as a whole, shown above the tracks. |
+| `run_errors` | The path in the record of a list of whole-step error strings, surfaced ahead of the action's callouts. |
 
 Reason and note lines are shown only on a row whose tone is `look`. For example, an
 interrupted track whose record says `"exc_type": "KeyboardInterrupt"` under `after.error`
@@ -366,4 +367,33 @@ Secret declarations are baked into the signed `dock-app.json` (only when declare
 nothing outside the bundle can redirect where a secret is written. Secret values are
 never stored in `dock-app.json`, `tool-settings.json`, status documents, or logs: the
 Dock app writes each target file atomically with mode `0600` (creating missing parent
-folders with mode `0700`) and refuses symlinks.
+folders with mode `0700`) and refuses symlinks. Two secrets may not share a `target` with
+conflicting formats, duplicate a `raw` target, or duplicate `(target, env_key)` or
+`(target, section, key)`.
+
+## TOML switches
+
+A manifest may declare native boolean toggles in `toml_switches` (1 to 32 objects) for
+TOML config files under `~/`. Each entry holds:
+
+| Key | Meaning |
+| --- | --- |
+| `id` | `[a-z][a-z0-9_]{0,39}`, no two alike. |
+| `label` | The toggle label in Settings: one line of at most 80 characters. |
+| `group` | The Settings section heading: one line of at most 80 characters. |
+| `help` | One-line guidance shown under the toggle (at most 200 characters). |
+| `target` | A `~/...` path following the same traversal-free rules as `secrets[].target`. |
+| `section` | Required dotted `[A-Za-z0-9_-]{1,40}` table header (at most 120 characters). |
+| `key` | Required bare TOML key (`[A-Za-z0-9_-]{1,64}`). |
+| `default` | Boolean (`true` or `false`) assumed when the file, section, or key is absent or invalid. |
+
+No two switches may share `(target, section, key)`, and no switch may share a `target`
+with a non-`toml_key` secret or collide with a `toml_key` secret's `(target, section, key)`.
+
+## Picking a local file (`pick_file`)
+
+An item-scoped action other than `run` may declare `pick_file` with `extensions` (1 to 16
+lowercase file extensions without leading dots), `prompt` (one line), and optional
+`in_item` (boolean, default `false`, restricting the chosen file to inside the item's
+folder). Its command must include `{file}` as a whole argv part (passed via `--file`), and
+its `confirm` template may reference `{file_name}`.

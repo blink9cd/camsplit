@@ -363,7 +363,10 @@ def _has_clips_dir(run_dir: Path) -> bool:
         entries = list(run_dir.iterdir())
     except OSError:
         return False
-    return any(p.is_dir() and _CLIPS_DIR_RE.match(p.name) for p in entries)
+    return any(
+        not p.is_symlink() and p.is_dir() and _CLIPS_DIR_RE.match(p.name)
+        for p in entries
+    )
 
 
 def load_review_state(run_dir: Path) -> dict[str, object]:

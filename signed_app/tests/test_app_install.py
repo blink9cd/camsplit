@@ -173,6 +173,12 @@ class MakePrivateTest(unittest.TestCase):
         with self.assertRaises(OSError):
             app_install.make_private(self.folder)
 
+    def test_missing_levels_stops_at_root_when_no_ancestor_exists(self) -> None:
+        with mock.patch.object(app_install.os.path, "lexists", return_value=False):
+            base, names = app_install._missing_levels(Path("/missing/leaf"))
+        self.assertEqual(base, Path("/"))
+        self.assertEqual(names, ["missing", "leaf"])
+
 
 class LinkedWorktreeTest(unittest.TestCase):
     """`refuse_linked_worktree`: a linked worktree is refused, and so is a git in doubt."""

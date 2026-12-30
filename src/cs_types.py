@@ -39,6 +39,8 @@ class FrameFeatures:
     v_mean: float
     noise: float
     motion: float
+    v_noise: float = 0.0
+    row_jump: float = 0.0
 
 
 @dataclass(frozen=True)

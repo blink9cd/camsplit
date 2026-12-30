@@ -204,17 +204,12 @@ class TaskXmlWarningTests(unittest.TestCase):
 
     def test_warns_on_bat_or_cmd_program_for_task_xml_only(self) -> None:
         for program in (
-            r"C:\Tools\run.BAT",
-            r"C:\Tools\run.cmd",
-            r"C:\Tools\run.bat ",
-            r"C:\Tools\run.cmd.",
-            "cmd",
-            r"C:\Windows\System32\cmd.exe",
-            "%COMSPEC%",
-            "%comspec%",
-            "cmd.exe::$DATA",
-            "run.bat::$DATA",
-        ):
+            r"C:\Tools\run.BAT", r"C:\Tools\run.cmd", r"C:\Tools\run.bat ",
+            r"C:\Tools\run.cmd.", "cmd", r"C:\Windows\System32\cmd.exe",
+            "%COMSPEC%", "%comspec%", "cmd.exe::$DATA", "run.bat::$DATA",
+            '"cmd.exe"', ' "C:\\Windows\\System32\\cmd.exe" ',
+            '"C:\\Tools\\run.bat "', '"C:\\Tools\\run.cmd" ', '"%COMSPEC%"',
+        ):  # fmt: skip
             with self.subTest(program=program):
                 code, _out, err = _run(
                     "--name",
@@ -247,17 +242,12 @@ class TaskXmlWarningTests(unittest.TestCase):
 
     def test_refuses_cmd_or_bat_with_unsafe_args_for_task_xml(self) -> None:
         targets = (
-            "cmd",
-            r"C:\Windows\System32\CMD.EXE",
-            r"C:\Windows\System32\cmd.exe ",
-            r"C:\Tools\run.bat",
-            r"C:\Tools\run.bat ",
-            r"C:\Tools\run.cmd.",
-            "%COMSPEC%",
-            "%comspec%",
-            "cmd.exe::$DATA",
-            "run.bat::$DATA",
-        )
+            "cmd", r"C:\Windows\System32\CMD.EXE", r"C:\Windows\System32\cmd.exe ",
+            r"C:\Tools\run.bat", r"C:\Tools\run.bat ", r"C:\Tools\run.cmd.",
+            "%COMSPEC%", "%comspec%", "cmd.exe::$DATA", "run.bat::$DATA",
+            '"cmd.exe"', ' "C:\\Windows\\System32\\cmd.exe" ',
+            '"C:\\Tools\\run.bat "', '"C:\\Tools\\run.cmd" ', '"%COMSPEC%"',
+        )  # fmt: skip
         for program in targets:
             for bad_arg in ('a"b', "a&b", "a|b", "a>b", "a<b", "a^b", "%PATH%"):
                 with self.subTest(program=program, bad_arg=bad_arg):
@@ -438,7 +428,7 @@ class SecretRedactionAndValidationTests(unittest.TestCase):
                     execution_limit=valid,
                 )
                 self.assertIn(f"<ExecutionTimeLimit>{valid}</ExecutionTimeLimit>", xml)
-        for bad in ("", "P", "PT", "10M", "PT-5M", "not-a-duration"):
+        for bad in ("", "P", "PT", "10M", "PT-5M", "not-a-duration", "PT\u0661\u0660M"):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 sa.render_task_xml(
                     task_name=r"\Job",
@@ -472,7 +462,7 @@ class SecretRedactionAndValidationTests(unittest.TestCase):
             "--name", too_long, "--time", "06:30", "--program", _PROGRAM, "--stdout"
         )
         self.assertEqual(code, 2, err)
-        for reserved in ("CON", "nul", "COM1", "lpt9.job", "aux.txt"):
+        for reserved in ("CON", "nul", "COM1", "lpt9.job", "aux.txt", "job.", "a.b."):
             with self.subTest(reserved=reserved):
                 with self.assertRaises(ValueError):
                     sa.build_systemd_units(

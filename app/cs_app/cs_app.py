@@ -73,6 +73,7 @@ def _read_request(path: Path) -> dict[str, object]:
         | getattr(os, "O_NOFOLLOW", 0)
         | getattr(os, "O_NONBLOCK", 0)
         | getattr(os, "O_NOCTTY", 0)
+        | getattr(os, "O_BINARY", 0)
     )
     try:
         fd = os.open(path, flags)

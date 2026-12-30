@@ -205,5 +205,52 @@ class ExtraRefusalTest(ExtraInstallCase):
         )
 
 
+@unittest.skipIf(sys.platform == "win32", "install_app requires POSIX private folders")
+class StagingRefusalTest(unittest.TestCase):
+    """Install refuses a symlinked staging path, live or dangling."""
+
+    def setUp(self) -> None:
+        self.kit: InstallKit = make_install_kit(self)
+
+    def test_a_symlinked_staging_path_is_refused(self) -> None:
+        target = self.kit.base.home.parent / "outside-staging"
+        target.mkdir()
+        sentinel = target / "keep.txt"
+        sentinel.write_bytes(b"keep")
+        state = pak_install.state_dir(self.kit.manifest(), self.kit.base.home)
+        state.mkdir(parents=True, exist_ok=True)
+        staging = state / f".staging-{self.kit.host.pid}"
+        staging.symlink_to(target)
+
+        with self.assertRaisesRegex(Refused, "symlinked staging path"):
+            pak_install.install_app(
+                self.kit.manifest(),
+                self.kit.python,
+                self.kit.signing_config,
+                self.kit.host,
+            )
+        self.assertTrue(staging.is_symlink())
+        self.assertEqual(staging.resolve(), target.resolve())
+        self.assertEqual(sentinel.read_bytes(), b"keep")
+        self.assertNotIn("build", self.kit.log)
+        self.assertFalse(self.kit.installed().exists())
+
+        staging.unlink()
+        dangling_target = self.kit.base.home.parent / "missing-staging"
+        staging.symlink_to(dangling_target)
+        self.assertTrue(os.path.lexists(staging))
+        self.assertFalse(staging.exists())
+        with self.assertRaisesRegex(Refused, "symlinked staging path"):
+            pak_install.install_app(
+                self.kit.manifest(),
+                self.kit.python,
+                self.kit.signing_config,
+                self.kit.host,
+            )
+        self.assertTrue(staging.is_symlink())
+        self.assertNotIn("build", self.kit.log)
+        self.assertFalse(self.kit.installed().exists())
+
+
 if __name__ == "__main__":  # pragma: no cover - the suite's direct entry point
     unittest.main()

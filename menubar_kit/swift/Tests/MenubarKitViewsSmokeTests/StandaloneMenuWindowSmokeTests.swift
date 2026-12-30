@@ -40,4 +40,12 @@ struct StandaloneMenuWindowSmokeTests {
     #expect(controller.window?.title.isEmpty == false)
     controller.window?.close()
   }
+
+  @Test func showIfInteractiveLaunchOpensWindowOutsideLaunchd() {
+    _ = NSApplication.shared
+    let controller = StandaloneMenuWindowController(title: "Interactive Tray")
+    controller.showIfInteractiveLaunch { Text("Interactive") }
+    #expect(controller.window != nil)
+    controller.window?.close()
+  }
 }

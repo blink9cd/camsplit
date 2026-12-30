@@ -8,7 +8,6 @@ re-evaluates flags and placements, and produces the library summary used by the 
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Mapping, Sequence
@@ -26,6 +25,7 @@ from cs_categorize_overrides import DateOverride
 from cs_categorize_resume import MAX_RESUME_BYTES, MAX_TXT_BYTES
 from cs_categorize_types import ClipSource, DateVote, Flag, Placement, Scene, TitleRead
 from cs_errors import InputError, UsageError
+from cs_json_check import JsonCheck
 
 #: Maximum byte size read from `notes/rename_map.json` (4 MiB).
 MAX_RENAME_MAP_BYTES: Final = 4 * 1024 * 1024
@@ -34,7 +34,13 @@ _TARGET_SINGLE_RE: Final = re.compile(r"^(.+?)\s+[cC](\d+)$")
 _DELTA_RE: Final = re.compile(r"^[+-]?\d+$")
 _CLIP_FROM_RE: Final = re.compile(r"\(from (.+?) at \d{2}:\d{2}:\d{2}\.\d{3} to ")
 _SCENE_PREFIX_RE: Final = re.compile(
-    r"^\[machine-generated, local Ollama ([^\]]+)\]\s*(.*)$"
+    rf"^{re.escape(cs_clip_txt.SCENE_PREFIX)} ([^\]]+)\]\s*(.*)$"
+)
+_CAT_CHECK: Final = JsonCheck(
+    "categorize.json", "categorize.json", "categorize.json field "
+)
+_RENAME_CHECK: Final = JsonCheck(
+    "notes/rename_map.json", "notes/rename_map.json", "notes/rename_map.json field "
 )
 _MIN_YEAR: Final = 1
 _MAX_YEAR: Final = 9999
@@ -79,6 +85,7 @@ class LoadedRun:
     min_confidence: float
     this_year: int
     clips: tuple[LoadedClip, ...]
+    reset_years: frozenset[int] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -94,11 +101,9 @@ class PlannedMove:
 
 def safe_relpath(raw: object, *, label: str = "destination") -> PurePosixPath:
     """Validate *raw* as a clean relative POSIX path inside the run folder."""
-    if (
-        not isinstance(raw, str)
-        or not raw
-        or any(c in raw for c in ("\x00", "\\", ":"))
-    ):
+    if not isinstance(raw, str) or not raw:
+        raise InputError(f"invalid {label} path in categorize.json: {raw!r}")
+    if any(c in raw for c in ("\x00", "\\", ":")):
         raise InputError(f"invalid {label} path in categorize.json: {raw!r}")
     rel = PurePosixPath(raw)
     if rel.is_absolute() or ".." in rel.parts or "." in rel.parts:
@@ -130,6 +135,8 @@ def parse_shift_spec(spec: str) -> ShiftSpec:
     if not target or not _DELTA_RE.fullmatch(delta_str):
         raise UsageError(f"invalid --shift {spec!r}: expected '<target>:<±years>'")
     years = int(delta_str)
+    if years == 0:
+        raise UsageError(f"invalid --shift {spec!r}: year delta must be non-zero")
     range_match = _TARGET_RANGE_RE.fullmatch(target)
     if range_match is not None:
         tape, start, end = (
@@ -163,11 +170,9 @@ def shift_day(day: date, years: int) -> date:
 def sidecar_relpath(rel: PurePosixPath, *, separate_notes: bool) -> PurePosixPath:
     """Relative path of a clip's `.txt` sidecar inside a run folder."""
     txt_rel = rel.with_suffix(".txt")
-    return (
-        PurePosixPath(cs_categorize_names.NOTES_DIR, *txt_rel.parts)
-        if separate_notes
-        else txt_rel
-    )
+    if separate_notes:
+        return PurePosixPath(cs_categorize_names.NOTES_DIR, *txt_rel.parts)
+    return txt_rel
 
 
 def parse_overrides_mapping(raw: Mapping[str, object]) -> dict[str, DateOverride]:
@@ -189,11 +194,9 @@ def _read_rename_map(run_dir: Path) -> dict[str, PurePosixPath]:
         text = cs_plan.read_regular_bytes(
             rm_path, max_bytes=MAX_RENAME_MAP_BYTES
         ).decode("utf-8")
-        raw = json.loads(text)
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise InputError(f"cannot read notes/rename_map.json: {exc}") from exc
-    if not isinstance(raw, dict):
-        raise InputError("notes/rename_map.json must be a JSON object")
+    raw = _RENAME_CHECK.load_object(text, "root")
     return {
         k: safe_relpath(v, label="rename_map")
         for k, v in raw.items()
@@ -244,34 +247,46 @@ def _find_sidecar(
     return None, None
 
 
-def _as_float(raw: object, default: float) -> float:
-    """Return `float(raw)` for non-bool numbers, else *default*."""
-    if isinstance(raw, (int, float)) and not isinstance(raw, bool):
-        return float(raw)
-    return default
+def _strict_bool(mapping: Mapping[str, object], key: str, default: bool) -> bool:
+    """Return strict bool from *mapping[key]*, or *default* when absent."""
+    return default if key not in mapping else _CAT_CHECK.as_bool(mapping[key], key)
+
+
+def _strict_int(mapping: Mapping[str, object], key: str, default: int) -> int:
+    """Return strict non-negative non-bool int from *mapping[key]*, or *default* when absent."""
+    if key not in mapping:
+        return default
+    return _CAT_CHECK.as_int(mapping[key], key, minimum=0)
+
+
+def _strict_float(mapping: Mapping[str, object], key: str, default: float) -> float:
+    """Return strict finite non-bool float from *mapping[key]*, or *default* when absent."""
+    return default if key not in mapping else _CAT_CHECK.as_number(mapping[key], key)
 
 
 def _parse_vote(raw: object) -> DateVote:
     """Reconstruct a `DateVote` from a clip's `vote` JSON object."""
-    if not isinstance(raw, Mapping):
+    if raw is None:
         return DateVote(None, None, 0.0, 0, 0, "")
-    day_raw = raw.get("day")
-    day_val: date | None = None
-    if isinstance(day_raw, str):
+    if not isinstance(raw, Mapping):
+        raise InputError("categorize.json clip 'vote' must be an object")
+    day_raw, day_val = raw.get("day"), None
+    if day_raw is not None:
+        if not isinstance(day_raw, str):
+            raise InputError(f"invalid vote day in categorize.json: {day_raw!r}")
         try:
             day_val = date.fromisoformat(day_raw)
         except ValueError as exc:
-            raise InputError(
-                f"invalid vote day in categorize.json: {day_raw!r}"
-            ) from exc
+            raise InputError(f"invalid vote day in categorize.json: {day_raw!r}") from exc  # fmt: skip
     hhmm_raw = raw.get("time")
-    hhmm = hhmm_raw if isinstance(hhmm_raw, str) else None
-    share = _as_float(raw.get("share", 0.0), 0.0)
-    voters = raw["voters"] if type(raw.get("voters")) is int else 0
-    winners = raw["winners"] if type(raw.get("winners")) is int else 0
-    is_override = raw.get("override") is True
-    text = "override" if is_override else ""
-    return DateVote(day_val, hhmm, share, voters, winners, text, override=is_override)
+    if hhmm_raw is not None and not isinstance(hhmm_raw, str):
+        raise InputError("categorize.json vote 'time' must be a string or null")
+    is_override = _strict_bool(raw, "override", False)
+    return DateVote(
+        day_val, hhmm_raw, _strict_float(raw, "share", 0.0),
+        _strict_int(raw, "voters", 0), _strict_int(raw, "winners", 0),
+        "override" if is_override else "", override=is_override,
+    )  # fmt: skip
 
 
 def _load_clip_row(
@@ -286,58 +301,41 @@ def _load_clip_row(
     dest_rel = safe_relpath(row.get("destination"))
     mapped = rename_map.get(str(dest_rel))
     current_rel = (
-        mapped
-        if mapped is not None
-        and not check_inside_dir(categorized_dir, dest_rel).exists()
-        and check_inside_dir(categorized_dir, mapped).exists()
-        else dest_rel
-    )
+        mapped if mapped is not None and not check_inside_dir(categorized_dir, dest_rel).exists()
+        and check_inside_dir(categorized_dir, mapped).exists() else dest_rel
+    )  # fmt: skip
     check_inside_dir(categorized_dir, current_rel)
     tape_slug = str(row.get("tape") or "")
-    raw_idx = row.get("index")
-    index = raw_idx if type(raw_idx) is int else 0
-    start_val = _as_float(row.get("start"), 0.0)
-    end_val = _as_float(row.get("end"), 0.0)
+    index = _strict_int(row, "index", 0)
+    start_val = _strict_float(row, "start", 0.0)
+    end_val = _strict_float(row, "end", 0.0)
+    if end_val < start_val:
+        raise InputError(f"categorize.json clip end ({end_val}) < start ({start_val})")
     raw_src = Path(str(row.get("source") or ""))
-    txt_path, prior_txt = _find_sidecar(
-        categorized_dir, current_rel, separate_notes=separate_notes
-    )
+    txt_path, prior_txt = _find_sidecar(categorized_dir, current_rel, separate_notes=separate_notes)  # fmt: skip
     tape_name, title, scene = (
-        _parse_sidecar(prior_txt, tape_slug)
-        if prior_txt is not None
-        else (f"{tape_slug}.mp4", None, None)
-    )
+        _parse_sidecar(prior_txt, tape_slug) if prior_txt is not None else (f"{tape_slug}.mp4", None, None)
+    )  # fmt: skip
     source = ClipSource(
-        path=raw_src,
-        tape_slug=tape_slug,
-        tape_name=tape_name,
-        index=index,
-        start=start_val,
-        end=end_val,
-        stamp_box=None,
-    )
+        path=raw_src, tape_slug=tape_slug, tape_name=tape_name,
+        index=index, start=start_val, end=end_val, stamp_box=None,
+    )  # fmt: skip
     tag = f"{cs_categorize_names.compact_tape_tag(tape_slug)} c{index:02d}"
     raw_flags = row.get("flags")
+    if raw_flags is not None and not isinstance(raw_flags, list):
+        raise InputError("categorize.json clip 'flags' must be a list of strings")
     parsed_flags: list[Flag] = []
-    for item in raw_flags if isinstance(raw_flags, list) else ():
+    for item in raw_flags or ():
+        if not isinstance(item, str):
+            raise InputError(f"invalid flag in categorize.json: {item!r}")
         try:
-            parsed_flags.append(Flag(item if isinstance(item, str) else ""))
+            parsed_flags.append(Flag(item))
         except ValueError as exc:
             raise InputError(f"invalid flag in categorize.json: {item!r}") from exc
-    flags = tuple(parsed_flags)
     return LoadedClip(
-        row_index=row_idx,
-        raw_key=raw_src.name,
-        tag=tag,
-        source=source,
-        current_relpath=current_rel,
-        current_txt_path=txt_path,
-        prior_txt=prior_txt,
-        vote=_parse_vote(row.get("vote")),
-        flags=flags,
-        scene=scene,
-        title=title,
-    )
+        row_idx, raw_src.name, tag, source, current_rel,
+        txt_path, prior_txt, _parse_vote(row.get("vote")), tuple(parsed_flags), scene, title,
+    )  # fmt: skip
 
 
 def load_run(categorized_dir: Path) -> LoadedRun:
@@ -350,57 +348,57 @@ def load_run(categorized_dir: Path) -> LoadedRun:
         raw_bytes = cs_plan.read_regular_bytes(
             categorized_dir / "categorize.json", max_bytes=MAX_RESUME_BYTES
         )
-        doc = json.loads(raw_bytes.decode("utf-8"))
+        text = raw_bytes.decode("utf-8")
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise InputError(f"cannot read categorize.json: {exc}") from exc
-    if not isinstance(doc, dict) or not isinstance(doc.get("clips"), list):
+    doc = _CAT_CHECK.load_object(text, "root")
+    raw_clips = doc.get("clips")
+    if not isinstance(raw_clips, list):
         raise InputError("categorize.json is missing a valid 'clips' list")
     settings = doc.get("settings")
     if not isinstance(settings, Mapping):
         raise InputError("categorize.json is missing a valid 'settings' object")
-    clean_names = bool(settings.get("clean_names", False))
-    separate_notes = bool(settings.get("separate_notes", False))
-    min_confidence = _as_float(settings.get("min_confidence", 0.8), 0.8)
-    this_year_raw = settings.get("this_year", date.today().year)
-    this_year = this_year_raw if type(this_year_raw) is int else date.today().year
+    clean_names = _strict_bool(settings, "clean_names", False)
+    separate_notes = _strict_bool(settings, "separate_notes", False)
+    min_confidence = _strict_float(settings, "min_confidence", 0.8)
+    this_year = _strict_int(settings, "this_year", date.today().year)
+    raw_reset = settings.get("reset_years")
+    if raw_reset is None:
+        reset_years: frozenset[int] = frozenset()
+    elif isinstance(raw_reset, list) and all(type(y) is int for y in raw_reset):
+        reset_years = frozenset(raw_reset)
+    else:
+        raise InputError("categorize.json 'reset_years' must be a list of integers")
     rename_map = _read_rename_map(categorized_dir)
     clips = tuple(
-        _load_clip_row(
-            categorized_dir, idx, row, rename_map, separate_notes=separate_notes
-        )
-        for idx, row in enumerate(doc["clips"])
+        _load_clip_row(categorized_dir, idx, row, rename_map, separate_notes=separate_notes)
+        for idx, row in enumerate(raw_clips)
         if isinstance(row, Mapping) and row.get("ok") is True
-    )
+    )  # fmt: skip
     return LoadedRun(
-        run_dir=categorized_dir,
-        raw_bytes=raw_bytes,
-        doc=doc,
-        clean_names=clean_names,
-        separate_notes=separate_notes,
-        min_confidence=min_confidence,
-        this_year=this_year,
-        clips=clips,
-    )
+        categorized_dir, raw_bytes, doc, clean_names, separate_notes,
+        min_confidence, this_year, clips, reset_years,
+    )  # fmt: skip
 
 
 def _normalize_tag_key(key: str) -> str:
     """Normalize a compact tag key like `(T3-1 c31)` or `T3-1 c31`."""
-    stripped = key.strip()
-    if stripped.startswith("(") and stripped.endswith(")"):
-        stripped = stripped[1:-1].strip()
-    return " ".join(stripped.split()).lower()
+    s = key.strip()
+    if s.startswith("(") and s.endswith(")"):
+        s = s[1:-1].strip()
+    return " ".join(s.split()).lower()
 
 
 def key_matches_clip(key: str, clip: LoadedClip) -> bool:
     """True when *key* matches *clip* by raw filename, on-disk filename, or compact tag."""
     if key in (clip.raw_key, clip.current_relpath.name):
         return True
-    norm_key = _normalize_tag_key(key)
-    short_tag = (
-        f"{cs_categorize_names.compact_tape_tag(clip.source.tape_slug)} "
-        f"c{clip.source.index}"
+    compact = cs_categorize_names.compact_tape_tag(clip.source.tape_slug)
+    short_tag = f"{compact} c{clip.source.index}"
+    return _normalize_tag_key(key) in (
+        _normalize_tag_key(clip.tag),
+        _normalize_tag_key(short_tag),
     )
-    return norm_key in (_normalize_tag_key(clip.tag), _normalize_tag_key(short_tag))
 
 
 def resolve_overrides(
@@ -471,10 +469,16 @@ def plan_moves(
         new_votes = cs_categorize_overrides.apply_vote_overrides(
             sources, votes, resolved_overrides
         )
+        reset_years = frozenset(run.reset_years) | cs_vote.tape_reset_years(new_votes)
         for i, clip in enumerate(tape_clips):
             new_vote = new_votes[i]
             new_flags = cs_categorize_overrides.flags_for_clip(
-                new_votes, i, min_confidence=run.min_confidence, this_year=run.this_year
+                new_votes,
+                i,
+                min_confidence=run.min_confidence,
+                this_year=run.this_year,
+                reset_years=reset_years,
+                short_clip=clip.source.duration < cs_vote.SHORT_CLIP_MAX_S,
             )
             placement = (
                 cs_categorize_names.clean_placement(

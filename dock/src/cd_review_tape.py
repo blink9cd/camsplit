@@ -54,6 +54,8 @@ def inject_meta(
     keep_dest: str | None = None,
     library_dir: Path | None = None,
     initial_tab: str | None = None,
+    clean_mode: str | None = None,
+    keep_retire: bool | None = None,
 ) -> str:
     """Inject escaped session meta tags before `</head>`."""
     tags = (
@@ -85,6 +87,14 @@ def inject_meta(
             '<meta name="camsplit-review-tab" '
             f'content="{html.escape(initial_tab, quote=True)}">\n'
         )
+    if clean_mode:
+        tags += (
+            '<meta name="camsplit-review-clean-mode" '
+            f'content="{html.escape(clean_mode, quote=True)}">\n'
+        )
+    if keep_retire is not None:
+        retire_val = "true" if keep_retire else "false"
+        tags += f'<meta name="camsplit-review-keep-retire" content="{retire_val}">\n'
     return page_html.replace("</head>", tags + "</head>", 1)
 
 
@@ -212,6 +222,16 @@ def handle_choose_tape(
     }
 
 
+def _run_sort_key(path: Path) -> tuple[int, str]:
+    """Sort key parsing `run-<N>` numerically so `run-10` ranks above `run-9`."""
+    name = path.name
+    if name.startswith("run-"):
+        suffix = name.removeprefix("run-")
+        if suffix.isascii() and suffix.isdigit():
+            return (int(suffix), name)
+    return (-1, name)
+
+
 def list_categorized_dirs(work_dir: Path | None) -> list[str]:
     """Return sorted categorized run folders strictly inside *work_dir* (newest first)."""
     if work_dir is None or "\x00" in str(work_dir) or not work_dir.is_dir():
@@ -220,8 +240,12 @@ def list_categorized_dirs(work_dir: Path | None) -> list[str]:
     cat_root = real_work / "categorized"
     if not cat_root.is_dir() or cat_root.is_symlink():
         return []
+    try:
+        entries = list(cat_root.iterdir())
+    except OSError:
+        return []
     found: list[Path] = []
-    for entry in sorted(cat_root.iterdir(), key=lambda p: p.name, reverse=True):
+    for entry in sorted(entries, key=_run_sort_key, reverse=True):
         if entry.is_symlink() or not entry.is_dir():
             continue
         real_entry = Path(os.path.realpath(entry))

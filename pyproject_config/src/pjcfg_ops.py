@@ -41,6 +41,34 @@ from pyproject_config import (  # noqa: E402 - parent facade owns these shared p
 _OPS_CONFIG_REL = Path("config") / "ops"
 # Git checkout marker name for injected fake-FS is_dir checks.
 _GIT_MARKER = ".git"
+# Windows FILE_ATTRIBUTE_REPARSE_POINT (0x400): junctions, symlinks, mount points.
+_REPARSE_POINT = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+
+
+def _is_dir_link_or_reparse(path: Path) -> bool:
+    """True when *path* is a symlink, Windows junction, or reparse point."""
+    isjunction = getattr(os.path, "isjunction", None)
+    if os.path.islink(path) or (isjunction is not None and isjunction(path)):
+        return True
+    try:
+        linfo = os.lstat(path)
+    except OSError:
+        return True
+    return stat.S_ISLNK(linfo.st_mode) or bool(
+        getattr(linfo, "st_file_attributes", 0) & _REPARSE_POINT
+    )
+
+
+def _is_regular_file_not_reparse(path: Path) -> bool:
+    """True when *path* is a regular file (not a symlink, reparse point, or special file)."""
+    try:
+        linfo = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISREG(linfo.st_mode) and not bool(
+        getattr(linfo, "st_file_attributes", 0) & _REPARSE_POINT
+    )
+
 
 #: Filename for per-directory gate overrides.
 GATES_FILENAME: str = ".gates.toml"
@@ -88,7 +116,7 @@ OPS_ONLY_TABLES: frozenset[str] = frozenset(
     {
         "agent_status",
         "actions_minutes",
-        "bug_report_export",
+        "bug_report_export",  # prose: ignore[bug_report_export] config table name literal
         "build_toolkit",
         "check_pass",
         "ci",
@@ -197,7 +225,11 @@ def _resolved_list(
         resolved_base = _resolve_safe(base)
         for entry in entries:
             pos = len(resolved) + 1
-            if PurePosixPath(entry).is_absolute() or PureWindowsPath(entry).anchor:
+            if (
+                PurePosixPath(entry).is_absolute()
+                or PureWindowsPath(entry).anchor
+                or PureWindowsPath(entry).drive
+            ):
                 raise ConfigError(
                     f"{prefix} (number {pos}) that must be relative to the pyproject directory"
                 )

@@ -123,7 +123,7 @@ def _files_below(accepts: Accepts, folder: Path, skipped: list[str]) -> list[Pat
 
     def unlistable(error: OSError) -> None:
         # Only the dropped folder itself is worth refusing the drop for.
-        if error.filename == str(folder):
+        if error.filename is None or error.filename == str(folder):
             raise error
         skipped.append(os.path.basename(error.filename))
 

@@ -108,4 +108,82 @@ struct MenubarNotifierSmokeTests {
     #expect(AlertNoticeReader.read(missing.path) == nil)
     #expect(AlertNoticeReader.read(scratch.root.path) == nil)
   }
+
+  @MainActor
+  @Test("MenubarNotifier.syncPermission heals a deleted app-notifications.json")
+  func syncPermissionHealsDeletedPermissionFile() async throws {
+    let scratch = try Scratch()
+    let file = scratch.root.appendingPathComponent(NotificationsPermissionFile.fileName)
+    let notifier = MenubarNotifier(bundleID: "local.test.notifier")
+    notifier.configure(stateDirectory: scratch.root.path)
+
+    await notifier.syncPermission()
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(try Data(contentsOf: file) == NotificationsPermissionFile.encode(allowed: false))
+
+    try FileManager.default.removeItem(at: file)
+    #expect(!FileManager.default.fileExists(atPath: file.path))
+
+    // Even though the effective permission boolean is unchanged, the missing file heals.
+    await notifier.syncPermission()
+    #expect(FileManager.default.fileExists(atPath: file.path))
+    #expect(try posixPermissions(of: file.path) == 0o600)
+    #expect(try Data(contentsOf: file) == NotificationsPermissionFile.encode(allowed: false))
+  }
+
+  @MainActor
+  @Test("MenubarNotifier.syncPermission heals corrupted, wrong-value, and symlinked files")
+  func syncPermissionHealsCorruptedOrReplacedFile() async throws {
+    let scratch = try Scratch()
+    let file = scratch.root.appendingPathComponent(NotificationsPermissionFile.fileName)
+    let notifier = MenubarNotifier(bundleID: "local.test.notifier")
+    notifier.configure(stateDirectory: scratch.root.path)
+
+    await notifier.syncPermission()
+    let expected = NotificationsPermissionFile.encode(allowed: false)
+    #expect(try Data(contentsOf: file) == expected)
+
+    // Corrupted JSON heals on the next sync even when the boolean did not change.
+    try Data("{corrupt".utf8).write(to: file)
+    await notifier.syncPermission()
+    #expect(try posixPermissions(of: file.path) == 0o600)
+    #expect(try Data(contentsOf: file) == expected)
+
+    // Wrong boolean value heals on the next sync.
+    try NotificationsPermissionFile.encode(allowed: true).write(to: file)
+    await notifier.syncPermission()
+    #expect(try posixPermissions(of: file.path) == 0o600)
+    #expect(try Data(contentsOf: file) == expected)
+
+    // A symlink in place of the permission file is replaced with a regular 0600 file.
+    let target = scratch.root.appendingPathComponent("other.json")
+    try expected.write(to: target)
+    try FileManager.default.removeItem(at: file)
+    try FileManager.default.createSymbolicLink(at: file, withDestinationURL: target)
+    await notifier.syncPermission()
+    var info = stat()
+    #expect(Darwin.lstat(file.path, &info) == 0)
+    #expect((info.st_mode & S_IFMT) == S_IFREG)
+    #expect(try posixPermissions(of: file.path) == 0o600)
+    #expect(try Data(contentsOf: file) == expected)
+  }
+
+  @MainActor
+  @Test("MenubarNotifier.reconfigure rebinds permission and notice paths to a new directory")
+  func reconfigureRebindsStateDirectory() async throws {
+    let first = try Scratch()
+    let second = try Scratch()
+    let notifier = MenubarNotifier(bundleID: "local.test.notifier")
+    notifier.configure(stateDirectory: first.root.path)
+    await notifier.syncPermission()
+    #expect(
+      FileManager.default.fileExists(
+        atPath: first.root.appendingPathComponent(NotificationsPermissionFile.fileName).path))
+
+    notifier.reconfigure(stateDirectory: second.root.path)
+    await notifier.syncPermission()
+    let secondFile = second.root.appendingPathComponent(NotificationsPermissionFile.fileName)
+    #expect(FileManager.default.fileExists(atPath: secondFile.path))
+    #expect(try Data(contentsOf: secondFile) == NotificationsPermissionFile.encode(allowed: false))
+  }
 }

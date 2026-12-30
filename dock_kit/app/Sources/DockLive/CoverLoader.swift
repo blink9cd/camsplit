@@ -174,11 +174,19 @@ final class CoverLoader {
   ) async -> Data? {
     await withCheckedContinuation { continuation in
       let answer = AnswerOnce(continuation)
-      let worker = Task { answer.resume(returning: await work()) }
-      Task {
+      let timerBox = OSAllocatedUnfairLock<Task<Void, Never>?>(initialState: nil)
+      let worker = Task {
+        let result = await work()
+        if answer.resume(returning: result) {
+          timerBox.withLock { $0 }?.cancel()
+        }
+      }
+      let timer = Task {
         try? await Task.sleep(for: .seconds(seconds))
         if answer.resume(returning: nil) { worker.cancel() }
       }
+      timerBox.withLock { $0 = timer }
+      if answer.isResolved { timer.cancel() }
     }
   }
 }
@@ -190,6 +198,11 @@ private final class AnswerOnce: Sendable {
 
   init(_ continuation: CheckedContinuation<Data?, Never>) {
     waiting = OSAllocatedUnfairLock(initialState: continuation)
+  }
+
+  /// Whether the continuation has already been resumed.
+  var isResolved: Bool {
+    waiting.withLock { $0 == nil }
   }
 
   /// Resume with *value* unless already resumed; true when this call resumed it.

@@ -55,10 +55,11 @@ from __future__ import annotations
 
 import ntpath
 import os
+import posixpath
 import subprocess
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TypeVar
 
 import boundedrun_live
@@ -141,7 +142,10 @@ def _resolve_win32_cmd(
     path_env = _env_lookup(source, "PATH", "")
     for raw_entry in path_env.split(_WIN_PATHSEP):
         entry = raw_entry.strip().strip('"')
-        if not entry or ntpath.normpath(entry) == ".":
+        is_abs = PureWindowsPath(entry).is_absolute() or (
+            os.name != "nt" and posixpath.isabs(entry)
+        )
+        if not entry or not is_abs:
             continue
         for candidate in candidates:
             full = ntpath.join(entry, candidate)
@@ -154,21 +158,55 @@ def resolve_argv(
     argv: Sequence[str],
     env: Mapping[str, str] | None,
     *,
-    platform: str = sys.platform,
-    is_file: Callable[[str], bool] = os.path.isfile,
+    platform: str | None = None,
+    is_file: Callable[[str], bool] | None = None,
 ) -> list[str]:
     """*argv* as a list, resolving ``argv[0]`` via ``PATH``/``PATHEXT`` on Windows.
 
     ``CreateProcess`` on Windows resolves ``.exe`` only, not ``.cmd`` or ``.bat``
     wrappers found on ``PATH``. Resolving ``argv[0]`` here keeps wrapper resolution
     working without invoking ``shell=True`` or mutating ``os.environ``, while excluding
-    implicit current-directory matches for bare command names.
+    implicit current-directory matches for bare command names. Omitting *platform* or
+    *is_file* (``None``) resolves ``sys.platform`` and ``os.path.isfile`` at call time.
     """
+    effective_platform = sys.platform if platform is None else platform
+    check_file = os.path.isfile if is_file is None else is_file
     args = list(argv)
-    if platform == "win32" and args:
-        resolved = _resolve_win32_cmd(args[0], env, is_file)
+    if effective_platform == "win32" and args:
+        resolved = _resolve_win32_cmd(args[0], env, check_file)
         if resolved is not None:
             args[0] = resolved
+    return args
+
+
+def _is_bare_win32_cmd(executable: str) -> bool:
+    """True when *executable* has no separator, is not absolute, and has no drive."""
+    return (
+        "/" not in executable
+        and "\\" not in executable
+        and not PureWindowsPath(executable).drive
+    )
+
+
+def require_resolved_argv(
+    argv: Sequence[str],
+    env: Mapping[str, str] | None,
+    *,
+    platform: str | None = None,
+    is_file: Callable[[str], bool] | None = None,
+) -> list[str]:
+    """Resolve *argv* via :func:`resolve_argv` and refuse unresolved bare names on Windows.
+
+    On Windows, ``CreateProcessW`` searches the current working directory for a bare
+    executable name not found on ``PATH``. Raising ``FileNotFoundError`` here prevents
+    spawning an untrusted binary from CWD while keeping :func:`resolve_argv` non-throwing.
+    Omitting *platform* or *is_file* (``None``) resolves ``sys.platform`` and
+    ``os.path.isfile`` at call time.
+    """
+    effective_platform = sys.platform if platform is None else platform
+    args = resolve_argv(argv, env, platform=effective_platform, is_file=is_file)
+    if effective_platform == "win32" and args and _is_bare_win32_cmd(args[0]):
+        raise FileNotFoundError(args[0])
     return args
 
 
@@ -202,7 +240,7 @@ def run_text(
     try:
         try:
             proc = subprocess.Popen(
-                resolve_argv(argv, env),
+                require_resolved_argv(argv, env),
                 cwd=cwd,
                 env=env,
                 stdin=_stdin_mode(piped_stdin),
@@ -248,7 +286,7 @@ def run_bytes(
     try:
         try:
             proc = subprocess.Popen(
-                resolve_argv(argv, env),
+                require_resolved_argv(argv, env),
                 cwd=cwd,
                 env=env,
                 stdin=_stdin_mode(piped_stdin),

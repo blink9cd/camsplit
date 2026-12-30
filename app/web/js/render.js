@@ -45,16 +45,19 @@ export function thumbFigure(src, label) {
  * @param {any} state
  * @param {Record<string, any>} clip
  * @param {"trim_head" | "trim_tail"} field
+ * @param {boolean} isBusy
  * @param {() => void} onChange
  * @returns {HTMLElement}
  */
-function trimCell(state, clip, field, onChange) {
+function trimCell(state, clip, field, isBusy, onChange) {
   const td = document.createElement("td");
   const input = document.createElement("input");
   input.type = "number";
   input.step = "0.1";
   input.min = "0";
   input.className = "trim-input";
+  input.disabled = isBusy;
+  input.setAttribute("data-focus-key", `trim-${clip.index}-${field}`);
   const staged = state.clipTrims.get(clip.index);
   const current = staged ? staged[field] : clip[field] ?? 0;
   input.value = String(current);
@@ -85,6 +88,11 @@ function trimCell(state, clip, field, onChange) {
  * @param {() => void} onChange
  */
 export function renderReviewView(els, state, isBusy, onChange) {
+  const activeEl = typeof document !== "undefined" ? document.activeElement : null;
+  const focusKey =
+    activeEl && typeof activeEl.getAttribute === "function"
+      ? activeEl.getAttribute("data-focus-key")
+      : null;
   const { data } = state;
   els.summary.textContent = `${data.tape.name} (${data.tape.duration_clock}), ${data.clips.length} clips`;
   els.cutBar.classList.remove("hidden");
@@ -110,8 +118,8 @@ export function renderReviewView(els, state, isBusy, onChange) {
       td.textContent = val;
       tr.appendChild(td);
     }
-    tr.appendChild(trimCell(state, clip, "trim_head", onChange));
-    tr.appendChild(trimCell(state, clip, "trim_tail", onChange));
+    tr.appendChild(trimCell(state, clip, "trim_head", isBusy, onChange));
+    tr.appendChild(trimCell(state, clip, "trim_tail", isBusy, onChange));
     const trailing = [clip.flags.join(", ") || "-", clip.first_stamp || "-"];
     for (const val of trailing) {
       const td = document.createElement("td");
@@ -130,6 +138,7 @@ export function renderReviewView(els, state, isBusy, onChange) {
       const rm = document.createElement("button");
       rm.type = "button";
       rm.textContent = "Remove";
+      rm.disabled = isBusy;
       rm.addEventListener("click", () => {
         removeManualCut(state, t);
         onChange();
@@ -162,17 +171,19 @@ export function renderReviewView(els, state, isBusy, onChange) {
     const editRow = document.createElement("div");
     editRow.className = "time-edit-row";
     const staged = state.boundaryEdits.get(b.index);
-    const editDisabled = state.deleted.has(b.index) || state.toggled.has(b.index);
+    const editDisabled = isBusy || state.deleted.has(b.index) || state.toggled.has(b.index);
     const startInput = document.createElement("input");
     startInput.type = "text";
     startInput.value = staged ? String(staged.start) : b.start_clock;
     startInput.disabled = editDisabled;
     startInput.setAttribute("aria-label", `Boundary ${b.index + 1} start`);
+    startInput.setAttribute("data-focus-key", `boundary-${b.index}-start`);
     const endInput = document.createElement("input");
     endInput.type = "text";
     endInput.value = staged ? String(staged.end) : b.end_clock;
     endInput.disabled = editDisabled;
     endInput.setAttribute("aria-label", `Boundary ${b.index + 1} end`);
+    endInput.setAttribute("data-focus-key", `boundary-${b.index}-end`);
     const errorNote = document.createElement("p");
     errorNote.className = "dim error hidden";
     errorNote.setAttribute("role", "alert");
@@ -199,6 +210,7 @@ export function renderReviewView(els, state, isBusy, onChange) {
     actions.className = "card-actions";
     const toggleBtn = document.createElement("button");
     toggleBtn.type = "button";
+    toggleBtn.disabled = isBusy;
     toggleBtn.textContent = state.toggled.has(b.index) ? "Keep On" : "Toggle Off";
     toggleBtn.addEventListener("click", () => {
       toggleBoundarySelection(state, b.index);
@@ -207,6 +219,7 @@ export function renderReviewView(els, state, isBusy, onChange) {
     const deleteBtn = document.createElement("button");
     deleteBtn.type = "button";
     deleteBtn.className = "danger";
+    deleteBtn.disabled = isBusy;
     deleteBtn.textContent = state.deleted.has(b.index) ? "Undo Delete" : "Delete";
     deleteBtn.addEventListener("click", () => {
       deleteBoundarySelection(state, b.index);
@@ -239,6 +252,7 @@ export function renderReviewView(els, state, isBusy, onChange) {
     actions.className = "card-actions";
     const promoteBtn = document.createElement("button");
     promoteBtn.type = "button";
+    promoteBtn.disabled = isBusy;
     promoteBtn.textContent = state.promoted.has(r.index)
       ? "Undo Promote"
       : "Promote to Boundary";
@@ -270,6 +284,14 @@ export function renderReviewView(els, state, isBusy, onChange) {
       );
       card.append(title, meta, thumbs);
       els.droppedList.appendChild(card);
+    }
+  }
+  if (focusKey && typeof document !== "undefined" && typeof document.querySelector === "function") {
+    const next = /** @type {HTMLElement | null} */ (
+      document.querySelector(`[data-focus-key="${focusKey}"]`)
+    );
+    if (next && typeof next.focus === "function") {
+      next.focus();
     }
   }
 }

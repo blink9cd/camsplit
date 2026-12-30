@@ -87,8 +87,9 @@ public enum PaneButtonEntry: Equatable, Sendable, Identifiable {
 
 extension RunDetail {
   /// The pane's button row with grouped item actions collapsed into `.menu` entries at the
-  /// first-seen position of each group (taking the first non-nil `groupSymbol`), while
-  /// keeping Show in Finder, run again, ungrouped item actions, Stop, and Remove as `.button`.
+  /// first-seen position of each group (taking the first non-nil `groupSymbol`), keeping
+  /// Show in Finder, run again, and ungrouped item actions as `.button`, and showing Stop
+  /// only while running and Remove only while waiting.
   public var buttonEntries: [PaneButtonEntry] {
     enum Slot {
       case button(PaneButton)

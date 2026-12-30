@@ -10,14 +10,26 @@ extension StatusModel {
   /// The manifest's declared TOML boolean switches, in declaration order; empty when undeclared.
   var tomlSwitchSpecs: [TomlSwitchSpec] { settings.tomlSwitches }
 
-  /// Re-read each declared TOML switch's boolean value from disk.
-  func refreshTomlSwitches() {
-    guard !tomlSwitchSpecs.isEmpty else { return }
-    var next: [String: Bool] = [:]
-    for spec in tomlSwitchSpecs {
-      next[spec.id] = SecretFileStore.readTomlBool(spec, home: tomlSwitchHome)
+  /// Re-read each declared TOML switch's boolean value off the main actor.
+  @discardableResult
+  func refreshTomlSwitches() -> Task<Void, Never>? {
+    guard !tomlSwitchSpecs.isEmpty else { return nil }
+    tomlSwitchRefreshGeneration += 1
+    let generation = tomlSwitchRefreshGeneration
+    let specs = tomlSwitchSpecs
+    let home = tomlSwitchHome
+    return Task { [weak self] in
+      let next = await Task.detached {
+        var values: [String: Bool] = [:]
+        for spec in specs {
+          values[spec.id] = SecretFileStore.readTomlBool(spec, home: home)
+        }
+        return values
+      }.value
+      guard let self, self.tomlSwitchRefreshGeneration == generation else { return }
+      self.tomlSwitchValues = next
+      self.tomlSwitchLoaded = true
     }
-    tomlSwitchValues = next
   }
 
   /// Write *value* for *spec* privately and refresh switch state; reports failures on both
@@ -26,10 +38,13 @@ extension StatusModel {
     do {
       try SecretFileStore.writeTomlBool(spec, value: value, home: tomlSwitchHome)
       tomlSwitchError = nil
+      tomlSwitchRefreshGeneration += 1
+      tomlSwitchValues[spec.id] = value
+      tomlSwitchLoaded = true
       refreshTomlSwitches()
     } catch {
       Log.handoff.error(
-        "Switch \(spec.id, privacy: .public) could not be saved: \(error.localizedDescription, privacy: .public)"
+        "Switch \(spec.id, privacy: .public) could not be saved: \(error.localizedDescription, privacy: .private)"
       )
       let message = "Could not update \(spec.label): \(error.localizedDescription)"
       tomlSwitchError = message

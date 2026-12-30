@@ -109,7 +109,8 @@ COMPARE_AUDIO = (
 #: The README's first line, which names the interpreter the rest run under.
 SET_PY = 'PY="$PWD/.venv/bin/python"'
 #: The live run must land every edge within this of the truth, as the analyze suite does.
-LIVE_EDGE_TOLERANCE_S = 0.25
+# Includes the 0.1 s gap-edge guard added to keep sub-step snow/fade bleed out of clips.
+LIVE_EDGE_TOLERANCE_S = 0.35
 #: The run folder, relative to the README's demo area ($DEMO).
 RUN = Path("work", "demo", "run-01")
 #: The repository root, where the README's command lines are run from.

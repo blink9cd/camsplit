@@ -65,7 +65,8 @@ class SetIconArgvTest(unittest.TestCase):
             ["/usr/bin/osascript", "-l", "JavaScript", "-e"],
         )
         self.assertEqual(argv[4], dk_quick_action_icon.SET_ICON_SCRIPT)
-        self.assertEqual(argv[5:], [str(_INVENTED_IMAGE), str(_INVENTED_BUNDLE)])
+        self.assertEqual(argv[5], "--")
+        self.assertEqual(argv[6:], [str(_INVENTED_IMAGE), str(_INVENTED_BUNDLE)])
         self.assertNotIn("invented", argv[4])
 
     def test_the_script_sets_the_icon_through_nsworkspace(self) -> None:

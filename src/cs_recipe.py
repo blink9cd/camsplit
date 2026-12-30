@@ -9,10 +9,13 @@ from __future__ import annotations
 import json
 import math
 from datetime import datetime
-from typing import cast, get_args
+from typing import Final, cast, get_args
 
-from cs_errors import UsageError
+from cs_errors import InputError, UsageError
+from cs_json_check import JsonCheck
 from cs_synth import JUNK_KINDS, Segment, SegmentKind
+
+_RECIPE_CHECK: Final = JsonCheck("--recipe", "--recipe", "--recipe field ")
 
 _SEGMENT_KEYS = frozenset({"kind", "seconds", "epoch", "pattern"})
 #: The longest recipe, and so the longest segment, synth renders: 24 hours, past any
@@ -24,9 +27,13 @@ MAX_RECIPE_S = 24 * 60 * 60
 def parse_recipe(text: str) -> tuple[Segment, ...]:
     """Parse a JSON list of segment objects into Segments; raise UsageError if invalid."""
     try:
-        doc = json.loads(text)
-    except (ValueError, RecursionError) as exc:
-        raise UsageError(f"--recipe is not JSON: {exc}") from exc
+        doc = json.loads(
+            text,
+            object_pairs_hook=_RECIPE_CHECK._refuse_duplicates,
+            parse_constant=_RECIPE_CHECK._refuse_constant,
+        )
+    except (ValueError, RecursionError, InputError) as exc:
+        raise UsageError(f"--recipe is not valid JSON: {exc}") from exc
     if not isinstance(doc, list) or not doc:
         raise UsageError("--recipe must be a non-empty JSON list of segments")
     recipe = tuple(_parse_segment(n, item) for n, item in enumerate(doc, start=1))
@@ -79,6 +86,11 @@ def _parse_epoch(n: int, kind: str, raw: object) -> datetime | None:
     if not isinstance(raw, str):
         raise UsageError(f"recipe segment {n} is rec and needs an ISO 8601 epoch")
     try:
-        return datetime.fromisoformat(raw)
+        parsed = datetime.fromisoformat(raw)
     except ValueError as exc:
         raise UsageError(f"recipe segment {n} has a bad epoch: {exc}") from exc
+    if parsed.tzinfo is not None:
+        raise UsageError(
+            f"recipe segment {n} epoch must be naive (no timezone offset): {raw!r}"
+        )
+    return parsed

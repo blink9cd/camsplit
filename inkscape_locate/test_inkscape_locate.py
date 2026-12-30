@@ -41,8 +41,11 @@ class TestDiscoverInkscape(unittest.TestCase):
         self.assertEqual(inkscape_locate.discover_inkscape("  /opt/ink  "), "/opt/ink")
 
     def test_whitespace_only_override_and_env_fall_through(self) -> None:
+        abs_dir = os.path.abspath(os.sep)
         with (
-            mock.patch.dict(os.environ, {"INKSCAPE": "   \t "}, clear=True),
+            mock.patch.dict(
+                os.environ, {"INKSCAPE": "   \t ", "PATH": abs_dir}, clear=True
+            ),
             mock.patch(
                 "inkscape_locate.shutil.which", return_value="/usr/bin/inkscape"
             ),
@@ -56,8 +59,9 @@ class TestDiscoverInkscape(unittest.TestCase):
             self.assertEqual(inkscape_locate.discover_inkscape(None), "/env/ink")
 
     def test_path_lookup_used(self) -> None:
+        abs_dir = os.path.abspath(os.sep)
         with (
-            mock.patch.dict(os.environ, {}, clear=True),
+            mock.patch.dict(os.environ, {"PATH": abs_dir}, clear=True),
             mock.patch(
                 "inkscape_locate.shutil.which", return_value="/usr/bin/inkscape"
             ),
@@ -65,6 +69,39 @@ class TestDiscoverInkscape(unittest.TestCase):
             self.assertEqual(
                 inkscape_locate.discover_inkscape(None), "/usr/bin/inkscape"
             )
+
+    def test_relative_path_entries_and_windows_cwd_hit_ignored(self) -> None:
+        abs_dir = os.path.abspath(os.sep)
+        with (
+            mock.patch.dict(
+                os.environ, {"PATH": f".{os.pathsep}{os.pathsep}rel"}, clear=True
+            ),
+            mock.patch(
+                "inkscape_locate.shutil.which",
+                side_effect=AssertionError("must not call"),
+            ),
+            mock.patch.object(inkscape_locate, "_MACOS_INKSCAPE_APP", self._NO_APP),
+        ):
+            self.assertEqual(inkscape_locate.discover_inkscape(None), "inkscape")
+        with (
+            mock.patch.dict(os.environ, {"PATH": abs_dir}, clear=True),
+            mock.patch(
+                "inkscape_locate.shutil.which",
+                return_value=os.path.join(".", "inkscape.exe"),
+            ),
+            mock.patch.object(inkscape_locate, "_MACOS_INKSCAPE_APP", self._NO_APP),
+            mock.patch.object(inkscape_locate.sys, "platform", "win32"),
+        ):
+            self.assertEqual(inkscape_locate.discover_inkscape(None), "inkscape")
+
+    def test_path_lookup_miss_falls_through(self) -> None:
+        abs_dir = os.path.abspath(os.sep)
+        with (
+            mock.patch.dict(os.environ, {"PATH": abs_dir}, clear=True),
+            mock.patch("inkscape_locate.shutil.which", return_value=None),
+            mock.patch.object(inkscape_locate, "_MACOS_INKSCAPE_APP", self._NO_APP),
+        ):
+            self.assertEqual(inkscape_locate.discover_inkscape(None), "inkscape")
 
     def test_macos_app_bundle_used(self) -> None:
         # No override/env/PATH hit -> the standard macOS Inkscape.app CLI is found (its binary

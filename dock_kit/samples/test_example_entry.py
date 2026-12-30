@@ -48,7 +48,12 @@ class EntryCase(unittest.TestCase):
 
     def run_entry(self, *argv: str) -> tuple[int, str]:
         """Run the entry script with *argv* under the temporary HOME; (exit, stdout)."""
-        env = {**os.environ, "HOME": str(self.home), "USERPROFILE": str(self.home)}
+        env = {
+            **os.environ,
+            "HOME": str(self.home),
+            "USERPROFILE": str(self.home),
+            "LOCALAPPDATA": str(self.home / "AppData" / "Local"),
+        }
         done = run_bounded(
             [sys.executable, str(_ENTRY), *argv],
             timeout=_RUN_TIMEOUT_SECONDS,
@@ -98,7 +103,10 @@ class LiveDrainTest(EntryCase):
             self.manifest, self.state, sys.executable, seams
         )
         self.assertEqual((record_.exit_code, record_.summary), (0, _SUMMARY))
-        self.assertEqual(posted, [])
+        if sys.platform == "win32":
+            self.assertEqual(len(posted), 1)
+        else:
+            self.assertEqual(posted, [])
 
 
 if __name__ == "__main__":  # pragma: no cover - the suite's direct entry point

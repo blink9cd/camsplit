@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -26,6 +27,30 @@ class NotarizeHardeningTest(unittest.TestCase):
             sa_notarize.json, "loads", side_effect=RecursionError("too deep")
         ):
             self.assertIsNone(sa_notarize._parse_json_object("{}"))
+
+    def test_read_regular_and_hash_enforces_size_cap(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            big = Path(tmp) / "release.zip"
+            big.write_bytes(b"x" * 32)
+            with (
+                mock.patch.object(sa_notarize, "_MAX_ARCHIVE_BYTES", 16),
+                self.assertRaisesRegex(OSError, "exceeds 16 bytes"),
+            ):
+                sa_notarize._read_regular_and_hash(big)
+
+    def test_resolve_work_dir_terminates_when_no_ancestor_exists(self) -> None:
+        with (
+            mock.patch.object(sa_notarize.os.path, "lexists", return_value=False),
+            mock.patch.object(
+                sa_notarize,
+                "require_signable_folder",
+                side_effect=sa_notarize.Refused("root"),
+            ) as check_mock,
+            self.assertRaises(sa_notarize.Refused),
+        ):
+            sa_notarize._resolve_work_dir(Path("/nonexistent/a/b"), Path("/opt/fake"))
+        root_passed = check_mock.call_args.args[0]
+        self.assertEqual(root_passed.parent, root_passed)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct-run entry point

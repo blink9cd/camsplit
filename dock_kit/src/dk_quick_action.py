@@ -304,7 +304,9 @@ def carries_marker(info_plist: bytes) -> bool:
 def is_kit_bundle(path: Path) -> bool:
     """Whether *path* is a real folder (not a link) whose Info.plist carries the marker."""
     try:
-        if not stat.S_ISDIR(path.lstat().st_mode):
+        if not stat.S_ISDIR(path.lstat().st_mode) or not stat.S_ISDIR(
+            (path / "Contents").lstat().st_mode
+        ):
             return False
         read = atomic_write.read_bytes_nofollow(
             path / INFO_PLIST, max_bytes=MAX_INFO_PLIST_BYTES

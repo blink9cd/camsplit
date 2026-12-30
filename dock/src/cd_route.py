@@ -28,6 +28,7 @@ APP_SUPPLIED: Final = frozenset(
         "--splits",
         "--use-latest-signals",
         "--date-overrides",
+        "--reset-years",
         "--clean-names",
         "--separate-notes",
         "--progress-lines",

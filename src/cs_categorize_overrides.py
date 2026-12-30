@@ -101,7 +101,10 @@ def load_overrides(path: Path) -> dict[str, DateOverride]:
         text = cs_plan.read_regular_bytes(path, max_bytes=MAX_OVERRIDES_BYTES).decode(
             "utf-8"
         )
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
+    except OSError as exc:
+        detail = exc.strerror or type(exc).__name__
+        raise InputError(f"cannot read date overrides {path.name}: {detail}") from exc
+    except (UnicodeDecodeError, ValueError) as exc:
         raise InputError(f"cannot read date overrides {path.name}: {exc}") from exc
     doc = _CHECK.load_object(text, "root")
     return {name: parse_override_entry(name, raw) for name, raw in doc.items()}
@@ -159,9 +162,20 @@ def write_overrides_atomic(path: Path, overrides: Mapping[str, DateOverride]) ->
 
 
 def flags_for_clip(
-    votes: Sequence[DateVote], i: int, *, min_confidence: float, this_year: int
+    votes: Sequence[DateVote],
+    i: int,
+    *,
+    min_confidence: float,
+    this_year: int,
+    reset_years: frozenset[int] = frozenset(),
+    short_clip: bool = False,
 ) -> tuple[Flag, ...]:
     """Flags for `votes[i]`, delegating to `cs_vote.flags_for`."""
     return cs_vote.flags_for(
-        votes, i, min_confidence=min_confidence, this_year=this_year
+        votes,
+        i,
+        min_confidence=min_confidence,
+        this_year=this_year,
+        reset_years=reset_years,
+        short_clip=short_clip,
     )

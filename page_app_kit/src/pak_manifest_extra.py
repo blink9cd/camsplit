@@ -170,7 +170,7 @@ def decode_json(raw: bytes) -> object:
             object_pairs_hook=_unique_keys,
             parse_constant=_refuse_constant,
         )
-    except (UnicodeDecodeError, json.JSONDecodeError) as error:
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError) as error:
         raise ManifestError(f"the manifest is not JSON: {error}") from None
 
 

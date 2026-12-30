@@ -68,6 +68,13 @@ def remove_old_cache(state: Path, err: TextIO) -> bool:
         mode = os.lstat(cache).st_mode
     except FileNotFoundError:
         return False
+    except OSError as error:
+        print(
+            f"WARNING: could not remove the old build cache {cache} "
+            f"({type(error).__name__}); remove it by hand",
+            file=err,
+        )
+        return False
     try:
         if stat.S_ISLNK(mode):
             cache.unlink()

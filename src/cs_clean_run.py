@@ -26,12 +26,14 @@ import subprocess
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 
 import cs_area
 import cs_clean
 import cs_compare
 import cs_compare_parts
 import cs_names
+import cs_poster
 import cs_probe
 import cs_proc
 from cs_clean import CleanSettings, Deinterlace
@@ -43,6 +45,17 @@ from cs_types import ProbeFacts
 
 type Prober = Callable[[Path], ProbeFacts]
 type Report = Callable[[ClipResult], None]
+
+
+class PosterAttacher(Protocol):
+    """Callback that attaches a poster frame to a cleaned part file."""
+
+    def __call__(
+        self, ffmpeg: str, clip: Path, duration: float, /, *, runner: cs_proc.Runner
+    ) -> bool:
+        """Attach a poster frame to `clip` and return True on success."""
+        ...  # pragma: no cover - protocol signature only
+
 
 #: The memory one clean ffmpeg call's process tree may use: far over what it needs, so
 #: only a runaway trips it. Measured on ffmpeg 9 over a 20 s 720x480 clip with the full
@@ -64,6 +77,7 @@ class _Job:
     folder: Path
     runner: cs_proc.Runner
     prober: Prober
+    poster: PosterAttacher
 
 
 @dataclass
@@ -111,7 +125,11 @@ def find_clips(clips_dir: Path) -> tuple[list[Path], list[Skipped]]:
         raise InputError(f"{clips_dir} is not a folder of clips")
     clips: list[Path] = []
     skipped: list[Skipped] = []
-    for entry in sorted(clips_dir.iterdir(), key=lambda p: p.name):
+    try:
+        entries = sorted(clips_dir.iterdir(), key=lambda p: p.name)
+    except OSError as exc:
+        raise InputError(f"cannot read {clips_dir}: {exc}") from exc
+    for entry in entries:
         reason = cs_clean.skip_reason(entry)
         if reason is None:
             clips.append(entry)
@@ -125,6 +143,18 @@ def find_clips(clips_dir: Path) -> tuple[list[Path], list[Skipped]]:
 def _program(name: str, runner: cs_proc.Runner) -> str:
     """The program `name` to run: its absolute path for a real runner, else its name."""
     return cs_proc.require_tool(name) if runner in _REAL_RUNNERS else name
+
+
+def _no_poster(
+    _ffmpeg: str, _clip: Path, _duration: float, *, runner: cs_proc.Runner
+) -> bool:
+    """No-op poster attacher used when a test passes a fake ffmpeg runner."""
+    return False
+
+
+def _default_poster(runner: cs_proc.Runner) -> PosterAttacher:
+    """Attach a real poster for real runners, and skip under fake unit-test runners."""
+    return cs_poster.attach_poster if runner in _REAL_RUNNERS else _no_poster
 
 
 def _make_part(part: Path) -> None:
@@ -163,7 +193,7 @@ def _measure(job: _Job, clip: Path, facts: ProbeFacts, seen: _Progress) -> None:
     stderr = job.runner(argv, cs_clean.run_timeout(facts.duration)).stderr
     seen.idet = cs_compare.parse_idet(stderr)
     seen.deinterlace = cs_clean.choose_deinterlace(job.settings.deinterlace, seen.idet)
-    seen.chain = cs_clean.filter_chain(job.settings, seen.deinterlace)
+    seen.chain = cs_clean.filter_chain(job.settings, seen.deinterlace, fps=facts.fps)
 
 
 def _encode(
@@ -177,6 +207,7 @@ def _encode(
         argv = cs_clean.encode_argv(job.ffmpeg, clip, chain, job.settings, part)
         job.runner(argv, cs_clean.run_timeout(facts.duration))
         cs_clean.check_cleaned(facts, job.prober(part), audio=job.settings.audio)
+        job.poster(job.ffmpeg, part, facts.duration, runner=job.runner)
         cs_area.confirm_unchanged(clip, before)
         # publish_file removes the part on every route, so from here the name may be
         # another program's: clean stops owning it before the handover.
@@ -265,6 +296,7 @@ def clean_clips(
     runner: cs_proc.Runner = run_clean,
     prober: Prober = probe_clip,
     report: Report = _ignore,
+    poster: PosterAttacher | None = None,
 ) -> tuple[Path, CleanRun]:
     """Clean every clip in `clips_dir`; return the new folder and the run's record.
 
@@ -283,6 +315,7 @@ def clean_clips(
         job = _Job(
             _program("ffmpeg", runner), _program("ffprobe", runner),
             settings, folder, runner, prober,
+            _default_poster(runner) if poster is None else poster,
         )  # fmt: skip
         results: list[ClipResult] = []
         for clip, before in zip(clips, prints, strict=True):

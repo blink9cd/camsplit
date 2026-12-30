@@ -106,6 +106,8 @@ def _missing_levels(folder: Path) -> tuple[Path, list[str]]:  # pragma: only-on 
     base = folder.parent
     names = [folder.name]
     while not os.path.lexists(base):
+        if base.parent == base:
+            break
         names.insert(0, base.name)
         base = base.parent
     return base, names
@@ -266,9 +268,10 @@ def swap_in(
     `staged` afterward and the caller removes it with its staging folder; with none,
     `staged` is renamed in. `final` is never renamed away, so no moment, and no process
     killed at any moment, leaves the path empty. After an exchange the entry takes
-    `final`'s exact spelling, in case the old one was spelled otherwise. A failure moves
-    nothing, so it simply propagates. `exchange` and `same_entry` are the seams a test
-    replaces.
+    `final`'s exact spelling, in case the old one was spelled otherwise. Both paths must
+    reside on the same volume; a cross-volume call raises `OSError(EXDEV)` without
+    modifying `final`, so callers must stage on `final`'s volume. A failure moves nothing,
+    so it simply propagates. `exchange` and `same_entry` are the seams a test replaces.
     """
     if final.exists():
         exchange(staged, final)

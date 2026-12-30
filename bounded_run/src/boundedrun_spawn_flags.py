@@ -18,16 +18,27 @@ CREATE_SUSPENDED = 0x00000004
 #: parent that has no console (``pythonw.exe``) is given a new, visible one.
 CREATE_NO_WINDOW = 0x08000000
 
+#: CreateProcess flag: the child starts a new process group, so ``CTRL_BREAK_EVENT`` can
+#: target its group without signaling the parent process.
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+
 #: The platform value on which the Win32 flags apply.
 _WIN32 = "win32"
 
 
-def spawn_creationflags(*, platform: str, hide_window: bool) -> int:
+def spawn_creationflags(
+    *, platform: str, hide_window: bool, new_process_group: bool = False
+) -> int:
     """Return the spawn flags for *platform*: zero off Windows, where Popen rejects any other.
 
     On win32 the child always starts suspended, until it is in its job; *hide_window* adds
-    ``CREATE_NO_WINDOW``. Elsewhere *hide_window* means nothing, as there is no console to hide.
+    ``CREATE_NO_WINDOW`` and *new_process_group* adds ``CREATE_NEW_PROCESS_GROUP``.
+    Elsewhere both flags mean nothing.
     """
     if platform != _WIN32:
         return 0
-    return CREATE_SUSPENDED | (CREATE_NO_WINDOW if hide_window else 0)
+    return (
+        CREATE_SUSPENDED
+        | (CREATE_NO_WINDOW if hide_window else 0)
+        | (CREATE_NEW_PROCESS_GROUP if new_process_group else 0)
+    )

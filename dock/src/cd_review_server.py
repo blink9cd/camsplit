@@ -295,10 +295,11 @@ def make_handler(
                 return
             path = self.path.split("?", 1)[0]
             if path == "/api/close":
-                jobs.cancel()
+                first_close = not close_started.is_set()
+                close_started.set()
+                jobs.cancel(closing=True)
                 self._send(200, b'{"ok":true}', "application/json")
-                if not close_started.is_set():
-                    close_started.set()
+                if first_close:
                     threading.Thread(target=self.server.shutdown, daemon=True).start()
                 return
             if path != "/api/action":
@@ -319,7 +320,10 @@ def make_handler(
             if length > MAX_BODY_BYTES:
                 self._send(413, b"{}", "application/json")
                 return
-            raw = self.rfile.read(length)
+            try:
+                raw = self.rfile.read(length)
+            except (TimeoutError, OSError):
+                return
             try:
                 payload = json.loads(
                     raw.decode("utf-8"), parse_constant=_reject_json_constant
@@ -378,6 +382,10 @@ def serve_review(
     index_src = (_WEB_ROOT / "index.html").read_text(encoding="utf-8")
     raw_keep = global_defaults.get("keep_dest") if global_defaults else None
     keep_dest = raw_keep if isinstance(raw_keep, str) and raw_keep else None
+    raw_clean = global_defaults.get("clean_mode") if global_defaults else None
+    clean_mode = raw_clean if isinstance(raw_clean, str) and raw_clean else None
+    raw_retire = global_defaults.get("keep_retire") if global_defaults else None
+    keep_retire = raw_retire if isinstance(raw_retire, bool) else None
     index_bytes = inject_meta(
         index_src,
         token=token,
@@ -386,6 +394,8 @@ def serve_review(
         keep_dest=keep_dest,
         library_dir=library_dir,
         initial_tab=initial_tab,
+        clean_mode=clean_mode,
+        keep_retire=keep_retire,
     ).encode("utf-8")
     server = http.server.ThreadingHTTPServer(
         ("127.0.0.1", 0), http.server.BaseHTTPRequestHandler
@@ -414,7 +424,7 @@ def serve_review(
     except KeyboardInterrupt:
         pass
     finally:
-        compile_jobs.cancel(escalate=True)
+        compile_jobs.cancel(escalate=True, closing=True)
         compile_jobs.wait(timeout=5.0)
         with dispatch_lock:
             server.server_close()

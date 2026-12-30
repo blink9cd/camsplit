@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import functools
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Final
 
@@ -37,6 +38,18 @@ EPILOG: Final = (
 )
 
 
+def _cli_type[T](parser_fn: Callable[[str], T]) -> Callable[[str], T]:
+    """Adapt a ValueError-raising validator into an argparse ArgumentTypeError type."""
+
+    def _parse(text: str) -> T:
+        try:
+            return parser_fn(text)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(str(exc)) from exc
+
+    return _parse
+
+
 def register[P: argparse.ArgumentParser](
     commands: argparse._SubParsersAction[P], *, tool_version: str
 ) -> None:
@@ -57,7 +70,7 @@ def register[P: argparse.ArgumentParser](
     )
     parser.add_argument(
         "--group",
-        type=cs_compile.parse_group_spec,
+        type=_cli_type(cs_compile.parse_group_spec),
         default=cs_compile.DEFAULT_GROUP_SPEC,
         metavar="SPEC",
         help="compilations to emit: day, month, year, day+year, or all",
@@ -65,7 +78,7 @@ def register[P: argparse.ArgumentParser](
     parser.add_argument(
         "--year",
         dest="years",
-        type=cs_compile.validate_year,
+        type=_cli_type(cs_compile.validate_year),
         action="append",
         default=[],
         metavar="YYYY",
@@ -74,7 +87,7 @@ def register[P: argparse.ArgumentParser](
     parser.add_argument(
         "--month",
         dest="months",
-        type=cs_compile.validate_month,
+        type=_cli_type(cs_compile.validate_month),
         action="append",
         default=[],
         metavar="YYYY-MM",
@@ -83,7 +96,7 @@ def register[P: argparse.ArgumentParser](
     parser.add_argument(
         "--day",
         dest="days",
-        type=cs_compile.validate_day,
+        type=_cli_type(cs_compile.validate_day),
         action="append",
         default=[],
         metavar="YYYY-MM-DD",

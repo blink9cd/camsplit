@@ -98,7 +98,8 @@ export function createBridge(post, onEvent) {
         post({ id, action, request });
       } catch (err) {
         pending.delete(id);
-        reject(new BridgeError("native", /** @type {Error} */ (err).message));
+        const msg = err instanceof Error ? err.message : String(err);
+        reject(new BridgeError("native", msg));
       }
     });
   }
@@ -117,7 +118,9 @@ export function createBridge(post, onEvent) {
       if (typeof message.event !== "string") {
         return false;
       }
-      onEvent(message);
+      if (typeof onEvent === "function") {
+        onEvent(message);
+      }
       return true;
     }
     const waiter = pending.get(message.id);

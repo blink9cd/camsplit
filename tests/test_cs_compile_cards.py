@@ -68,6 +68,25 @@ class DateCardRenderTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             cs_compile_cards.render_corner_date_rgba("1994-12-25", too_big, 480)
 
+    def test_m1_accent_rule_clears_descenders_and_secondary_text(self) -> None:
+        # "July 15, 1999" contains descenders 'y' and ','.
+        frame = cs_compile_cards.render_date_card_rgb("1999-07-15", 640, 480)
+        bg = np.array(cs_compile_cards._BG_RGB, dtype=np.uint8)
+        # Identify rows containing accent-blue pixels (B channel dominates R channel).
+        accent_mask = (frame[:, :, 2].astype(int) - frame[:, :, 0].astype(int)) > 40
+        accent_rows = np.where(accent_mask.any(axis=1))[0]
+        self.assertGreater(len(accent_rows), 0)
+        rule_top = int(accent_rows.min())
+        rule_bot = int(accent_rows.max())
+        # Rows immediately above and below the accent rule must be pure background
+        # (no descender pixels touching or crossing the accent rule).
+        self.assertTrue(
+            np.array_equal(frame[rule_top - 2], np.broadcast_to(bg, (640, 3)))
+        )
+        self.assertTrue(
+            np.array_equal(frame[rule_bot + 2], np.broadcast_to(bg, (640, 3)))
+        )
+
 
 class CornerDateRenderTests(unittest.TestCase):
     def test_renders_rgba_array_with_transparent_top_and_opaque_bottom_left(

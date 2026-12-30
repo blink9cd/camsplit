@@ -142,21 +142,46 @@ class CompileLiveTests(unittest.TestCase):
                 cat, settings, out_dir=out, tool_version="0.6.0"
             )
             self.assertTrue(all(u.ok for u in outcome.units), outcome.units)
-            day1 = out / "by_day/1994-12-25.mp4"
-            day2 = out / "by_day/1994-12-26.mp4"
+            day1 = out / "by_day/1994/1994-12-25.mp4"
+            day2 = out / "by_day/1994/1994-12-26.mp4"
             year = out / "by_year/1994.mp4"
             for mp4 in (day1, day2, year):
                 self.assertTrue(mp4.is_file(), f"missing {mp4}")
 
-            # Day 1 has 2.0s date card + 1.5s clip ~= 3.5s and stereo audio.
+            # Day 1 has 2.0s date card + 1.5s clip ~= 3.5s, stereo audio, VUI color, and poster.
             d1_info = cs_compile_media.probe_stream(day1)
             self.assertGreater(d1_info.duration, 3.0)
             self.assertLess(d1_info.duration, 4.5)
             self.assertTrue(d1_info.has_audio)
+            self.assertEqual(d1_info.color_space, "smpte170m")
+            self.assertEqual(d1_info.color_primaries, "smpte170m")
+            self.assertEqual(d1_info.color_trc, "smpte170m")
+            # Verify attached_pic mjpeg poster stream is present.
+            raw_probe = json.loads(
+                cs_proc.run(
+                    [
+                        "ffprobe",
+                        "-v",
+                        "error",
+                        "-show_streams",
+                        "-of",
+                        "json",
+                        f"file:{day1}",
+                    ],
+                    30.0,
+                ).stdout
+            )
+            pics = [
+                s
+                for s in raw_probe["streams"]
+                if s.get("disposition", {}).get("attached_pic") == 1
+            ]
+            self.assertEqual(len(pics), 1)
+            self.assertEqual(pics[0].get("codec_name"), "mjpeg")
             d1_chapters = _probe_chapters(day1)
             self.assertEqual(len(d1_chapters), 1)
             self.assertEqual(
-                d1_chapters[0]["tags"]["title"], "1994-12-25 — Christmas morning"
+                d1_chapters[0]["tags"]["title"], "10:00 - Christmas morning"
             )
 
             # Year has 2 date cards (4.0s) + 2 clips (3.0s) ~= 7.0s and 2 chapters.
@@ -169,8 +194,8 @@ class CompileLiveTests(unittest.TestCase):
             self.assertEqual(
                 [ch["tags"]["title"] for ch in yr_chapters],
                 [
-                    "1994-12-25 — Christmas morning",
-                    "1994-12-26 — Boxing Day walk",
+                    "1994-12-25 10:00 - Christmas morning",
+                    "1994-12-26 12:00 - Boxing Day walk",
                 ],
             )
             self.assertTrue((out / "compile.json").is_file())
@@ -216,7 +241,7 @@ class CompileLiveTests(unittest.TestCase):
                 cat, settings, tool_version="0.6.0"
             )
             self.assertTrue(all(u.ok for u in outcome.units), outcome.units)
-            month_mp4 = cat / "compilations/by_month/1995-07.mp4"
+            month_mp4 = cat / "compilations/by_month/1995/1995-07.mp4"
             self.assertTrue(month_mp4.is_file())
             info = cs_compile_media.probe_stream(month_mp4)
             self.assertGreater(info.duration, 0.9)
@@ -300,7 +325,7 @@ class CompileLiveTests(unittest.TestCase):
                 tool_version="0.6.0",
             )
             self.assertTrue(outcome.units[0].ok, outcome.units)
-            info = cs_compile_media.probe_stream(out / "by_day/1996-06-15.mp4")
+            info = cs_compile_media.probe_stream(out / "by_day/1996/1996-06-15.mp4")
             self.assertEqual((info.width, info.height, info.sar), (640, 480, "1:1"))
 
 

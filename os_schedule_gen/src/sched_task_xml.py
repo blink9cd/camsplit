@@ -53,7 +53,8 @@ _MIN_RESTART_COUNT = 1
 _MAX_RESTART_COUNT = 255
 #: Valid ISO 8601 duration for Task Scheduler ``<ExecutionTimeLimit>`` (at least one field).
 _ISO8601_DURATION = re.compile(
-    r"^P(?:(?=\d|T)(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+S)?)?)$"
+    r"^P(?:(?=\d|T)(?:\d+Y)?(?:\d+M)?(?:\d+D)?(?:T(?=\d)(?:\d+H)?(?:\d+M)?(?:\d+S)?)?)$",
+    re.ASCII,
 )
 #: Task Scheduler environment-variable reference pattern (``%NAME%``).
 _TASK_PERCENT_REF = re.compile(r"%[^%]+%")
@@ -63,7 +64,8 @@ _CMD_UNSAFE_CHARS = re.compile(r'["&|><^%]')
 
 def is_cmd_target(program: str) -> bool:
     """True when *program* resolves to ``cmd``/``cmd.exe``, ``%COMSPEC%``, or ``.bat``/``.cmd``."""
-    normalized = PureWindowsPath(program).name.split(":", 1)[0].rstrip(" .").lower()
+    cleaned = program.strip().strip('"').strip()
+    normalized = PureWindowsPath(cleaned).name.split(":", 1)[0].rstrip(" .").lower()
     return normalized in ("cmd", "cmd.exe", "%comspec%") or normalized.endswith(
         (".bat", ".cmd")
     )

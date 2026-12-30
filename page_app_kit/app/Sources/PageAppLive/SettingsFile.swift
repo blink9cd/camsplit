@@ -47,7 +47,7 @@ public enum SettingsFile {
   /// The regular file at `path`, read once and no further than one byte past the limit; a
   /// release build opens it without following a final link. Nil when it cannot be read.
   static func bytes(at path: String, isRelease: Bool) -> Data? {
-    let descriptor = open(path, O_RDONLY | (isRelease ? O_NOFOLLOW : 0))
+    let descriptor = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | (isRelease ? O_NOFOLLOW : 0))
     guard descriptor >= 0 else { return nil }
     let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
     var status = stat()

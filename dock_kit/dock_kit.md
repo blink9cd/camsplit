@@ -65,8 +65,16 @@ item, runs the tool's command on it, records the result and posts one notificati
   removes it through `signed_app`; `src/dk_app_scratch.py` gives the build a private
   folder under `TMPDIR` and removes an old build cache; `src/dk_roles.py` keeps the interpreter roles
   install records. See [dock_kit_app.md](dock_kit_app.md).
+- `src/dk_page_bridge.py` (with `src/dk_page_actions.py` and `src/dk_page_views.py`) is the
+  Windows `PageApp` backend CLI bridge (`python -I`, `O_BINARY` bounded request reads,
+  schema-1 JSON replies); see [src/dk_page_bridge.md](src/dk_page_bridge.md).
+- `src/dk_cover.py` parses PNG/JPEG/WebP header dimensions with the standard library and
+  loads bounded, non-symlink cover art and picture previews as base64 `data:` URLs (sidecar
+  files first, optional embedded audio art via `mutagen`).
 - `test_dock_kit.py` runs the grouped suites in `tests/`.
-- `app/` is the Dock app's Swift package; its `README.md` says what each part does.
+- `app/` is the macOS Dock app's Swift package; its `README.md` says what each part does.
+- `web/` is the Windows Dock app's generic manifest-driven Web UI (`web/index.html`,
+  `web/css/dock.css`, ES modules under `web/js/`, and `node --test` suites under `web/tests/`).
 
 ## Manifest
 
@@ -251,6 +259,14 @@ An append to a file whose last line has no newline writes one first, so the new 
 always starts its own line. `read_history` gives the items still
 cleared, in the order their lines stand, and `total`, the count of every record the file
 holds, both read from the whole file, past `--rows`.
+
+**Global-action records (`<state>/records/`).** A global action may print a single-line
+`dock-record: <json>` schema-1 record on stdout. When the action has no explicit
+`action.record`, the drainer validates that JSON and writes it atomically at mode `0600`
+to `<state>/records/<job_id>.json` (setting `record` to `"records/<job_id>.json"` and
+`record_base` to the resolved state directory). If appending to `history.jsonl` fails, the
+saved file is cleaned up; `forget` deletes `<state>/records/<job_id>.json` when its
+history row is removed.
 
 ## Notifications
 
@@ -448,7 +464,7 @@ file>)`; `samples/example_entry.py` is one. The options are named, never positio
 | `--file` | The local file chosen for an action declaring `pick_file`; required by `enqueue` and `enqueue-and-drain` when `--action` declares `pick_file`, and refused otherwise. |
 | `--job` | The job id `stop` and `remove` act on, given once; `forget` takes it once per run to remove. Required by those three, refused by the rest. |
 | `--rows` | How many history rows `status` shows (default 5). |
-| `--format` | `status`'s output: `text` (the default) or `json`, the status document below; refused beside any other mode. |
+| `--format` | `status` or `status-app` output: `text` (the default) or `json`, the status document below; refused beside any other mode. |
 | `--python` | `install-app` only: `<role>=<path>`, the interpreter for a role the manifest's commands name, once per role; `=<path>` names the one the app runs the entry with (default: this interpreter). |
 | `--signing-config` | `install-app` or `build-portable`: the signing setting naming the codesign identity (default `~/.config/swift_gate/signing.toml`, `~` being the home). |
 | `--out-dir` | `build-portable` only: destination directory for the signed `.app` bundle (and notarized `.app.zip` when `--notarize-profile` is set). |
@@ -466,11 +482,12 @@ file>)`; `samples/example_entry.py` is one. The options are named, never positio
 | `status` | The pending count, whether a drainer holds the lock, and the newest history rows, newest first; with `--format json`, the status document instead. |
 | `stop` | Stops the running job `--job` by its action's own `stop` rule (see "Stop" in [dock_kit_drainer.md](dock_kit_drainer.md)) and prints the result, `stopped` or `killed after <N> s`; a refusal goes to stderr as `refused: <reason>`. A job whose action the manifest no longer declares is refused, since its own stop rule is unknown and a default signal could cut a write short. |
 | `remove` | Takes the waiting job `--job` out of the queue and prints `removed <id>`; a job not waiting (claimed, finished, or never queued) is `<id>: not waiting (already started or gone)` on stderr. |
-| `forget` | Removes each finished run named by a `--job` from the history, under the history lock, and prints `forgot <N>`, the count removed; an id the history does not hold (the running job's among them) is ignored. What the Dock app's Clear Checked and its age-out run. A run's own record file in its item stays. When an item's newest run goes while an older one stays, it also writes the item's cleared line, so no older row offers the item's actions (see "Queue and history"). |
-| `install-quick-action` | Installs the Quick Action, baking in this interpreter, the entry file, resolved, and this shell's `PATH`, gives the bundle the app's icon when the manifest has an `app` section, then prints how to switch it on once and that Finder needs a relaunch to show the menu image. |
-| `uninstall-quick-action` | Removes the Quick Action, only if the kit made it. |
-| `install-app` | Builds, signs and installs the manifest's Dock app into `~/Applications`, then prints its path and a line on allowing its notifications ([dock_kit_app.md](dock_kit_app.md)). |
-| `uninstall-app` | Removes the Dock app, only if the kit made it, with `app.json` and `app-notifications.json`; the queue, the history, `roles.json`, `app-seen.json`, and `app-settings.json` stay. |
+| `forget` | Removes each finished run named by a `--job` from the history, under the history lock, and prints `forgot <N>`, the count removed; an id the history does not hold (the running job's among them) is ignored. What the Dock app's Clear Checked, per-row clear, and age-out run. A run's own record file in its item stays, while any saved global-action record in `<state>/records/<job_id>.json` is removed. When an item's newest run goes while an older one stays, it also writes the item's cleared line, so no older row offers the item's actions (see "Queue and history"). |
+| `install-quick-action` | On macOS, installs the Finder Quick Action, baking in this interpreter, the entry file, resolved, and this shell's `PATH`, gives the bundle the app's icon when the manifest has an `app` section, then prints how to switch it on once and that Finder needs a relaunch to show the menu image. |
+| `uninstall-quick-action` | Removes the Finder Quick Action on macOS, leaving unrelated user entries untouched. |
+| `install-app` | On macOS, builds, signs and installs the manifest's Dock app into `~/Applications`, then prints its path and a line on allowing its notifications ([dock_kit_app.md](dock_kit_app.md)). |
+| `uninstall-app` | Removes the Dock app on macOS, only if the kit made it, with `app.json` and `app-notifications.json`; the queue, the history, `roles.json`, `app-seen.json`, and `app-settings.json` stay. |
+| `status-app` | Checks whether the Dock app is installed and healthy on macOS; supports `--format text\|json` (exit `0` healthy, `1` missing or needs attention, `2` error or no `app` section). |
 | `build-portable` | Builds and signs a portable Homebrew Dock app into `--out-dir` with hardened runtime and zero build-machine paths in `dock-app.json` (`homebrew` block only), skipping `~/Applications` and linked-worktree checks, and optionally notarizes it when `--notarize-profile` is given. |
 
 Refused items are counted and reported per item, never silently dropped; the items the
@@ -523,8 +540,8 @@ know, so a later kit may add one.
 | `skipped_history_lines` | History lines that were not records, a torn last line included; a cleared line is not counted. |
 | `history_total` | Every record the history holds, past `--rows` too, so the app can tell whether `history` is all of it. |
 | `cleared_items` | Each item whose newest run `forget` removed while an older run of it stays, with no run of it since, in the order their cleared lines stand (see "Queue and history"): the app offers no action on its rows. |
-| `actions` | Each action, `run` first, in button order: `name`, `label`, `confirm` (or `null`), `offer_when`, `null` or the manifest's own object form, `{"field": ..., "above": ..., "reason": ...}` (`reason` `null` when the manifest gives none), `symbol` (the action's SF Symbol, or `null`), `tracks`, the action's own tracks guide in the top-level `tracks`'s shape, or `null` for an action read through the top-level one, `offered_on`, the actions on whose rows it is offered (`["run"]` when the manifest gives none, `[]` for global actions), `pictures`, `null` or a list of `{"label": ..., "files": [...], "action": ...}`, and `scope` (`"global"` when global, omitted for item actions). `media`, in the top-level one's shape, and `callouts`, a list in the manifest's shape with `above` filled in, are left out, not `null`, when the action declares none. `offer_when` also holds `because`, a list of `{"field": ..., "above": ..., "reason": ...}`, empty when the manifest gives none. |
-| `tracks` | The manifest's `tracks` section in its own shape, or `null`; `overrides`, `reasons` and `notes` are always present, empty (`[]`, `[]`, `{}`) when the manifest leaves them out, while `changes` and `run_notes` are themselves left out. |
+| `actions` | Each action, `run` first, in button order: `name`, `label`, `confirm` (or `null`), `offer_when`, `null` or the manifest's own object form, `{"field": ..., "above": ..., "reason": ...}` (`reason` `null` when the manifest gives none), `symbol` (the action's SF Symbol, or `null`), `tracks`, the action's own tracks guide in the top-level `tracks`'s shape, or `null` for an action read through the top-level one, `offered_on`, the actions on whose rows it is offered (`["run"]` when the manifest gives none, `[]` for global actions), `pictures`, `null` or a list of `{"label": ..., "files": [...], "action": ...}`, and `scope` (`"global"` when global, omitted for item actions). Optional fields left out when undeclared: `media` (in the top-level shape), `callouts` (with `above` filled in), `again_label` (on `run`), `pick_file` (`{"extensions": [...], "prompt": ..., "in_item": ...}`), `group`, `group_symbol`, `subgroup`, `offer_without_record` (`true` when set), and `requires_setting` (`false` when set on a global action). `offer_when` also holds `because`, a list of `{"field": ..., "above": ..., "reason": ...}`, empty when the manifest gives none. |
+| `tracks` | The manifest's `tracks` section in its own shape, or `null`; `overrides`, `reasons` and `notes` are always present, empty (`[]`, `[]`, `{}`) when the manifest leaves them out, while `changes`, `run_notes`, and `run_errors` are themselves left out. |
 | `media` | The manifest's `media` with both labels filled in; left out, not `null`, without one. |
 | `cover` | The manifest's `app.cover`, `{"files": [...], "embedded": ...}`, or `null` without one; each of `row_thumbnail`, `show_on_finished` and `show_squareness` is there, `true`, only when the manifest turns it on. |
 

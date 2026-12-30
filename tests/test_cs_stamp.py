@@ -131,6 +131,17 @@ class ShowsSecondsTests(unittest.TestCase):
         self.assertFalse(cs_stamp.shows_seconds("25.12.2020 6:30"))
 
 
+class HasMeridiemTests(unittest.TestCase):
+    def test_explicit_am_or_pm_returns_true(self) -> None:
+        self.assertTrue(cs_stamp.has_meridiem("JUN 14 1997\n7:37PM"))
+        self.assertTrue(cs_stamp.has_meridiem("JUN 14 1997\n7:37:05AM"))
+
+    def test_bare_or_missing_clock_returns_false(self) -> None:
+        for text in ("JUN 14 1997\n7:37", "JUN 14 1997", "noise", ""):
+            with self.subTest(text=text):
+                self.assertFalse(cs_stamp.has_meridiem(text))
+
+
 class FuzzTests(unittest.TestCase):
     @given(st.text(max_size=80))
     def test_fuzz_shows_seconds(self, text: str) -> None:

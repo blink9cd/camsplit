@@ -173,19 +173,33 @@ export function createCompileController(ctx) {
 
   /** @returns {Promise<Record<string, any> | null>} */
   async function pollUntilDone() {
+    let failures = 0;
+    const maxFailures = 3;
     while (!pollingStopped) {
+      const waitMs = pollMs * 2 ** failures;
       await new Promise((resolve) => {
         pollWake = () => {
           pollTimer = null;
           pollWake = null;
           resolve(undefined);
         };
-        pollTimer = setTimeout(pollWake, pollMs);
+        pollTimer = setTimeout(pollWake, waitMs);
       });
       if (pollingStopped) {
         return null;
       }
-      const st = await bridge.call("compile-status", {});
+      /** @type {any} */
+      let st;
+      try {
+        st = await bridge.call("compile-status", {});
+        failures = 0;
+      } catch (err) {
+        failures += 1;
+        if (failures >= maxFailures) {
+          throw err;
+        }
+        continue;
+      }
       if (pollingStopped) {
         return null;
       }
@@ -273,6 +287,7 @@ export function createCompileController(ctx) {
       try {
         await bridge.call("cancel-compile", {});
       } catch (err) {
+        compileCancelBtn.disabled = false;
         showBanner(`Cancel compile failed: ${/** @type {Error} */ (err).message}`, true);
       }
     });

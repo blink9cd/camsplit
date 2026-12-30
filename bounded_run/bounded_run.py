@@ -391,6 +391,7 @@ def stream_bounded(
     env: Mapping[str, str] | None = None,
     kill_tree_fn: KillTreeFn = kill_tree,
     hide_window: bool = False,
+    new_process_group: bool = False,
     memory_limit: int | None = None,
     tree_observer: TreeObserver | None = None,
 ) -> BoundedStream:
@@ -399,12 +400,19 @@ def stream_bounded(
     The caller reads the output as it comes, for a child whose output is too large to hold,
     while the tree stays under *timeout* (on ``time.monotonic()``) and *memory_limit*, killed by
     *kill_tree_fn*, as in :func:`run_bounded`; leaving the ``with`` early or by raising kills
-    it (``src/boundedrun_stream.py``). Every refusal is raised here, before anything is
-    spawned, and nothing starts until the stream is entered.
+    it (``src/boundedrun_stream.py``). *hide_window* and *new_process_group* add Windows
+    ``CREATE_NO_WINDOW`` and ``CREATE_NEW_PROCESS_GROUP`` creation flags respectively (the
+    latter isolating ``CTRL_BREAK_EVENT`` to the child's group) and are ignored off Windows.
+    Every refusal is raised here, before anything is spawned, and nothing starts until the
+    stream is entered.
     """
     refuse_bad_call(argv, timeout, None, None)
     memory = boundedrun_memory.memory_bound(memory_limit, sys.platform, tree_observer)
-    flags = spawn_creationflags(platform=sys.platform, hide_window=hide_window)
+    flags = spawn_creationflags(
+        platform=sys.platform,
+        hide_window=hide_window,
+        new_process_group=new_process_group,
+    )
     contain: Callable[[subprocess.Popen[bytes]], None] = (
         _start_contained
         if memory is None

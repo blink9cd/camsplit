@@ -119,12 +119,27 @@ class CompileJobManager:
         self._status = "idle"
         self._proc: subprocess.Popen[str] | None = None
         self._canceled = False
+        self._closing = False
         self._reply: dict[str, object] | None = None
         self._thread: threading.Thread | None = None
 
     def start(self, body: Mapping[str, object]) -> dict[str, object]:
-        """Launch a background compile job unless one is already running."""
+        """Launch a background compile job unless one is already running or closing."""
         with self._lock:
+            if self._closing:
+                return {
+                    "schema": 1,
+                    "exit": 1,
+                    "report": "session is closing\n",
+                    "warnings": [],
+                    "result": {
+                        "ok": False,
+                        "async": True,
+                        "running": False,
+                        "status": "closing",
+                        "job_id": self._job_id,
+                    },
+                }
             if self._status == "running":
                 return {
                     "schema": 1,
@@ -199,9 +214,12 @@ class CompileJobManager:
         *,
         escalate: bool = False,
         grace_seconds: float = CANCEL_GRACE_SECONDS,
+        closing: bool = False,
     ) -> dict[str, object]:
         """Send SIGINT to the running compile subprocess group, escalating if requested."""
         with self._lock:
+            if closing:
+                self._closing = True
             if self._status != "running":
                 return {
                     "schema": 1,
@@ -212,14 +230,14 @@ class CompileJobManager:
                 }
             self._canceled = True
             proc = self._proc
-            if proc is not None and proc.poll() is None:
+            if proc is not None:
                 _signal_group(proc)
         if escalate and proc is not None:
             try:
                 proc.wait(timeout=grace_seconds)
             except subprocess.TimeoutExpired:
                 with self._lock:
-                    if self._proc is proc and proc.poll() is None:
+                    if self._proc is proc and proc.returncode is None:
                         self._terminate_tree(proc)
         return {
             "schema": 1,
@@ -238,6 +256,23 @@ class CompileJobManager:
 
     def _run_worker(self, job_id: int, body: dict[str, object]) -> None:
         """Write request JSON to a temp file, run cs_app, and store the outcome."""
+        try:
+            self._run_worker_body(job_id, body)
+        except Exception as exc:  # noqa: BLE001 - guarantee terminal job status on any crash
+            self._finish(
+                job_id,
+                "failed",
+                {
+                    "schema": 1,
+                    "exit": 1,
+                    "report": f"compile-library worker failed: {exc}\n",
+                    "warnings": [],
+                    "result": {"ok": False, "error": str(exc)},
+                },
+            )
+
+    def _run_worker_body(self, job_id: int, body: dict[str, object]) -> None:
+        """Inner worker body: spawn `cs_app --action compile-library` and parse reply."""
         with tempfile.TemporaryDirectory(prefix="camsplit-compile-") as tmp:
             req_path = Path(tmp) / "request.json"
             req_path.write_text(
@@ -269,14 +304,24 @@ class CompileJobManager:
                 return
             with self._lock:
                 self._proc = proc
-                if self._canceled and proc.poll() is None:
+                if self._canceled or self._closing:
                     _signal_group(proc)
+                    if self._closing:
+                        self._terminate_tree(proc)
             try:
                 stdout, stderr = proc.communicate(timeout=COMPILE_TIMEOUT_SECONDS)
             except subprocess.TimeoutExpired:
                 _signal_group(proc)
                 self._terminate_tree(proc)
-                proc.communicate()
+                try:
+                    proc.communicate(timeout=CANCEL_GRACE_SECONDS)
+                except subprocess.TimeoutExpired:
+                    if proc.stdout is not None:
+                        with contextlib.suppress(OSError):
+                            proc.stdout.close()
+                    if proc.stderr is not None:
+                        with contextlib.suppress(OSError):
+                            proc.stderr.close()
                 self._finish(
                     job_id,
                     "failed",

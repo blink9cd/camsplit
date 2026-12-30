@@ -236,7 +236,7 @@ def _report_path(stdout: str, scratch: Path) -> Path | None:
         if candidate.is_absolute() and candidate.suffix == ".json":
             try:
                 resolved = candidate.resolve(strict=True)
-            except (OSError, RuntimeError):
+            except (OSError, RuntimeError, ValueError):
                 return None
             return resolved if resolved.is_relative_to(scratch.resolve()) else None
     return None
@@ -353,7 +353,7 @@ def _bin_path(ctx: StageContext) -> Path | None:
         return None
     try:
         resolved = Path(lines[-1].strip()).resolve(strict=True)
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return None
     return resolved if resolved.is_relative_to(ctx.scratch.resolve()) else None
 

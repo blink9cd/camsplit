@@ -155,17 +155,20 @@ finished in between, since they ended after `since` and were never opened in the
 
 ## The pane's buttons
 
-The pane under a selected run holds one fixed row of buttons, the same for every run and in
-one order: Show in Finder, the run-again button when `run` gives an `again_label`, each
-action other than `run` in the manifest's order (grouped into a dropdown menu when `group`
-is set, with optional `subgroup` section headers inside the menu), Stop, and Remove. An
-action declaring `offered_on: "*"` is offered on every finished `item` row. An action a
-picture names is not in the row: its button sits under
+The pane under a selected run holds one fixed row of buttons, in one order: Show in
+Finder, the run-again button when `run` gives an `again_label`, and each action other than
+`run` in the manifest's order (grouped into a dropdown menu when `group` is set, with
+optional `subgroup` section headers inside the menu). In `RunPane` (`RunDetail.buttonEntries`),
+Stop appears only while the selected job is running and Remove appears only while it is
+waiting, while `RunDetail.buttons` keeps the flat fixed-slot list with Stop and Remove
+grayed when inapplicable. An action declaring `offered_on: "*"` is offered on every
+finished `item` row. An action a picture names is not in the row: its button sits under
 its picture instead (see Pictures, below). Each shows its SF Symbol and its label: `folder`,
-the action's own `symbol` (`circle` without one), `stop.fill`, and `xmark`. A button that
-does not apply to the run is grayed rather than hidden, so the row never shifts as the
-selection changes, and hovering it says why. Each button keeps its full label: when the pane
-is too narrow for the whole row, it wraps to a second line rather than cutting a label off.
+the action's own `symbol` (`circle` without one), `stop.fill`, and `xmark`. Item action
+buttons that do not apply to the run are grayed rather than hidden, so the row does not
+shift as the selection changes, and hovering them says why. Each button keeps its full
+label: when the pane is too narrow for the whole row, it wraps to a second line rather than
+cutting a label off.
 The reason shows about a third of a second after the pointer stops, not macOS's
 usual second.
 
@@ -266,11 +269,19 @@ pane on and leave it unchecked, so it is not checked yet either.
 A `Clear Checked` button at the Done heading removes every checked run, each item's newest
 run included, after one confirmation: `Clear N checked runs?`, and, when an item's newest
 run is among them and offers actions, which items lose which actions until they are
-dropped again. Checked runs older than a set number of days are removed by themselves,
-newest runs included, without asking: after the first status read, once a day while the
-app runs, and whenever the setting changes. That age-out runs in the background, so a
-quiet success leaves the status line as it was; only its failure is reported there. A
-marked run stays until it is checked.
+dropped again. Individual finished rows can also be cleared one at a time via per-row
+clear, which invokes `forget` for that single `job_id` (asking confirmation if it is the
+item's newest run with offered actions). Checked runs older than a set number of days are
+removed by themselves, newest runs included, without asking: after the first status read,
+once a day while the app runs, and whenever the setting changes. That age-out runs in the
+background, so a quiet success leaves the status line as it was; only its failure is
+reported there. A marked run stays until it is checked.
+
+**Session history (`SessionHistory`).** At launch, finished rows that already existed in
+`history.jsonl` are hidden behind a footer toggle (`Show earlier history`) so the Done
+list starts clean for the current session; running jobs, waiting jobs, and runs finished
+during the session always appear, and toggling the footer reveals or hides the pre-launch
+rows without deleting anything from disk.
 
 An item's actions (Undo, Sync timing) act on its newest saved run, not on the row, so once
 its newest run is removed, its older rows offer nothing until it is dropped again.

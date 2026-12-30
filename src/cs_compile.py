@@ -19,12 +19,15 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Final, Literal
 
+import cs_area
 import cs_compile_cards
 import cs_compile_load
 import cs_compile_media
+import cs_compile_poster
 import cs_cut
 import cs_names
 import cs_proc
+import cs_publish
 from cs_compile_cards import ChapterSpec
 from cs_compile_load import (
     DEFAULT_GROUP_SPEC,
@@ -42,6 +45,7 @@ from cs_compile_load import (
     validate_year,
 )
 from cs_compile_media import PipeRunner, StreamInfo, StreamProber, TargetProfile
+from cs_compile_poster import SegmentCache
 from cs_errors import CamsplitError, ProcessError, UsageError
 
 type OverlayMode = Literal["date-card", "corner-date", "none"]
@@ -130,30 +134,16 @@ class CompileOutcome:
 type Report = Callable[[CompileUnitResult], None]
 
 
-def _fsync_file(path: Path) -> None:
-    """Flush `path`'s data to disk before atomic rename."""
-    # Opened for writing: fsync on a read-only descriptor fails on some platforms.
-    with path.open("r+b") as handle:
-        os.fsync(handle.fileno())
-
-
 def _write_json_atomic(target: Path, doc: dict[str, object]) -> None:
-    """Write `doc` as formatted UTF-8 JSON via unique `mkstemp` + `fsync` + `os.replace`."""
+    """Publish `doc` as formatted UTF-8 JSON without overwriting an existing file."""
     cs_compile_load.refuse_symlink(target.parent)
     cs_compile_load.refuse_symlink(target)
     target.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_str = tempfile.mkstemp(
-        prefix=f".{target.name}.", suffix=".tmp", dir=target.parent
-    )
-    tmp = Path(tmp_str)
+    payload = (json.dumps(doc, indent=2) + "\n").encode("utf-8")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(doc, indent=2) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
+        cs_publish.publish_bytes(target, payload)
+    except FileExistsError as exc:
+        raise UsageError(f"{target} already exists; refusing to overwrite") from exc
 
 
 @contextlib.contextmanager
@@ -173,9 +163,12 @@ def _sigterm_as_interrupt() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
-def _chapter_title(clip: CompileClip) -> str:
-    """Format one clip's chapter title."""
-    return f"{clip.day} — {clip.summary}"
+def _chapter_title(clip: CompileClip, *, kind: GroupKind) -> str:
+    """Format one clip's chapter title, omitting redundant day inside `by_day/`."""
+    if kind == "day":
+        return f"{clip.time} - {clip.summary}" if clip.time else clip.summary
+    stamp = f"{clip.day} {clip.time}" if clip.time else clip.day
+    return f"{stamp} - {clip.summary}"
 
 
 def _verify_output(
@@ -193,67 +186,83 @@ def _verify_output(
 def _prepare_normalized_segments(
     clips: Sequence[CompileClip],
     infos: Sequence[StreamInfo],
+    kind: GroupKind,
     settings: CompileSettings,
-    work: Path,
+    cache: SegmentCache,
     *,
     ffmpeg: str,
     runner: cs_proc.Runner,
     pipe_runner: PipeRunner,
     prober: StreamProber,
 ) -> tuple[list[Path], list[tuple[str, float]]]:
-    """Normalize every clip (and any date cards) into `work`, returning paths and durations."""
-    profile: TargetProfile = cs_compile_media.target_profile_from(infos[0])
+    """Normalize every clip (and date cards) using `cache`, returning paths and durations."""
+    profile: TargetProfile = cs_compile_media.target_profile_from(infos)
     segments: list[Path] = []
     chapter_entries: list[tuple[str, float]] = []
     last_day: str | None = None
-    seg_idx = 0
 
     for clip, info in zip(clips, infos, strict=True):
         card_dur = 0.0
         if settings.overlay == "date-card" and clip.day != last_day:
-            card_path = work / f"seg_{seg_idx:04d}_card.mp4"
-            seg_idx += 1
-            pipe_runner(
-                cs_compile_media.card_encode_argv(
-                    ffmpeg,
-                    profile,
-                    card_path,
-                    crf=settings.crf,
-                    preset=settings.preset,
-                    audio_bitrate=settings.audio_bitrate,
-                ),
-                cs_compile_media.card_frame_payload(clip.day, profile),
-                cs_compile_media.encode_timeout(cs_compile_cards.CARD_DURATION_S),
-            )
-            card_dur = prober(card_path).duration
+            card_key: tuple[object, ...] = (
+                "card", clip.day, profile, settings.crf, settings.preset, settings.audio_bitrate,
+            )  # fmt: skip
+            cached_card = cache.get(card_key)
+            if cached_card is None:
+                card_path = cache.next_path("card.mp4")
+                pipe_runner(
+                    cs_compile_media.card_encode_argv(
+                        ffmpeg,
+                        profile,
+                        card_path,
+                        crf=settings.crf,
+                        preset=settings.preset,
+                        audio_bitrate=settings.audio_bitrate,
+                    ),
+                    cs_compile_media.card_frame_payload(clip.day, profile),
+                    cs_compile_media.encode_timeout(cs_compile_cards.CARD_DURATION_S),
+                )
+                cached_card = (card_path, prober(card_path).duration)
+                cache.put(card_key, cached_card)
+            card_path, card_dur = cached_card
             segments.append(card_path)
         last_day = clip.day
 
-        norm_path = work / f"seg_{seg_idx:04d}_clip.mp4"
-        seg_idx += 1
         use_corner = settings.overlay == "corner-date"
-        argv = cs_compile_media.normalize_clip_argv(
-            ffmpeg,
-            clip.path,
-            profile,
-            norm_path,
-            has_audio=info.has_audio,
-            corner_overlay=use_corner,
-            crf=settings.crf,
-            preset=settings.preset,
-            audio_bitrate=settings.audio_bitrate,
-        )
-        timeout = cs_compile_media.encode_timeout(info.duration)
-        if use_corner:
-            overlay_bytes = cs_compile_cards.render_corner_date_rgba(
-                clip.day, profile.width, profile.height
-            ).tobytes()
-            pipe_runner(argv, overlay_bytes, timeout)
-        else:
-            runner(argv, timeout)
-        clip_dur = prober(norm_path).duration
+        overlay_spec = (settings.overlay, clip.day if use_corner else "")
+        clip_key: tuple[object, ...] = (
+            "clip", clip.path, profile, overlay_spec, clip.audio_cleaned,
+            settings.crf, settings.preset, settings.audio_bitrate,
+        )  # fmt: skip
+        cached_clip = cache.get(clip_key)
+        if cached_clip is None:
+            norm_path = cache.next_path("clip.mp4")
+            argv = cs_compile_media.normalize_clip_argv(
+                ffmpeg,
+                clip.path,
+                profile,
+                norm_path,
+                has_audio=info.has_audio,
+                corner_overlay=use_corner,
+                crf=settings.crf,
+                preset=settings.preset,
+                audio_bitrate=settings.audio_bitrate,
+                duration=info.duration,
+                audio_cleaned=clip.audio_cleaned,
+            )
+            timeout = cs_compile_media.encode_timeout(info.duration)
+            if use_corner:
+                overlay_bytes = cs_compile_cards.render_corner_date_rgba(
+                    clip.day, profile.width, profile.height
+                ).tobytes()
+                pipe_runner(argv, overlay_bytes, timeout)
+            else:
+                runner(argv, timeout)
+            cached_clip = (norm_path, prober(norm_path).duration)
+            cache.put(clip_key, cached_clip)
+        norm_path, clip_dur = cached_clip
         segments.append(norm_path)
-        chapter_entries.append((_chapter_title(clip), card_dur + clip_dur))
+        chapter_entries.append((_chapter_title(clip, kind=kind), card_dur + clip_dur))
 
     return segments, chapter_entries
 
@@ -262,15 +271,20 @@ def _compile_unit(
     unit: CompileUnit,
     out_root: Path,
     settings: CompileSettings,
+    cache: SegmentCache,
     *,
     ffmpeg: str,
     runner: cs_proc.Runner,
     pipe_runner: PipeRunner,
     prober: StreamProber,
+    probed: dict[Path, StreamInfo] | None = None,
 ) -> CompileUnitResult:
     """Execute one compilation unit, staging temps on the output volume."""
     cs_compile_load.check_output_tree(out_root, unit.output)
-    infos = [prober(clip.path) for clip in unit.clips]
+    infos = [
+        probed[c.path] if probed and c.path in probed else prober(c.path)
+        for c in unit.clips
+    ]
     compatible = cs_compile_media.streams_compatible(infos)
     if settings.normalize == "copy":
         if not compatible:
@@ -298,7 +312,7 @@ def _compile_unit(
             if use_copy:
                 segments = [clip.path for clip in unit.clips]
                 chapter_entries = [
-                    (_chapter_title(clip), info.duration)
+                    (_chapter_title(clip, kind=unit.kind), info.duration)
                     for clip, info in zip(unit.clips, infos, strict=True)
                 ]
                 expect_audio = infos[0].has_audio
@@ -306,8 +320,9 @@ def _compile_unit(
                 segments, chapter_entries = _prepare_normalized_segments(
                     unit.clips,
                     infos,
+                    unit.kind,
                     settings,
-                    work,
+                    cache,
                     ffmpeg=ffmpeg,
                     runner=runner,
                     pipe_runner=pipe_runner,
@@ -320,23 +335,41 @@ def _compile_unit(
                 if settings.chapters
                 else ()
             )
+            poster = cs_compile_poster.extract_poster_frame(
+                ffmpeg, unit.clips[0].path, infos[0].duration, work, runner=runner
+            )
             total_s = sum(d for _, d in chapter_entries)
-            concat_target = work / "concat.mp4" if chapters else part
+            needs_mux = bool(chapters) or poster is not None
+            concat_target = work / "concat.mp4" if needs_mux else part
             pipe_runner(
                 cs_compile_media.concat_copy_argv(ffmpeg, concat_target),
                 cs_compile_media.concat_list_bytes(segments),
                 cs_compile_media.encode_timeout(total_s),
             )
-            if chapters:
-                meta_bytes = cs_compile_cards.ffmetadata_text(chapters).encode("utf-8")
-                pipe_runner(
-                    cs_compile_media.mux_chapters_argv(ffmpeg, concat_target, part),
-                    meta_bytes,
-                    cs_compile_media.encode_timeout(total_s),
+            if needs_mux:
+                mux_argv = cs_compile_media.mux_chapters_argv(
+                    ffmpeg,
+                    concat_target,
+                    part,
+                    poster=poster,
+                    with_chapters=bool(chapters),
                 )
+                if chapters:
+                    meta_bytes = cs_compile_cards.ffmetadata_text(chapters).encode(
+                        "utf-8"
+                    )
+                    pipe_runner(
+                        mux_argv, meta_bytes, cs_compile_media.encode_timeout(total_s)
+                    )
+                else:
+                    runner(mux_argv, cs_compile_media.encode_timeout(total_s))
         final_info = _verify_output(part, expect_audio=expect_audio, prober=prober)
-        _fsync_file(part)
-        os.replace(part, unit.output)
+        try:
+            cs_publish.publish_file(part, unit.output)
+        except FileExistsError as exc:
+            raise UsageError(
+                f"{unit.output} already exists; refusing to overwrite"
+            ) from exc
     except BaseException:
         part.unlink(missing_ok=True)
         raise
@@ -352,60 +385,6 @@ def _compile_unit(
         clips=tuple(c.relpath for c in unit.clips),
         chapters=chapters,
     )
-
-
-def _record_doc(
-    tool_version: str,
-    categorized_dir: Path,
-    settings: CompileSettings,
-    units: Sequence[CompileUnitResult],
-    skipped: Sequence[SkippedClip],
-) -> dict[str, object]:
-    """Build the JSON-serializable `compile.json` record."""
-    passed = sum(u.ok for u in units)
-    skipped_undated = sum(1 for s in skipped if s.reason == "undated")
-    return {
-        "schema": SCHEMA_VERSION,
-        "tool_version": tool_version,
-        "categorized_dir": str(categorized_dir),
-        "settings": {
-            "groups": list(settings.groups),
-            "years": list(settings.years),
-            "months": list(settings.months),
-            "days": list(settings.days),
-            "overlay": settings.overlay,
-            "chapters": settings.chapters,
-            "normalize": settings.normalize,
-            "crf": settings.crf,
-            "preset": settings.preset,
-            "audio_bitrate": settings.audio_bitrate,
-        },
-        "skipped_undated": skipped_undated,
-        "skipped": [{"label": s.label, "reason": s.reason} for s in skipped],
-        "units": [
-            {
-                "kind": u.kind,
-                "key": u.key,
-                "output": str(u.output),
-                "ok": u.ok,
-                "reason": u.reason,
-                "mode_used": u.mode_used,
-                "duration_s": u.duration_s,
-                "clips": list(u.clips),
-                "chapters": [
-                    {
-                        "start_ms": ch.start_ms,
-                        "end_ms": ch.end_ms,
-                        "title": ch.title,
-                    }
-                    for ch in u.chapters
-                ],
-            }
-            for u in units
-        ],
-        "passed": passed,
-        "failed": len(units) - passed,
-    }
 
 
 def _ignore(_result: CompileUnitResult) -> None:
@@ -441,8 +420,17 @@ def compile_categorized(
         if out_dir is None
         else Path(os.path.abspath(out_dir))
     )
-    cs_compile_load.refuse_symlink(resolved_out)
+    cs_area.check_output_allowed(
+        resolved_out, () if out_dir is None else [categorized_dir]
+    )
+    cs_compile_load.refuse_symlink_parents(resolved_out)
     units = cs_compile_load.build_units(selected, settings.groups, resolved_out)
+    if not units:
+        raise UsageError("no dated clips matched the requested filters")
+    record_path = resolved_out / RECORD_NAME
+    for target in (record_path, *(u.output for u in units)):
+        if os.path.lexists(target):
+            raise UsageError(f"{target} already exists; refusing to overwrite")
     ffmpeg = (
         cs_proc.require_tool("ffmpeg")
         if runner is cs_compile_media.run_ffmpeg
@@ -450,19 +438,31 @@ def compile_categorized(
         else "ffmpeg"
     )
 
+    probed_copy: dict[Path, StreamInfo] | None = None
+    if settings.normalize == "copy":
+        probed_copy = {clip.path: prober(clip.path) for clip in selected}
+        for unit in units:
+            if not cs_compile_media.streams_compatible([probed_copy[c.path] for c in unit.clips]):  # fmt: skip
+                raise UsageError(f"{unit.kind} {unit.key}: incompatible streams for --normalize copy")  # fmt: skip
+
     results: list[CompileUnitResult] = []
-    with _sigterm_as_interrupt():
+    resolved_out.mkdir(parents=True, exist_ok=True)
+    with (
+        _sigterm_as_interrupt(),
+        tempfile.TemporaryDirectory(
+            prefix=".camsplit-compile-cache-", dir=resolved_out
+        ) as cache_str,
+    ):
+        cache = SegmentCache(Path(cache_str))
         for unit in units:
             try:
                 res = _compile_unit(
-                    unit,
-                    resolved_out,
-                    settings,
-                    ffmpeg=ffmpeg,
-                    runner=runner,
-                    pipe_runner=pipe_runner,
-                    prober=prober,
-                )
+                    unit, resolved_out, settings, cache,
+                    ffmpeg=ffmpeg, runner=runner, pipe_runner=pipe_runner,
+                    prober=prober, probed=probed_copy,
+                )  # fmt: skip
+            except UsageError:
+                raise
             except (CamsplitError, OSError) as exc:
                 res = CompileUnitResult(
                     kind=unit.kind,
@@ -478,12 +478,17 @@ def compile_categorized(
             results.append(res)
             report(res)
 
-    record_path = resolved_out / RECORD_NAME
     cs_compile_load.check_output_tree(resolved_out, record_path)
     _write_json_atomic(
         record_path,
-        _record_doc(
-            tool_version, categorized_dir.resolve(), settings, results, skipped
+        cs_compile_poster.build_record_doc(
+            SCHEMA_VERSION,
+            tool_version,
+            categorized_dir.resolve(),
+            resolved_out,
+            settings,
+            results,
+            skipped,
         ),
     )
     return CompileOutcome(

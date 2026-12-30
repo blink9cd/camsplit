@@ -42,6 +42,24 @@ STRIPE_NOISE_MIN = 15.0
 STRIPE_CHROMA_MAX = 12.0
 """Maximum chroma deviation from neutral for bright vertical-stripe loss-of-sync frames."""
 
+STRIPE_V_NOISE_MAX = 3.0
+"""Maximum vertical neighbor noise for neutral-chroma vertical sync-stripe frames."""
+
+TRACKING_V_NOISE_STRONG = 28.0
+"""Vertical neighbor noise above which a frame is VHS tracking/snow static."""
+
+TRACKING_V_NOISE_MIN = 20.0
+"""Minimum vertical neighbor noise for horizontal-streak tracking static."""
+
+TRACKING_RATIO_MIN = 1.8
+"""Minimum vertical-to-horizontal noise ratio for horizontal-streak static."""
+
+TRACKING_ROW_JUMP_MIN = 6.0
+"""Minimum mean adjacent row-luma jump for horizontal-streak static."""
+
+TRACKING_H_NOISE_MIN = 8.0
+"""Minimum horizontal noise for tracking static, excluding clean horizontal stripes."""
+
 
 @dataclass(frozen=True)
 class JunkConfig:
@@ -114,12 +132,35 @@ def is_weak_snow(
 def is_bright_stripes(
     feature: FrameFeatures, audio: AudioSample | None, cfg: JunkConfig
 ) -> bool:
-    """A bright, achromatic, high-horizontal-noise digitizer loss-of-sync stripe frame."""
+    """A neutral-chroma vertical-stripe digitizer loss-of-sync frame.
+
+    When `v_noise` is populated (> 0) and very low (`<= STRIPE_V_NOISE_MAX`), vertical
+    stripes are caught at any luma; otherwise falls back to `y_mean > STRIPE_Y_MIN`.
+    """
+    if feature.noise < STRIPE_NOISE_MIN:
+        return False
+    if (
+        abs(feature.u_mean - NEUTRAL_CHROMA) > STRIPE_CHROMA_MAX
+        or abs(feature.v_mean - NEUTRAL_CHROMA) > STRIPE_CHROMA_MAX
+    ):
+        return False
+    if 0.0 < feature.v_noise <= STRIPE_V_NOISE_MAX:
+        return True
+    return feature.y_mean > STRIPE_Y_MIN
+
+
+def is_tracking_static(
+    feature: FrameFeatures, audio: AudioSample | None, cfg: JunkConfig
+) -> bool:
+    """VHS horizontal-streak / tracking static with strong vertical noise."""
+    if feature.noise < TRACKING_H_NOISE_MIN:
+        return False
+    if feature.v_noise >= TRACKING_V_NOISE_STRONG:
+        return True
     return (
-        feature.y_mean > STRIPE_Y_MIN
-        and feature.noise >= STRIPE_NOISE_MIN
-        and abs(feature.u_mean - NEUTRAL_CHROMA) <= STRIPE_CHROMA_MAX
-        and abs(feature.v_mean - NEUTRAL_CHROMA) <= STRIPE_CHROMA_MAX
+        feature.v_noise >= TRACKING_V_NOISE_MIN
+        and feature.v_noise >= TRACKING_RATIO_MIN * feature.noise
+        and feature.row_jump >= TRACKING_ROW_JUMP_MIN
     )
 
 
@@ -145,6 +186,7 @@ RULES: tuple[tuple[Rule, JunkKind], ...] = (
     (is_strong_snow, "snow"),
     (is_weak_snow, "snow"),
     (is_bright_stripes, "snow"),
+    (is_tracking_static, "snow"),
     (is_unstable, "unstable"),
 )
 """The rules in priority order; a sample no rule matches is content."""

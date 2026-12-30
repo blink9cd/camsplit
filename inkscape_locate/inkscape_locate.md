@@ -1,7 +1,7 @@
 # `inkscape_locate`: find the Inkscape command
 
 Shared library owning the one lookup that resolves the Inkscape command. It has no CLI.
-signed_app's `app_icon` ([`signed_app.md`](../signed_app/signed_app.md)) and `icons/`
+signed_app's `app_icon` ([`signed_app.md`](../signed_app/signed_app.md)) and `dock/icon/`
 import it to render SVG icons.
 
 ## Why it exists

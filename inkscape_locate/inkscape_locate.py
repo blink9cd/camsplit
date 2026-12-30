@@ -35,6 +35,27 @@ _INKSCAPE_INSTALL_SUBDIR = ("Inkscape", "bin")
 _MACOS_INKSCAPE_APP = Path("/Applications/Inkscape.app/Contents/MacOS/inkscape")
 
 
+def _safe_path_env() -> str:
+    """Return ``PATH`` filtered to absolute entries so empty/relative ones cannot match CWD."""
+    raw = os.environ.get("PATH", "")
+    return os.pathsep.join(
+        entry for entry in raw.split(os.pathsep) if entry and os.path.isabs(entry)
+    )
+
+
+def _which_on_safe_path(name: str) -> str | None:
+    """Look up *name* on absolute ``PATH`` entries, rejecting implicit Windows CWD hits."""
+    safe_path = _safe_path_env()
+    if not safe_path:
+        return None
+    found = shutil.which(name, path=safe_path)
+    if found is None:
+        return None
+    if sys.platform == "win32" and os.path.dirname(found) in ("", os.curdir):
+        return None
+    return found
+
+
 def discover_inkscape(override: str | None) -> str:
     """Resolve the Inkscape command: override > $INKSCAPE > PATH > macOS .app > %ProgramFiles%.
 
@@ -52,7 +73,7 @@ def discover_inkscape(override: str | None) -> str:
     env_value = os.environ.get(_INKSCAPE_ENV, "").strip()
     if env_value:
         return env_value
-    on_path = shutil.which(_INKSCAPE_BIN)
+    on_path = _which_on_safe_path(_INKSCAPE_BIN)
     if on_path:
         return on_path
     if _MACOS_INKSCAPE_APP.is_file() and os.access(_MACOS_INKSCAPE_APP, os.X_OK):

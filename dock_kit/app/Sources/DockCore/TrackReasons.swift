@@ -52,11 +52,17 @@ public enum TrackReasons {
   }
 
   /// *template* with each `{name}` filled from that key of *object*: a string as itself, a
-  /// number or flag as text, and anything else, a missing key included, `unavailable`. Text
-  /// in braces that is not a plain lowercase name stays as written.
+  /// number or flag as text, and anything else, a missing key included, `unavailable`. Doubled
+  /// literal braces `{{` and `}}` unescape to `{` and `}` in a single pass. Text in braces
+  /// that is not a plain lowercase name stays as written.
   static func fill(_ template: String, from object: JSONValue) -> String {
-    template.replacing(#/\{([a-z_][a-z0-9_]*)\}/#) { match in
-      shown(object.value(at: String(match.output.1)))
+    template.replacing(#/\{\{|\}\}|\{([a-z_][a-z0-9_]*)\}/#) { match in
+      if match.output.0 == "{{" { return "{" }
+      if match.output.0 == "}}" { return "}" }
+      guard let name = match.output.1 else {  // coverage: ignore: 3rd alt binds group 1
+        return String(match.output.0)
+      }
+      return shown(object.value(at: String(name)))
     }
   }
 

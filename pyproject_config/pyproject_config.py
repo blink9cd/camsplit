@@ -74,10 +74,12 @@ Entry point assumptions
 -----------------------
 Both filesystem touches are **injected** (``is_file`` / ``read_text``), so a
 consumer's tests can drive every branch (including the unreadable-file one)
-without a real tree, and this module performs no I/O of its own beyond
-``Path.resolve``. It imports ``tomllib``, so it requires Python 3.11 or newer, a
-floor every consumer inherits. It has no other dependency, holds no state, and
-cannot fail at import time.
+without a real tree; filesystem checks (``os.walk``, ``os.stat``,
+``nested_checkout``, ``venv_prune``, and ``Path.resolve``) run through default
+seams unless injected seams override them. It imports ``tomllib``, so it
+requires Python 3.11 or newer, a floor every consumer inherits, and imports
+sibling helpers ``nested_checkout`` and ``venv_prune`` via runtime ``sys.path``
+bootstraps. It has no third-party dependencies and holds no mutable state.
 """
 
 from __future__ import annotations
@@ -149,6 +151,10 @@ class ConfigError(Exception):
     *absent* config, which is a legitimate empty result: the distinction between "no
     config" and "config I cannot interpret" is the whole point of the type.
     """
+
+
+class PathBoundaryError(ConfigError):
+    """A configured path is absolute or escapes its permitted root boundary."""
 
 
 def _shown(pyproject: Path, start: Path, *, is_file: IsFileFn) -> Path:

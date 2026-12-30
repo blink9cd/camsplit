@@ -66,8 +66,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
   var title: String { model?.settings.displayName ?? "" }
 
   /// A regular app, with a Dock icon and a menu bar, even when started outside a bundle;
-  /// its shorter tooltip delay; and the handlers for URL and open-documents Apple events, installed before launch
-  /// ends so the event that launched the app is not missed.
+  /// its shorter tooltip delay; and the handlers for URL and open-documents Apple events,
+  /// installed before launch ends so the event that launched the app is not missed.
   public func applicationWillFinishLaunching(_ notification: Notification) {
     NSApp.setActivationPolicy(.regular)
     // Registered before any window draws, so AppKit's tooltips read it.
@@ -96,7 +96,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
   ) {
     let text = event.paramDescriptor(forKeyword: AEKeyword(keyDirectObject))?.stringValue
     let urls = IncomingURL.urls(fromEventText: text)
-    let host = urls.first?.host(percentEncoded: true) ?? "none"
+    let rawHost = urls.first?.host(percentEncoded: true)
+    let host: String =
+      switch rawHost {
+      case IncomingURL.finishedHost, IncomingURL.showHost: rawHost ?? "none"
+      case nil: "none"
+      default: "other"
+      }
     Log.window.notice(
       "URL event arrived: host \(host, privacy: .public), app hidden \(NSApp.isHidden), active \(NSApp.isActive)"
     )

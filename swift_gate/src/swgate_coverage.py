@@ -95,6 +95,7 @@ def parse_export(  # fuzz-target
         TypeError,
         OverflowError,
         RuntimeError,
+        OSError,
     ) as exc:
         raise ParseError(f"coverage export has an unexpected shape: {exc!r}") from exc
 

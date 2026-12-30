@@ -174,8 +174,12 @@ def clear_progress(run_dir: Path) -> None:
 
 def _run_dirs(categorized_dir: Path) -> list[Path]:
     """Existing non-symlink `run-NN` folders under *categorized_dir*, newest first."""
+    try:
+        entries = list(categorized_dir.iterdir())
+    except OSError:
+        return []
     found: list[tuple[int, Path]] = []
-    for entry in categorized_dir.iterdir():
+    for entry in entries:
         match = _RUN_RE.match(entry.name)
         if match and not entry.is_symlink() and entry.is_dir():
             found.append((int(match.group(1)), entry))

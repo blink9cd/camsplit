@@ -52,6 +52,7 @@ class CliCase(StateCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(mock.patch.object(dk_spool, "is_win32", return_value=False))
         self.manifest_path = write_manifest(self.home / "tool" / "dock")
         self.entry = self.home / "tool" / "entry.py"
         self.entry.write_text("", encoding="utf-8", newline="\n")
@@ -410,6 +411,7 @@ class HelpTest(CliCase):
                 "uninstall-quick-action",
                 "install-app",
                 "uninstall-app",
+                "status-app",
                 "build-portable",
             ),
         )

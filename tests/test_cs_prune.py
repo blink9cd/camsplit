@@ -167,7 +167,9 @@ class StampChangeVetoTests(unittest.TestCase):
         result = run(sig)
         self.assertEqual(kinds(result), [(RUN_START, "gap")])
         self.assertEqual(result.rejected, ())
-        self.assertEqual(spans(result), [(0.0, RUN_START), (RUN_END, DURATION)])
+        self.assertEqual(
+            spans(result), [(0.0, RUN_START - 0.1), (RUN_END + 0.1, DURATION)]
+        )
 
     def test_a_clock_jump_across_the_snow_keeps_the_gap(self) -> None:
         # Recording A's last reading lies on the snow's first sample.

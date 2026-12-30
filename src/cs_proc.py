@@ -166,15 +166,31 @@ def run_bounded(
     Past the bound the tree is killed and ProcessError says so; so it is when the bound
     cannot be watched, since the child would otherwise run on with no bound at all.
     """
-    with _bounded_errors(argv, timeout, memory_limit):
+    with bounded_errors(argv, timeout, memory_limit):
         done = bounded_run.run_bounded(
             list(argv), timeout=timeout, memory_limit=memory_limit
         )
     return _succeeded(argv, done)
 
 
+def run_bounded_pipe(
+    argv: Sequence[str], payload: bytes, timeout: float, *, memory_limit: int
+) -> None:
+    """Run argv feeding `payload` on stdin under timeout and `memory_limit` bytes."""
+    with bounded_errors(argv, timeout, memory_limit):
+        done = bounded_run.run_bounded_bytes(
+            list(argv),
+            timeout=timeout,
+            stdin_bytes=payload,
+            memory_limit=memory_limit,
+        )
+    if done.returncode != 0:
+        tail = done.stderr.decode(errors="replace")[-STDERR_TAIL_CHARS:]
+        raise ProcessError(f"{argv[0]} exited {done.returncode}: {tail}")
+
+
 @contextlib.contextmanager
-def _bounded_errors(
+def bounded_errors(
     argv: Sequence[str], timeout: float, memory_limit: int
 ) -> Iterator[None]:
     """Word each way a bounded run of argv can fail as a ProcessError naming its bound.
@@ -244,7 +260,7 @@ def stream_raw(
     ProcessError naming it, as is a nonzero exit, with its stderr's tail. A partial tail
     frame is dropped, never padded.
     """
-    with _bounded_errors(argv, timeout, STREAM_MEMORY_LIMIT):
+    with bounded_errors(argv, timeout, STREAM_MEMORY_LIMIT):
         # bounded_run gives the child an empty stdin, so it cannot swallow the operator's
         # keystrokes, and kills its tree when the generator is closed early, so the child
         # never outlives it.

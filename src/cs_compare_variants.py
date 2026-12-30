@@ -66,8 +66,8 @@ ALLOWED_AUDIO_FILTERS = frozenset(
         "highpass", "bandreject", "afftdn", "adeclick", "adeclip",
         "loudnorm", "dynaudnorm",
         # Others with no option that opens a file.
-        "anull", "lowpass", "equalizer", "volume", "acompressor", "alimiter",
-        "agate", "speechnorm",
+        "anull", "aresample", "lowpass", "equalizer", "volume", "acompressor",
+        "alimiter", "agate", "speechnorm",
     }
 )  # fmt: skip
 #: The audio list's one option naming a file: loudnorm's `stats_file` writes its

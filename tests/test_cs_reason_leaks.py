@@ -99,11 +99,18 @@ def _never_called(_clip: Path) -> ProbeFacts:
     raise AssertionError("not called")
 
 
+def _no_poster(
+    _ffmpeg: str, _clip: Path, _duration: float, *, runner: cs_proc.Runner
+) -> bool:
+    """A poster attacher the reason builders never call."""
+    return False
+
+
 def clean_reason(clips: Path, message: str) -> str:
     """The reason clean records for its first clip failing with `message`."""
     job = cs_clean_run._Job(
         FFMPEG, FFPROBE, CleanSettings(), clips.parent / "clean", cs_proc.run,
-        _never_called,
+        _never_called, _no_poster,
     )  # fmt: skip
     reason = cs_clean_run._failed(job, clips / CLIP, cs_clean_run._Progress(), message)
     return reason.reason or ""

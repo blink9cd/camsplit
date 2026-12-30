@@ -116,7 +116,10 @@ class DecoupledResumeTests(fx.CategorizeCase):
             seams=self._seams(),
         )
         self.assertEqual(first.records[0].flags, (Flag.LOW_CONFIDENCE,))
-        self.assertEqual(str(first.records[0].destination), "undated/trip_clip01.mp4")
+        self.assertEqual(
+            str(first.records[0].destination),
+            "undated/untrusted_date/trip_clip01.mp4",
+        )
 
         self._clear_calls()
         resumed = cs_categorize.categorize(

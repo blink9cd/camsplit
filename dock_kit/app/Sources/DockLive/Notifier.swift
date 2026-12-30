@@ -3,6 +3,7 @@
 // Excluded from coverage as a real-host seam: it only hands DockCore's announcement to
 // UNUserNotificationCenter and a click back to the model. What a notification says and
 // what a click does are DockCore's (`Announcement`, `NotificationReply`), tested there.
+import Darwin
 import DockCore
 import Foundation
 @preconcurrency import UserNotifications
@@ -109,9 +110,45 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     write(answer ?? false, to: file)
   }
 
-  /// Write *answer* to *file*, unless it is the answer last written.
+  /// Whether *file* is a regular, user-owned `0600` file whose bytes match the encoded
+  /// *answer* payload, opened without following symlinks.
+  private static func hasExpectedPermission(_ answer: Bool, at file: String) -> Bool {
+    let expected = NotificationsFile.data(allowed: answer)
+    let descriptor = Darwin.open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { return false }
+    defer { _ = Darwin.close(descriptor) }
+    var info = stat()
+    guard Darwin.fstat(descriptor, &info) == 0,
+      (info.st_mode & S_IFMT) == S_IFREG,
+      info.st_uid == Darwin.getuid(),
+      (info.st_mode & 0o777) == 0o600,
+      info.st_size == expected.count
+    else { return false }
+    return readAll(descriptor, limit: expected.count) == expected
+  }
+
+  /// Read every byte from *descriptor*, returning nil on I/O error or past *limit*.
+  private static func readAll(_ descriptor: Int32, limit: Int) -> Data? {
+    var kept = Data()
+    var buffer = [UInt8](repeating: 0, count: 256)
+    while true {
+      let count = Darwin.read(descriptor, &buffer, buffer.count)
+      if count < 0 {
+        if errno == EINTR { continue }
+        return nil
+      }
+      if count == 0 { return kept }
+      kept.append(contentsOf: buffer[0..<count])
+      if kept.count > limit { return nil }
+    }
+  }
+
+  /// Write *answer* to *file*, unless *file* is already a regular, user-owned `0600` file
+  /// with the exact encoded payload.
   private func write(_ answer: Bool, to file: String) {
-    guard answer != written else { return }
+    if answer == written, Self.hasExpectedPermission(answer, at: file) {
+      return
+    }
     do {
       try NotificationsFileWriter.write(allowed: answer, to: file)
       written = answer

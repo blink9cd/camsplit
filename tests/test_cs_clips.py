@@ -39,7 +39,7 @@ class MakeClipTests(unittest.TestCase):
         self.assertEqual(
             clips,
             [
-                Clip(1, 0.1, 5.0, 0.1, 0.0, (), None),
+                Clip(1, 0.2, 5.0, 0.2, 0.0, (), None),
                 Clip(2, 5.0, 6.5, 0.0, 0.0, (cs_clips.SHORT_FLAG,), None),
             ],
         )
@@ -56,7 +56,7 @@ class MakeClipTests(unittest.TestCase):
             [(0.0, 10.0)], junk, STEP, ([], []), DecideConfig(), junk_edges={10.0}
         )
         self.assertEqual(dropped, [])
-        self.assertEqual(clips, [Clip(1, 0.0, 9.2, 0.0, 0.8, (), None)])
+        self.assertEqual(clips, [Clip(1, 0.0, 9.1, 0.0, 0.9, (), None)])
 
     def test_gap_adjacent_head_trims_across_none_samples_within_cap(self) -> None:
         # Gap ends at 0.0; unstable at +0.4 s separated by None samples from gap edge.
@@ -66,7 +66,7 @@ class MakeClipTests(unittest.TestCase):
             [(0.0, 10.0)], junk, STEP, ([], []), DecideConfig(), junk_edges={0.0}
         )
         self.assertEqual(dropped, [])
-        self.assertEqual(clips, [Clip(1, 0.5, 10.0, 0.5, 0.0, (), None)])
+        self.assertEqual(clips, [Clip(1, 0.6, 10.0, 0.6, 0.0, (), None)])
 
     def test_contiguous_cut_edge_stays_conservative_at_first_none(self) -> None:
         # Not in junk_edges: None at 9.9 stops tail trim before unstable at 9.8.
@@ -98,6 +98,69 @@ class MakeClipTests(unittest.TestCase):
         self.assertEqual(dropped, [])
         self.assertEqual(
             clips, [Clip(1, 0.0, 1.1, 0.0, 0.0, (cs_clips.SHORT_FLAG,), None)]
+        )
+
+    def test_long_contiguous_tail_junk_trims_past_edge_cap(self) -> None:
+        # 3.0 s of contiguous trailing unstable junk is trimmed in full, not capped at 1.5 s.
+        junk = [JunkSample(round(i * STEP, 6), None) for i in range(100)]
+        for idx in range(70, 100):
+            junk[idx] = JunkSample(round(idx * STEP, 6), "unstable")
+        clips, dropped = cs_clips.make_clips(
+            [(0.0, 10.0)], junk, STEP, ([], []), DecideConfig(), junk_edges={10.0}
+        )
+        self.assertEqual(dropped, [])
+        self.assertEqual(clips, [Clip(1, 0.0, 6.9, 0.0, 3.1, (), None)])
+
+    def test_long_contiguous_head_junk_trims_past_edge_cap(self) -> None:
+        junk = [JunkSample(round(i * STEP, 6), None) for i in range(100)]
+        for idx in range(0, 25):
+            junk[idx] = JunkSample(round(idx * STEP, 6), "unstable")
+        clips, dropped = cs_clips.make_clips(
+            [(0.0, 10.0)], junk, STEP, ([], []), DecideConfig(), junk_edges={0.0}
+        )
+        self.assertEqual(dropped, [])
+        self.assertEqual(clips, [Clip(1, 2.6, 10.0, 2.6, 0.0, (), None)])
+
+    def test_scan_window_does_not_jump_past_none_beyond_edge_cap(self) -> None:
+        # Junk at 8.0 is outside the 1.5 s scan window from 10.0 and separated by None.
+        junk = [JunkSample(round(i * STEP, 6), None) for i in range(100)]
+        junk[80] = JunkSample(8.0, "snow")
+        clips, _ = cs_clips.make_clips(
+            [(0.0, 10.0)], junk, STEP, ([], []), DecideConfig(), junk_edges={10.0}
+        )
+        self.assertEqual(clips, [Clip(1, 0.0, 9.9, 0.0, 0.1, (), None)])
+
+    def test_gap_edge_guard_respects_min_clip_duration(self) -> None:
+        # Exact 1.0 s span between two gaps must not be shrunk below min_clip_s=1.0.
+        junk = [JunkSample(round(i * STEP, 6), None) for i in range(20)]
+        clips, dropped = cs_clips.make_clips(
+            [(0.0, 1.0)],
+            junk,
+            STEP,
+            ([], []),
+            DecideConfig(min_clip_s=1.0),
+            junk_edges={0.0, 1.0},
+        )
+        self.assertEqual(dropped, [])
+        self.assertEqual(
+            clips, [Clip(1, 0.0, 1.0, 0.0, 0.0, (cs_clips.SHORT_FLAG,), None)]
+        )
+
+    def test_gap_edge_guard_does_not_collapse_single_step_when_min_clip_is_none(
+        self,
+    ) -> None:
+        junk = [JunkSample(round(i * STEP, 6), None) for i in range(10)]
+        clips, dropped = cs_clips.make_clips(
+            [(0.0, 0.1)],
+            junk,
+            STEP,
+            ([], []),
+            DecideConfig(min_clip_s=None),
+            junk_edges={0.0, 0.1},
+        )
+        self.assertEqual(dropped, [])
+        self.assertEqual(
+            clips, [Clip(1, 0.0, 0.1, 0.0, 0.0, (cs_clips.SHORT_FLAG,), None)]
         )
 
 

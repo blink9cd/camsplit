@@ -49,9 +49,9 @@ RECIPE = (
 #: Where each clip's copy is expected, relative to the run folder.
 EXPECTED = (
     "by_year/1997/1997-06-14_1541_synth_clip01.mp4",
-    "undated/synth_clip02.mp4",
+    "undated/untrusted_date/synth_clip02.mp4",
     "by_year/1999/1999-03-03_1005_synth_clip03.mp4",
-    "undated/synth_clip04.mp4",
+    "undated/untrusted_date/synth_clip04.mp4",
     "by_year/2000/2000-07-07_1830_synth_clip05.mp4",
 )
 

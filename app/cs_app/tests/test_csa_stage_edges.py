@@ -160,11 +160,22 @@ class CsaStageEdgesTest(unittest.TestCase):
         for bad_num in (float("nan"), float("inf"), float("-inf")):
             with self.assertRaises(csa_actions.BadRequest):
                 csa_actions._float_list({"add_cuts": [bad_num]}, "add_cuts")
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, "above 0 and at most 1"):
                 csa_stages._make_categorize_settings(
                     {"min_confidence": bad_num},
                     optional_path=csa_actions._optional_path,
                 )
+        for out_of_range in (0, 0.0, -0.1, 1.01):
+            with self.assertRaisesRegex(ValueError, "above 0 and at most 1"):
+                csa_stages._make_categorize_settings(
+                    {"min_confidence": out_of_range},
+                    optional_path=csa_actions._optional_path,
+                )
+        ok_settings = csa_stages._make_categorize_settings(
+            {"min_confidence": 1.0},
+            optional_path=csa_actions._optional_path,
+        )
+        self.assertEqual(ok_settings.min_confidence, 1.0)
 
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp) / "work" / "tape" / "run-01"
@@ -245,7 +256,8 @@ class CsaStageEdgesTest(unittest.TestCase):
             with (
                 mock.patch("cs_cut.cut_tape", return_value=clips_2),
                 mock.patch(
-                    "cs_clean_run.clean_clips", return_value=(clean_dir, object())
+                    "cs_clean_run.clean_clips",
+                    return_value=(clean_dir, SimpleNamespace(results=())),
                 ),
                 mock.patch(
                     "cd_job.splits_for",
@@ -301,7 +313,8 @@ class CsaStageEdgesTest(unittest.TestCase):
             with (
                 mock.patch("cs_cut.cut_tape", return_value=clips_2),
                 mock.patch(
-                    "cs_clean_run.clean_clips", return_value=(clean_dir, object())
+                    "cs_clean_run.clean_clips",
+                    return_value=(clean_dir, SimpleNamespace(results=())),
                 ),
             ):
                 r4 = csa_actions.dispatch(

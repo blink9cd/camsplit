@@ -15,13 +15,13 @@ from typing import Final
 
 from cs_categorize_place import TXT_SUFFIX
 from cs_categorize_types import ClipSource, DateVote, Flag, Placement, Scene, TitleRead
-from cs_vote import BY_YEAR, UNDATED
+from cs_vote import BY_YEAR, UNDATED, undated_subdir
 
 #: Subfolder holding mirrored `.txt` sidecars when `--separate-notes` is enabled.
 NOTES_DIR: Final = "notes"
 #: Maximum character and word budget for the condensed summary inside a filename.
-MAX_TITLE_CHARS: Final = 58
-MAX_TITLE_WORDS: Final = 9
+MAX_TITLE_CHARS: Final = 72
+MAX_TITLE_WORDS: Final = 12
 #: Maximum character length for a generic (non-vendor) compact tape tag.
 MAX_TAG_CHARS: Final = 24
 #: Minimum length kept after stripping a leading boilerplate phrase.
@@ -49,16 +49,27 @@ _CLAUSE_SPLIT_RE: Final = re.compile(
     r"|\.\s+)",
     re.IGNORECASE,
 )
+#: Single garment noun matched inside clothing parentheticals.
+_GARMENT: Final = (
+    r"(?:shirt|jersey|sweater|suit|dress|coat|jacket|hat|cap|outfit|clothing|"
+    r"pajamas|costume|shorts|pants|top|vest|robe|hoodie|t-shirt|onesie|"
+    r"tie|jeans|skirt|blouse|shoes|boots|socks|gloves|scarf|swimsuit|trunks|"
+    r"overalls|bib|beanie|bonnet|uniform|cardigan|sweatshirt|polo|tee)"
+)
 #: Subject clothing parentheticals removed so the core activity fits in budget.
 _CLOTHING_RE: Final = re.compile(
     r"\b(person|child|boy|girl|man|woman|baby|toddler|children)\s+"
     r"(?:in|wearing)\s+(?:a\s+|an\s+)?(?:[\w-]+\s+){0,3}"
-    r"(?:shirt|jersey|sweater|suit|dress|coat|jacket|hat|cap|outfit|clothing|"
-    r"pajamas|costume|shorts|pants|top|vest|robe|hoodie|t-shirt|onesie)\b",
+    + _GARMENT
+    + r"(?:(?:,\s*(?:and\s+)?|\s+and\s+)(?:a\s+|an\s+)?(?:[\w-]+\s+){0,3}"
+    + _GARMENT
+    + r"){0,2}\b",
     re.IGNORECASE,
 )
 #: Leading vision-caption boilerplate stripped once when enough text remains.
 _LEAD_PATTERNS: Final[tuple[tuple[re.Pattern[str], str], ...]] = (
+    (re.compile(r"^From\s+behind,\s+", re.IGNORECASE), ""),
+    (re.compile(r"^A\s+series\s+of\s+frames\s+depicting\s+", re.IGNORECASE), ""),
     (
         re.compile(
             r"^(?:A\s+|The\s+)?(?:video|clip|scene|camera)\s+"
@@ -118,10 +129,28 @@ _DANGLING_END: Final = frozenset(
         "as",
         "into",
         "near",
+        "next",
+        "that",
+        "who",
+        "which",
+        "wearing",
+        "holding",
+        "carrying",
+        "using",
+        "behind",
+        "beside",
+        "around",
+        "about",
+        "between",
+        "against",
+        "onto",
         "their",
         "his",
         "her",
         "its",
+        "this",
+        "these",
+        "those",
         "across",
         "towards",
         "toward",
@@ -250,7 +279,9 @@ def clean_placement(
     if flags:
         stem = f"{clip_tag} - {summary}" if summary else clip_tag
         stem = _guard_reserved(_cap_utf8_bytes(stem, MAX_STEM_BYTES))
-        return Placement(PurePosixPath(UNDATED, f"{stem}.mp4"), flags)
+        return Placement(
+            PurePosixPath(UNDATED, undated_subdir(flags), f"{stem}.mp4"), flags
+        )
     if vote.day is None:
         raise ValueError("a clip with no voted day must carry the no-stamp flag")
     date_part = vote.day.isoformat()

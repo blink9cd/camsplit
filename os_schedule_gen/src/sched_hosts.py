@@ -1,4 +1,4 @@
-"""Which scheduler a platform installs into, and where that scheduler's files live.
+"""Host backend detection, scheduler paths, binary pinning, and subprocess helpers.
 
 Private to os_schedule_gen: consumers reach it through the re-export in
 ``os_schedule_gen.py``. These are the facts an installer needs about a host; the builders
@@ -9,16 +9,16 @@ This file runs on Python 3.12 or newer, this repository's floor.
 
 from __future__ import annotations
 
-import contextlib
 import ntpath
 import os
 import shlex
-import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from sched_escape import _XML_CONTROL
 
 # Which scheduler a platform installs into. Values are stable strings rather than an
 # enum because they are printed in operator-facing messages and asserted in tests.
@@ -92,13 +92,18 @@ def has_systemd_user_manager(
     environ: Mapping[str, str],
     *,
     systemd_run_dir: Path = Path("/run/systemd/system"),
-    which: Callable[[str], Optional[str]] = shutil.which,
+    is_file: Callable[[str], bool] = os.path.isfile,
 ) -> bool:
-    """Return True when systemctl, PID 1 systemd, and the user manager are present."""
-    if which("systemctl") is None or not systemd_run_dir.is_dir():
+    """Return True when pinned systemctl, PID 1 systemd, and the user manager are present."""
+    if not any(is_file(path) for path in _SYSTEMCTL_PATHS):
+        return False
+    if not systemd_run_dir.is_dir():
         return False
     runtime_dir = environ.get("XDG_RUNTIME_DIR", "")
-    return bool(runtime_dir) and (Path(runtime_dir) / "systemd").is_dir()
+    if not runtime_dir:
+        return False
+    runtime_path = Path(runtime_dir)
+    return runtime_path.is_absolute() and (runtime_path / "systemd").is_dir()
 
 
 _BACKEND_TO_TARGET: Dict[str, str] = {
@@ -224,22 +229,25 @@ def wait_until_absent(
 
 def rollback_created_files(
     paths: Sequence[Path], open_dir: Callable[[Path], Optional[int]]
-) -> None:
-    """Best-effort unlink newly created *paths* via ``O_NOFOLLOW`` dir_fds."""
+) -> List[Path]:
+    """Best-effort unlink newly created *paths* via ``O_NOFOLLOW``; return any left behind."""
+    left_behind: List[Path] = []
     for path in reversed(paths):
         dir_fd: Optional[int] = None
         try:
-            with contextlib.suppress(OSError):
-                dir_fd = open_dir(path.parent)
-                if (
-                    dir_fd is not None
-                ):  # pragma: no branch - POSIX always opens an int fd
-                    os.unlink(path.name, dir_fd=dir_fd)
-                else:  # pragma: no cover - Windows lacks dir_fd
-                    os.unlink(path)
+            dir_fd = open_dir(path.parent)
+            if dir_fd is not None:  # pragma: no branch - POSIX always opens an int fd
+                os.unlink(path.name, dir_fd=dir_fd)
+            else:  # pragma: no cover - Windows lacks dir_fd
+                os.unlink(path)
+        except FileNotFoundError:
+            continue
+        except OSError:
+            left_behind.append(path)
         finally:
             if dir_fd is not None:  # pragma: no branch - POSIX always opens an int fd
                 os.close(dir_fd)
+    return left_behind
 
 
 #: Pinned system paths for ``systemctl`` and default Windows root for ``schtasks.exe``.
@@ -265,8 +273,15 @@ def resolve_schtasks(environ: Mapping[str, str]) -> str:
         and drive[0].isalpha()
         and drive[1] == ":"
     )
-    has_control = any(ord(char) < 0x20 or ord(char) == 0x7F for char in raw)
-    parts = tail.replace("/", "\\").split("\\")
-    if not valid_drive or tail[:1] not in ("\\", "/") or has_control or ".." in parts:
+    has_control = "\t" in raw or _XML_CONTROL.search(raw) is not None
+    normalized_tail = tail.replace("/", "\\")
+    parts = normalized_tail.split("\\")
+    if (
+        not valid_drive
+        or tail[:1] not in ("\\", "/")
+        or ":" in tail
+        or has_control
+        or ".." in parts
+    ):
         raise ValueError(f"SystemRoot must be a local drive Windows path: {raw!r}")
-    return ntpath.join(raw, "System32", "schtasks.exe")
+    return ntpath.join(drive + normalized_tail, "System32", "schtasks.exe")

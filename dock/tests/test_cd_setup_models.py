@@ -380,10 +380,13 @@ class SetupModelsTest(unittest.TestCase):
                 "qwen2.5vl:3b",
                 start_server=lambda _d, **_kw: _FakeServer(),  # type: ignore[arg-type, return-value]
                 run_cmd=_fake_run,
+                find_tool=lambda _name: "/usr/local/bin/ollama",
             )
             self.assertEqual((code, detail), (0, "success"))
             self.assertEqual(stopped, [True])
-            self.assertEqual(seen_argv, ["ollama", "pull", "qwen2.5vl:3b"])
+            self.assertEqual(
+                seen_argv, ["/usr/local/bin/ollama", "pull", "qwen2.5vl:3b"]
+            )
             self.assertEqual(seen_env["OLLAMA_HOST"], "127.0.0.1:11439")
             self.assertEqual(seen_env["OLLAMA_NO_CLOUD"], "1")
             self.assertEqual(seen_env["OLLAMA_MODELS"], str(ollama_dir))
@@ -395,27 +398,93 @@ class SetupModelsTest(unittest.TestCase):
 
             # Also verify server is stopped even when pull raises TimeoutExpired.
             stopped.clear()
-            with mock.patch("cs_ollama_server.start", return_value=_FakeServer()):
-                code2, detail2 = cd_setup_models.pull_via_private_server(
-                    ollama_dir,
-                    "qwen2.5vl:3b",
-                    start_server=lambda _d, **_kw: _FakeServer(),  # type: ignore[arg-type, return-value]
-                    run_cmd=_timeout_run,
-                )
+            code2, detail2 = cd_setup_models.pull_via_private_server(
+                ollama_dir,
+                "qwen2.5vl:3b",
+                start_server=lambda _d, **_kw: _FakeServer(),  # type: ignore[arg-type, return-value]
+                run_cmd=_timeout_run,
+                find_tool=lambda _name: "/usr/local/bin/ollama",
+            )
             self.assertEqual(code2, 1)
             self.assertIn("TimeoutExpired", detail2)
             self.assertEqual(stopped, [True])
+
+            from cs_errors import CamsplitError
 
             code3, detail3 = cd_setup_models.pull_via_private_server(
                 ollama_dir,
                 "qwen2.5vl:3b",
                 start_server=lambda _d, **_kw: (_ for _ in ()).throw(
-                    OSError("no ollama")
+                    OSError(13, "permission denied", str(ollama_dir / "serve.log"))
                 ),
                 run_cmd=_fake_run,
+                find_tool=lambda _name: "/usr/local/bin/ollama",
             )
             self.assertEqual(code3, 1)
             self.assertIn("could not start private Ollama server", detail3)
+            self.assertNotIn(str(ollama_dir.parent), detail3)
+
+            code3b, detail3b = cd_setup_models.pull_via_private_server(
+                ollama_dir,
+                "qwen2.5vl:3b",
+                start_server=lambda _d, **_kw: (_ for _ in ()).throw(
+                    CamsplitError("server exited early")
+                ),
+                run_cmd=_fake_run,
+                find_tool=lambda _name: "/usr/local/bin/ollama",
+            )
+            self.assertEqual(code3b, 1)
+            self.assertIn("server exited early", detail3b)
+
+            code4, detail4 = cd_setup_models.pull_via_private_server(
+                ollama_dir,
+                "qwen2.5vl:3b",
+                run_cmd=_fake_run,
+                find_tool=lambda _name: None,
+            )
+            self.assertEqual(code4, 1)
+            self.assertIn("not found", detail4)
+
+            with mock.patch.object(
+                Path,
+                "mkdir",
+                side_effect=OSError(30, "ro fs", str(ollama_dir / "blobs")),
+            ):
+                code5, detail5 = cd_setup_models.pull_via_private_server(
+                    ollama_dir,
+                    "qwen2.5vl:3b",
+                    run_cmd=_fake_run,
+                    find_tool=lambda _name: "/usr/local/bin/ollama",
+                )
+            self.assertEqual(code5, 1)
+            self.assertIn("cannot create Ollama models folder", detail5)
+            self.assertNotIn(str(ollama_dir.parent), detail5)
+
+    def test_run_setup_models_mkdir_error_sanitizes_and_prints_summary(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            models_dir = root / "models"
+            buf = io.StringIO()
+            seams = cd_setup_models.SetupSeams(
+                models_dir=lambda: models_dir,
+                download=lambda _s, _p: None,
+                which=lambda _n: None,
+                ollama_pull=lambda _d, _m: (0, "ok"),
+            )
+            err = OSError(13, "bad\npath\x1b[31m", str(models_dir / "sub"))
+            with mock.patch.object(Path, "mkdir", side_effect=err):
+                code, res = cd_setup_models.run_setup_models(seams=seams, stream=buf)
+            self.assertEqual(code, 1)
+            out = buf.getvalue()
+            self.assertNotIn("\x1b", out)
+            self.assertNotIn(str(root), out)
+            self.assertIn(f"failed {res[0].name}:", out)
+            self.assertNotIn(f"FAIL {res[0].name}:", out)
+            for item in res:
+                self.assertNotIn(str(root), item.detail)
+            self.assertIn(f"models: 0 ready · {len(res)} failed", out)
 
 
 if __name__ == "__main__":  # pragma: no cover - direct test execution

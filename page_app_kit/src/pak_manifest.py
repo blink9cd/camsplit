@@ -86,6 +86,7 @@ NATIVE_ACTIONS: Final = (
     "sync-window",
     "open-secret-sheet",
     "secret-status",
+    "render-pdf",
 )
 #: The prefix of every page app's bundle id; the manifest's name follows it.
 BUNDLE_ID_PREFIX: Final = "local.pageappkit."
@@ -212,6 +213,7 @@ def load_manifest(path: Path) -> Manifest:
 # fuzz-target
 def parse_manifest(document: object, folder: Path) -> Manifest:
     """Validate a decoded manifest *document* whose file sits in *folder*."""
+    folder = folder.resolve()
     top = json_object(document, "the manifest")
     check_keys(top, _REQUIRED_KEYS, _OPTIONAL_KEYS, "the manifest")
     shown = nonempty_string(top["display_name"], "display_name")

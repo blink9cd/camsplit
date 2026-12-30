@@ -2,6 +2,27 @@
 
 Notable changes to this project, newest first.
 
+## 0.6.1 - 2026-12-29
+
+### Fixed
+
+- `clean` now prepends `aresample=async=1:first_pts=0` to its audio filter chain
+  (`aresample=async=1:first_pts=0,highpass=f=80,adeclip=w=15:o=50,afftdn=nr=16:nf=-30:tn=1,dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled`)
+  so VHS digitizer audio PTS gaps are padded with silence instead of breaking A/V sync,
+  and inserts `fps=<rate>` right after `bwdif` when deinterlacing so a dropped-frame VFR
+  tail cannot stretch the last frame's duration.
+- `clean.json` now records the configured `audio_bitrate` instead of a hardcoded `192k`.
+- `recategorize` now preserves `reset_years` and `short_clip` thresholds when
+  re-evaluating flags, validates `--out-dir` containment and rollback, rejects `--shift`
+  year deltas of `0`, and enforces strict JSON validation.
+- `compile` now enforces output-area containment, refuses empty unit sets and existing
+  output overwrites, re-raises `UsageError` cleanly, skips duplicate dynamic normalization
+  and limiting on already-cleaned clips, and uses ` - ` in chapter titles.
+- Review app, Dock server, and Windows app hardening: preflight post-cut option
+  validation before cutting, bounded compile worker/pipe shutdown, numeric `run-N`
+  sorting, full busy-state control locking, calendar-date validation, keep-retire
+  confirmation, and transient compile-status poll retry with backoff.
+
 ## 0.6.0 - 2026-12-27
 
 ### Added

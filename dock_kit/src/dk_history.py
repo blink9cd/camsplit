@@ -38,6 +38,7 @@ import errno
 import json
 import os
 import stat
+import sys
 import time
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import asdict, dataclass, field, fields
@@ -166,10 +167,10 @@ def _append_line(state: Path, data: bytes) -> None:
     """
     descriptor = _open_for_append(state / HISTORY_NAME)
     try:
-        # The open mode applies only on create; an older, looser file is tightened too.
-        # chmod on the descriptor (POSIX fchmod) rather than os.fchmod, which the
-        # type checker's win32 pass does not know below Python 3.13.
-        os.chmod(descriptor, PRIVATE_FILE_MODE)
+        if sys.platform != "win32":
+            # The open mode applies only on create; an older, looser file is tightened too.
+            # Skip on win32 where fd-level os.chmod raises NotImplementedError on Python 3.12.
+            os.chmod(descriptor, PRIVATE_FILE_MODE)
         if _ends_mid_line(descriptor):
             data = _NEWLINE + data
         written = os.write(descriptor, data)
@@ -260,15 +261,34 @@ def forget(state: Path, job_ids: Collection[str]) -> int:
         return 0
     wanted = frozenset(job_ids)
     with take_history_lock(state):
-        lines = [_Line.read(raw) for raw in _read_whole(path).split(_NEWLINE)]
-        kept = [line for line in lines if line.job_id not in wanted]
-        removed = len(lines) - len(kept)
+        raw_data = _read_whole(path)
+        removed, cleared = _scan_for_forget(raw_data, wanted)
         if removed:
-            cleared = _live_cleared(lines) + _newest_gone(lines, wanted)
-            data = _NEWLINE.join(_with_cleared_lines(kept, cleared))
+            data = _rebuild_without(raw_data, wanted, cleared)
             atomic_write.replace_bytes(path, data, mode=PRIVATE_FILE_MODE)
             dk_global_record.remove_records(state, wanted)
     return removed
+
+
+def forget_all(state: Path) -> int:
+    """Remove every finished record from ``history.jsonl`` under the history lock."""
+    path = state / HISTORY_NAME
+    if not os.path.lexists(path):
+        return 0
+    with take_history_lock(state):
+        raw_data = _read_whole(path)
+        all_ids: list[str] = []
+        for raw in _lines(raw_data):
+            line = _Line.read(raw)
+            if line.record is not None:
+                all_ids.append(line.record.job_id)
+        if not all_ids:
+            return 0
+        wanted = frozenset(all_ids)
+        data = _rebuild_without(raw_data, wanted, [])
+        atomic_write.replace_bytes(path, data, mode=PRIVATE_FILE_MODE)
+        dk_global_record.remove_records(state, wanted)
+    return len(all_ids)
 
 
 class _Line(NamedTuple):
@@ -294,65 +314,61 @@ class _Line(NamedTuple):
         except HistoryError:
             return cls(raw, None, parse_cleared(text))
 
-    @property
-    def job_id(self) -> str | None:
-        """The record's job id, or None when the line holds no record."""
-        return None if self.record is None else self.record.job_id
 
-
-def _live_cleared(lines: list[_Line]) -> list[str]:
-    """The items of the cleared lines in *lines* that no later record supersedes.
-
-    They come in the order the lines stand.
-    """
+def _scan_for_forget(raw_data: bytes, wanted: frozenset[str]) -> tuple[int, list[str]]:
+    """Count removed records and collect cleared items in one streaming pass."""
+    removed = 0
     live: dict[str, None] = {}
-    for line in lines:
+    newest: dict[str, str] = {}
+    left: set[str] = set()
+    for raw in _lines(raw_data):
+        line = _Line.read(raw)
         if line.record is not None:
-            live.pop(line.record.item, None)
+            item = line.record.item
+            live.pop(item, None)
+            # Popped first, so the item moves to the end: order is the newest runs'.
+            newest.pop(item, None)
+            newest[item] = line.record.job_id
+            if line.record.job_id in wanted:
+                removed += 1
+            else:
+                left.add(item)
         elif line.cleared is not None:
             live[line.cleared] = None
-    return list(live)
+    gone = [item for item, job_id in newest.items() if job_id in wanted]
+    cleared = [item for item in dict.fromkeys([*live, *gone]) if item and item in left]
+    return removed, cleared
 
 
-def _newest_gone(lines: list[_Line], wanted: frozenset[str]) -> list[str]:
-    """The items whose newest record in *lines* is one of *wanted*.
-
-    They come in the order those records stand.
-    """
-    newest: dict[str, str] = {}
-    for line in lines:
+def _rebuild_without(
+    raw_data: bytes, wanted: frozenset[str], cleared: list[str]
+) -> bytes:
+    """Rebuild *raw_data* without *wanted* records, inserting *cleared* marks before a torn tail."""
+    trailing_nl = raw_data.endswith(_NEWLINE)
+    out = bytearray()
+    pending_torn: bytes | None = None
+    for raw in _lines(raw_data):
+        if pending_torn is not None:
+            out += pending_torn
+            out += _NEWLINE
+            pending_torn = None
+        line = _Line.read(raw)
         if line.record is not None:
-            # Popped first, so the item moves to the end: the order is the newest runs'.
-            newest.pop(line.record.item, None)
-            newest[line.record.item] = line.record.job_id
-    return [item for item, job_id in newest.items() if job_id in wanted]
-
-
-def _with_cleared_lines(kept: list[_Line], cleared: list[str]) -> list[bytes]:
-    """*kept*'s raw lines, with its cleared lines replaced by those of *cleared*.
-
-    One line is written for each item of *cleared* that still has a record, each once,
-    before the tail (the empty part after the final newline, or a torn line), so a later
-    append lands after it and supersedes it. A last part that holds a record (a file with
-    no final newline) is no tail: it joins the body, or a cleared line written before it
-    would be superseded by it, and the file then ends with a newline. Nothing kept writes
-    an empty file.
-    """
-    if not kept:
-        return [b""]
-    *head, last = kept
-    tail = b"" if last.record is not None or last.cleared is not None else last.raw
-    if last.record is not None:
-        head.append(last)
-    left = {line.record.item for line in kept if line.record is not None}
-    body = [line.raw for line in head if line.cleared is None]
-    marks = [
-        format_cleared(item).encode("ascii")
-        for item in dict.fromkeys(cleared)
-        if item and item in left
-    ]
-    # A cleared line left last, with no newline after it, is written afresh among marks.
-    return body + marks + [tail]
+            if line.record.job_id not in wanted:
+                out += raw
+                out += _NEWLINE
+        elif line.cleared is None:
+            if trailing_nl:
+                out += raw
+                out += _NEWLINE
+            else:
+                pending_torn = raw
+    for item in cleared:
+        out += format_cleared(item).encode("ascii")
+        out += _NEWLINE
+    if pending_torn is not None:
+        out += pending_torn
+    return bytes(out)
 
 
 def recent(state: Path, limit: int) -> list[Record]:

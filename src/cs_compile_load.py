@@ -3,16 +3,17 @@
 Reads `<categorized-dir>/categorize.json` with `<categorized-dir>/notes/rename_map.json`
 fallback via bounded ``O_NOFOLLOW`` reads, rejects path traversal, control characters, and
 symlinks, skips unapproved or flagged clips, extracts real summaries from `.txt` sidecars,
-sorts clips strictly chronologically by ``(day, time or "00:00", tape, start)``, and
-groups them into day/month/year units.
+sorts clips chronologically while keeping untimed clips anchored in tape order, and groups
+them into nested day/month/year units.
 """
 
 from __future__ import annotations
 
 import datetime as dt
-import json
+import math
 import os
 import re
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -24,6 +25,7 @@ import cs_names
 import cs_plan
 from cs_categorize_types import Scene, TitleRead
 from cs_errors import InputError, UsageError
+from cs_json_check import JsonCheck
 
 type GroupKind = Literal["day", "month", "year"]
 
@@ -39,12 +41,16 @@ _GROUP_SUBDIRS: Final[dict[GroupKind, str]] = {
 _YEAR_RE: Final = re.compile(r"^\d{4}$")
 _MONTH_RE: Final = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
 _DAY_RE: Final = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_NATURAL_TOKEN_RE: Final = re.compile(r"(\d+)")
 _MAX_SUMMARY_LEN: Final = 80
 #: Byte caps for bounded O_NOFOLLOW JSON and sidecar reads.
 _MAX_CATEGORIZE_BYTES = 64 << 20
 _MAX_RENAME_MAP_BYTES = 16 << 20
 _MAX_SIDECAR_BYTES = 256 << 10
+_MAX_CLEAN_RECORD_BYTES = 16 << 20
 _CONTROL_CHARS: Final = ("\n", "\r", "\x00")
+_DARWIN_SYSTEM_SYMLINKS: Final = frozenset({"/var", "/tmp", "/etc"})
+_JSON_CHECK: Final = JsonCheck("compile input", "compile input", "compile input field ")
 
 
 @dataclass(frozen=True)
@@ -54,10 +60,11 @@ class CompileClip:
     path: Path
     relpath: str
     day: str
-    time: str
+    time: str | None
     tape: str
     start: float
     summary: str
+    audio_cleaned: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,6 +131,15 @@ def refuse_symlink(path: Path) -> None:
         raise UsageError(f"refusing to write through symlink: {path}")
 
 
+def refuse_symlink_parents(path: Path) -> None:
+    """Refuse a symlink at `path` or any user-level existing ancestor folder."""
+    abs_path = Path(os.path.abspath(path))
+    for anc in (abs_path, *abs_path.parents):
+        if sys.platform == "darwin" and str(anc) in _DARWIN_SYSTEM_SYMLINKS:
+            continue
+        refuse_symlink(anc)
+
+
 def check_output_tree(root: Path, target: Path) -> None:
     """Refuse any symlink at `root` or any component between `root` and `target`."""
     refuse_symlink(root)
@@ -137,7 +153,12 @@ def _safe_child(root: Path, rel: str) -> Path:
     if any(ch in rel for ch in _CONTROL_CHARS):
         raise UsageError(f"clip path contains control characters: {rel!r}")
     candidate = Path(rel)
-    if candidate.is_absolute() or ".." in candidate.parts:
+    if (
+        candidate.is_absolute()
+        or candidate.drive
+        or ":" in rel
+        or ".." in candidate.parts
+    ):
         raise UsageError(f"clip path escapes categorized folder: {rel}")
     abs_path = Path(os.path.abspath(root / candidate))
     if abs_path == root or not abs_path.is_relative_to(root):
@@ -149,13 +170,35 @@ def _safe_child(root: Path, rel: str) -> Path:
     return abs_path
 
 
-def _read_json_bounded(path: Path, *, max_bytes: int) -> object:
-    """Read and parse JSON from a regular, non-symlink file capped at `max_bytes`."""
+def _read_json_bounded(path: Path, *, max_bytes: int) -> dict[str, object]:
+    """Read and parse a JSON object from a regular, non-symlink file capped at `max_bytes`."""
     try:
         raw = cs_plan.read_regular_bytes(path, max_bytes=max_bytes)
-        return json.loads(raw.decode("utf-8"))
+        text = raw.decode("utf-8")
     except (OSError, UnicodeDecodeError, ValueError) as exc:
         raise InputError(f"cannot read {path}: {cs_names.error_text(exc)}") from exc
+    return _JSON_CHECK.load_object(text, "root")
+
+
+def _is_audio_cleaned(source_raw: object, cache: dict[Path, bool]) -> bool:
+    """True when the clip's source folder has a `clean.json` recording AAC audio filtering."""
+    if not isinstance(source_raw, str) or not source_raw:
+        return False
+    parent = Path(source_raw).parent
+    if parent in cache:
+        return cache[parent]
+    cleaned = False
+    clean_json = parent / "clean.json"
+    if not clean_json.is_symlink() and clean_json.is_file():
+        try:
+            doc = _read_json_bounded(clean_json, max_bytes=_MAX_CLEAN_RECORD_BYTES)
+            settings = doc.get("settings")
+            audio = settings.get("audio") if isinstance(settings, dict) else None
+            cleaned = isinstance(audio, dict) and audio.get("codec") == "aac"
+        except (InputError, OSError):
+            cleaned = False
+    cache[parent] = cleaned
+    return cleaned
 
 
 def _load_rename_map(root: Path) -> dict[str, str]:
@@ -165,8 +208,6 @@ def _load_rename_map(root: Path) -> dict[str, str]:
         return {}
     _safe_child(root, "notes/rename_map.json")
     raw = _read_json_bounded(map_path, max_bytes=_MAX_RENAME_MAP_BYTES)
-    if not isinstance(raw, dict):
-        return {}
     return {k: v for k, v in raw.items() if isinstance(k, str) and isinstance(v, str)}
 
 
@@ -259,6 +300,51 @@ def _flag_skip_reason(raw_flags: object) -> str | None:
     return f"flagged ({', '.join(str(flag) for flag in raw_flags)})"
 
 
+def _natural_key(text: str) -> tuple[tuple[int, int | str], ...]:
+    """Split `text` into numeric and text runs so ``10_tape`` sorts after ``2_tape``."""
+    return tuple(
+        (0, int(part)) if part.isdigit() else (1, part)
+        for part in _NATURAL_TOKEN_RE.split(text)
+        if part
+    )
+
+
+def _sort_clips_chronologically(clips: Sequence[CompileClip]) -> list[CompileClip]:
+    """Sort clips chronologically, anchoring untimed clips to their tape neighbors."""
+    by_day_tape: dict[tuple[str, str], list[CompileClip]] = {}
+    for clip in clips:
+        by_day_tape.setdefault((clip.day, clip.tape), []).append(clip)
+
+    keyed: list[
+        tuple[
+            tuple[str, str, int, tuple[tuple[int, int | str], ...], float, str],
+            CompileClip,
+        ]
+    ] = []
+    for (day, tape), group in by_day_tape.items():
+        group.sort(key=lambda c: (c.start, c.relpath))
+        tape_key = _natural_key(tape)
+        first_timed = next((c.time for c in group if c.time is not None), None)
+        last_timed: str | None = None
+        for clip in group:
+            if clip.time is not None:
+                last_timed = clip.time
+                anchor, pos = clip.time, 1
+            elif last_timed is not None:
+                # Untimed clip after a timed clip on the same tape: stay right after it.
+                anchor, pos = last_timed, 1
+            elif first_timed is not None:
+                # Untimed clip before the first timed clip on the same tape: stay before it.
+                anchor, pos = first_timed, 0
+            else:
+                # Entire (day, tape) has no timestamps: keep tape order at day start.
+                anchor, pos = "", 0
+            keyed.append(((day, anchor, pos, tape_key, clip.start, clip.relpath), clip))
+
+    keyed.sort(key=lambda item: item[0])
+    return [clip for _, clip in keyed]
+
+
 def load_categorized_clips(
     categorized_dir: Path,
 ) -> tuple[list[CompileClip], list[SkippedClip]]:
@@ -279,6 +365,7 @@ def load_categorized_clips(
         )
 
     rename_map = _load_rename_map(root)
+    cleaned_cache: dict[Path, bool] = {}
     clips: list[CompileClip] = []
     skipped: list[SkippedClip] = []
     for row in rows:
@@ -307,12 +394,14 @@ def load_categorized_clips(
             continue
         resolved, relpath = _resolve_clip_path(root, dest, rename_map)
         raw_time = vote.get("time") if isinstance(vote, dict) else None
-        time_str = raw_time if isinstance(raw_time, str) and raw_time else "00:00"
+        time_str = raw_time if isinstance(raw_time, str) and raw_time else None
         tape = str(row.get("tape") or "")
         raw_start = row.get("start")
         start = (
             float(raw_start)
-            if isinstance(raw_start, int | float) and not isinstance(raw_start, bool)
+            if isinstance(raw_start, int | float)
+            and not isinstance(raw_start, bool)
+            and math.isfinite(float(raw_start))
             else 0.0
         )
         clips.append(
@@ -324,10 +413,10 @@ def load_categorized_clips(
                 tape=tape,
                 start=start,
                 summary=_clip_summary(row, root, relpath, resolved.stem),
+                audio_cleaned=_is_audio_cleaned(row.get("source"), cleaned_cache),
             )
         )
-    clips.sort(key=lambda c: (c.day, c.time, c.tape, c.start))
-    return clips, skipped
+    return _sort_clips_chronologically(clips), skipped
 
 
 def filter_clips(
@@ -371,11 +460,16 @@ def build_units(
             buckets.setdefault(key, []).append(clip)
         subdir = out_dir / _GROUP_SUBDIRS[kind]
         for key in sorted(buckets):
+            target = (
+                subdir / key[:4] / f"{key}.mp4"
+                if kind in ("day", "month")
+                else subdir / f"{key}.mp4"
+            )
             units.append(
                 CompileUnit(
                     kind=kind,
                     key=key,
-                    output=subdir / f"{key}.mp4",
+                    output=target,
                     clips=tuple(buckets[key]),
                 )
             )

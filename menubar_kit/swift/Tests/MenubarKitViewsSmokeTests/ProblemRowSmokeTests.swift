@@ -65,6 +65,17 @@ private func inked(_ rep: NSBitmapImageRep, rows: Range<Int>? = nil) -> Set<Int>
   #expect(try bitmap(of: row(longReason, light: light)).pixelsHigh == firstLine)
 }
 
+@Test @MainActor func aTwoColumnHealthyRowRightAlignsItsDetail() throws {
+  let noTime = ProblemRow(light: .good, name: "Relay", detail: "healthy")
+  let rep = try bitmap(of: noTime)
+  let detailStart = Int(10 + LeadingColumn.width + LeadingColumn.spacing + HealthRow.nameWidth)
+  let detailInk = inked(rep).filter { $0 >= detailStart }
+  let minX = try #require(detailInk.min())
+  let maxX = try #require(detailInk.max())
+  #expect(maxX >= iconStart - 20)
+  #expect(minX > detailStart + 40)
+}
+
 @Test @MainActor func aCompactProblemRowStaysOneLineAndKeepsFullTooltip() throws {
   let multiLine = "Build failed (exit 2)\n" + endlessReason
   let compact = ProblemRow(

@@ -173,7 +173,7 @@ class BoundedStream:
         proc: subprocess.Popen[bytes] | None = None
         try:
             proc = subprocess.Popen(
-                boundedrun_spawn.resolve_argv(self._argv, self._spawn.env),
+                boundedrun_spawn.require_resolved_argv(self._argv, self._spawn.env),
                 cwd=self._spawn.cwd,
                 env=self._spawn.env,
                 # Never the caller's stdin: a child reading it would eat the caller's own.

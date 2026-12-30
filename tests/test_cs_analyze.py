@@ -170,7 +170,7 @@ class AnalyzeTapeTests(AnalyzeCase):
     def test_the_plan_holds_three_clips_split_by_the_gap_and_the_cut(self) -> None:
         plan = cs_plan.load_plan(self.analyze(FakeStages()) / "plan.json")
         spans = [(c.start, c.end) for c in plan.clips]
-        self.assertEqual(spans, [(0.0, 8.0), (10.0, 14.0), (14.0, 20.0)])
+        self.assertEqual(spans, [(0.0, 7.9), (10.1, 14.0), (14.0, 20.0)])
         self.assertEqual([b.kind for b in plan.boundaries], ["gap", "cut+clock"])
 
     def test_the_plan_records_the_tape_box_settings_and_version(self) -> None:

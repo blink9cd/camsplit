@@ -65,8 +65,11 @@ MODES: Final = (
     "uninstall-quick-action",
     "install-app",
     "uninstall-app",
+    "status-app",
     "build-portable",
 )
+#: The modes that accept --format.
+FORMAT_MODES: Final = frozenset({"status", "status-app"})
 #: The one mode --via-app goes with: the Quick Action's.
 VIA_APP_MODE: Final = "enqueue-and-drain"
 #: The one mode --python goes with.
@@ -104,6 +107,8 @@ modes:
                           =<path>) and the entry; refused from a linked worktree
   uninstall-app           remove the Dock app, only if the kit made it; the queue,
                           history and recorded roles stay
+  status-app              check whether the Dock app is installed and healthy;
+                          supports --format text|json (exit 0 healthy, 1 missing, 2 error)
   build-portable          build, sign, and optionally notarize a portable Homebrew
                           Dock app into --out-dir with zero build-machine paths
 
@@ -200,7 +205,7 @@ def build_parser(prog: str | None) -> argparse.ArgumentParser:
         choices=FORMATS,
         default=FORMATS[0],
         action=_StoreGiven,
-        help="--mode status's output: the text report, or the JSON status document",
+        help="--mode status or status-app output: the text report, or the JSON status document",
     )
     parser.add_argument(
         "--python",
@@ -282,8 +287,9 @@ def check_options(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
     if args.file is not None and not queueing:
         parser.error(f"--file goes with --mode {queue_modes} only")
     _check_jobs(parser, args)
-    if "format" in typed and args.mode != "status":
-        parser.error("--format goes with --mode status only")
+    if "format" in typed and args.mode not in FORMAT_MODES:
+        modes = " or ".join(sorted(FORMAT_MODES))
+        parser.error(f"--format goes with --mode {modes} only")
     if args.python is not None and args.mode != INSTALL_APP:
         parser.error(f"--python goes with --mode {INSTALL_APP} only")
     if "signing_config" in typed and args.mode not in SIGNING_MODES:
@@ -371,7 +377,16 @@ def main(
             _check_enqueue_items(parser, args, loaded)
         return dk_cli_modes.run_mode(
             _request(args),
-            _context(loaded, entry, home, seams, stop_seams, app_host, albums),
+            _context(
+                loaded,
+                entry,
+                home,
+                seams,
+                stop_seams,
+                app_host,
+                albums,
+                manifest_path=manifest,
+            ),
         )
     except (
         OSError,
@@ -431,6 +446,8 @@ def _context(
     stop_seams: dk_stop.StopSeams | None,
     app_host: HostFactory | None,
     albums: AlbumFinder | None,
+    *,
+    manifest_path: Path | None = None,
 ) -> dk_cli_modes.Context:
     """The handlers' context, each default filled with the real thing."""
     chosen_home = home or Path.home()
@@ -445,4 +462,5 @@ def _context(
         out=sys.stdout,
         app_host=app_host,
         albums=albums,
+        manifest_path=manifest_path,
     )

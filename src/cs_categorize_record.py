@@ -66,6 +66,7 @@ class Settings:
     ollama_models: Path = field(default_factory=default_ollama_models)
     clean_names: bool = False
     separate_notes: bool = False
+    reset_years: tuple[int, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -205,6 +206,7 @@ def record_doc(
             "ollama_models": str(settings.ollama_models),
             "clean_names": settings.clean_names,
             "separate_notes": settings.separate_notes,
+            "reset_years": list(settings.reset_years),
             "this_year": this_year,
         },
         "inputs": list(inputs),

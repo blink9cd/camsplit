@@ -32,6 +32,7 @@ about the machine comes through signed_app's `Host`, so a test passes a scripted
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import shutil
@@ -296,6 +297,8 @@ def install_app(
         dk_app_scratch.remove_old_cache(state, host.err)
         app_location.require_app_folder(final.parent, state, host.uid)
         staging = state / f".staging-{host.pid}"
+        if os.path.islink(staging):
+            raise Refused(f"staging path {staging} must not be a symbolic link")
         if staging.exists():
             shutil.rmtree(staging)
         make_private(staging)
@@ -387,7 +390,8 @@ def _remove_bundle(
     """Unregister *final*, move it aside into the state folder in one step, delete it.
 
     Moved first, so a failed delete never leaves half a bundle in Applications; what is
-    left aside, the next install's sweep removes.
+    left aside, the next install's sweep removes. When Applications and the state folder
+    sit on different volumes (``EXDEV``), falls back to removing *final* directly.
     """
     app_location.unregister(host, final)
     aside = state / f".old-{host.pid}-{final.name}"
@@ -395,6 +399,14 @@ def _remove_bundle(
         make_private(state)
         os.rename(final, aside)
     except OSError as error:
+        if error.errno == errno.EXDEV:
+            try:
+                shutil.rmtree(final)
+            except OSError as rm_error:
+                raise BuildFailed(
+                    f"could not remove {final} ({type(rm_error).__name__})"
+                ) from None
+            return
         raise BuildFailed(
             f"could not remove {final} ({type(error).__name__})"
         ) from None

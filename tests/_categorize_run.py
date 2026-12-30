@@ -20,6 +20,7 @@ sys.path[:0] = [str(_HERE.parent / "src"), str(_HERE)]
 
 import _categorize_fixtures as fx  # noqa: E402 - import follows the sys.path bootstrap above
 import cs_categorize  # noqa: E402 - same bootstrap
+import cs_stamp  # noqa: E402 - same bootstrap
 from cs_categorize import Request, Seams  # noqa: E402 - same bootstrap
 from cs_categorize_record import Settings  # noqa: E402 - same bootstrap
 from cs_categorize_tools import SceneJob  # noqa: E402 - same bootstrap
@@ -29,9 +30,10 @@ from cs_categorize_types import (  # noqa: E402 - same bootstrap
     TitleRead,
     Transcript,
 )
+from cs_types import ClockReading  # noqa: E402 - same bootstrap
 
 DATED = PurePosixPath("by_year/1997/1997-06-14_1541_family_clip01.mp4")
-UNDATED = PurePosixPath("undated/family_clip02.mp4")
+UNDATED = PurePosixPath("undated/no_date/family_clip02.mp4")
 TITLE = TitleRead(("HAPPY BIRTHDAY",), "read")
 SPEECH = Transcript("blow out the candles", "made")
 SCENE = Scene("A child blows out candles on a cake.", "made", model="qwen2.5vl:3b")
@@ -56,6 +58,8 @@ class FakeReads:
         self.transcribed: list[Path] = []
         self.on_title: list[Path] = []
         self.on_call: Callable[[], object] = lambda: None
+        self.reread_calls: list[Path] = []
+        self.extra_readings: dict[str, tuple[ClockReading, ...]] = {}
 
     def _note(self, scratch: Path) -> None:
         self.on_call()
@@ -109,10 +113,24 @@ class FakeReads:
         if self.stop_error is not None:
             raise self.stop_error
 
+    def reread_stamp(
+        self,
+        source: ClipSource,
+        *,
+        ffmpeg: str,
+        tesseract: str,
+        scratch: Path,
+        order: cs_stamp.DateOrder = "mdy",
+    ) -> tuple[ClockReading, ...]:
+        """Return canned supplementary readings for `source`, if any."""
+        self.reread_calls.append(source.path)
+        return self.extra_readings.get(source.path.name, ())
+
     def seams(self) -> Seams:
         return Seams(
             read_titles=self.read_titles, transcribe=self.transcribe,
             describe=self.describe, open_scene=self.open_scene,
+            reread_stamp=self.reread_stamp,
         )  # fmt: skip
 
 

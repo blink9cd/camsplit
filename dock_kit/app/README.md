@@ -142,8 +142,10 @@ as unavailable.
   the first `because` entry whose field is a whole number above its `above` gives the
   grayed button's reason, so one button can name two causes. Notifications and Clear
   Checked's confirmation read the offered actions alone; the pane draws
-  `RunDetail.buttons`, the fixed row whose enabled slots are exactly `RunDetail.intents`,
-  less the actions drawn under pictures (`Pictures`).
+  `RunDetail.buttonEntries` (collapsing `group`-tagged item actions into dropdown menus and
+  showing Stop only while running and Remove only while waiting), while `RunDetail.buttons`
+  keeps the flat fixed row whose enabled slots are exactly `RunDetail.intents`, less the
+  actions drawn under pictures (`Pictures`).
 - **Records.** What the window cannot read it says, rather than hiding it:
 
 | What the record holds | The window shows |

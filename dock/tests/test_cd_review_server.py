@@ -224,6 +224,49 @@ class ReviewServerHelpersTest(unittest.TestCase):
         self.assertEqual(err["kind"], "backend")
         self.assertEqual(err["detail"], "backend error")
 
+    def test_optional_tape_mismatch_and_post_read_timeout(self) -> None:
+        from email.message import Message
+
+        fake_dispatch = mock.Mock(return_value={"schema": 1, "exit": 0, "result": {}})
+        status, body = cd_review_server.handle_action(
+            token="t",
+            given_token="t",
+            payload={
+                "id": "r-6",
+                "action": "clean-clips",
+                "request": {"run_dir": str(_RUN), "tape": "/other/tape.mp4"},
+            },
+            dispatcher=fake_dispatch,
+            run_dir=_RUN,
+            tape=_TAPE,
+        )
+        self.assertEqual(status, 403)
+        self.assertFalse(body["ok"])
+        fake_dispatch.assert_not_called()
+
+        handler_cls = cd_review_server.make_handler(
+            token="tok",
+            port=8765,
+            index_bytes=b"<html></html>",
+            web_root=Path("/assets"),
+            run_dir=_RUN,
+            tape=_TAPE,
+            dispatcher=fake_dispatch,
+        )
+        handler = object.__new__(handler_cls)
+        headers = Message()
+        headers["Host"] = "127.0.0.1:8765"
+        headers["Origin"] = "http://127.0.0.1:8765"
+        headers["Sec-Fetch-Site"] = "same-origin"
+        headers[cd_review_server.TOKEN_HEADER] = "tok"
+        headers["Content-Length"] = "4"
+        handler.headers = headers
+        handler.path = "/api/action"
+        handler.rfile = mock.Mock(read=mock.Mock(side_effect=TimeoutError("slow")))
+        handler._send = mock.Mock()  # type: ignore[attr-defined]
+        handler.do_POST()  # type: ignore[attr-defined]
+        handler._send.assert_not_called()  # type: ignore[attr-defined]
+
 
 if __name__ == "__main__":  # pragma: no cover - direct entry point
     unittest.main()

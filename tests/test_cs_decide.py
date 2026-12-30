@@ -160,7 +160,7 @@ class BoundaryTableTests(unittest.TestCase):
             (Boundary(9.0, 10.0, "gap", "high", "blue gap of 1.0 s"),),
         )
         self.assertEqual(
-            [(c.start, c.end) for c in result.clips], [(0.0, 9.0), (10.0, 20.0)]
+            [(c.start, c.end) for c in result.clips], [(0.0, 8.9), (10.1, 20.0)]
         )
 
     def test_short_junk_is_a_glitch_not_a_gap(self) -> None:
@@ -222,26 +222,26 @@ class BoundaryTableTests(unittest.TestCase):
         sig = signals(20.0, {(0.0, 1.5): "snow", (18.5, 20.0): "snow"})
         result = decide(sig, DecideConfig())
         self.assertEqual(result.boundaries, ())
-        self.assertEqual([(c.start, c.end) for c in result.clips], [(1.5, 18.5)])
+        self.assertEqual([(c.start, c.end) for c in result.clips], [(1.6, 18.4)])
 
-    def test_edge_trim_records_the_trim_and_is_capped(self) -> None:
+    def test_edge_trim_records_the_trim_and_trims_contiguous_junk(self) -> None:
         (clip,) = decide(signals(20.0, {(0.0, 0.4): "unstable"}), DecideConfig()).clips
-        self.assertEqual((clip.start, clip.trim_head, clip.trim_tail), (0.4, 0.4, 0.0))
+        self.assertEqual((clip.start, clip.trim_head, clip.trim_tail), (0.5, 0.5, 0.0))
         sig = signals(
             20.0,
             {(9.0, 10.0): "blue", (10.0, 13.0): "unstable", (18.0, 20.0): "unstable"},
         )
         first, second = decide(sig, DecideConfig()).clips
-        self.assertEqual((first.start, first.end, first.trim_head), (0.0, 9.0, 0.0))
-        self.assertEqual((second.start, second.trim_head), (11.5, 1.5))
-        self.assertEqual((second.end, second.trim_tail), (18.5, 1.5))
+        self.assertEqual((first.start, first.end, first.trim_head), (0.0, 8.9, 0.0))
+        self.assertEqual((second.start, second.trim_head), (13.1, 3.1))
+        self.assertEqual((second.end, second.trim_tail), (17.9, 2.1))
 
     def test_a_short_clip_is_flagged_and_min_clip_drops_it(self) -> None:
         sig = signals(20.0, {(9.0, 10.0): "blue", (11.2, 12.0): "black"})
         clips = decide(sig, DecideConfig()).clips
         self.assertEqual([c.flags for c in clips], [(), ("short",), ()])
         kept = decide(sig, DecideConfig(min_clip_s=2.0)).clips
-        self.assertEqual([(c.index, c.start) for c in kept], [(1, 0.0), (2, 12.0)])
+        self.assertEqual([(c.index, c.start) for c in kept], [(1, 0.0), (2, 12.1)])
 
     def test_first_stamp_is_the_first_stable_reading_inside_the_clip(self) -> None:
         clock: list[tuple[float, datetime | None]] = [
@@ -253,7 +253,7 @@ class BoundaryTableTests(unittest.TestCase):
             signals(20.0, {(9.0, 10.0): "blue"}, clock=clock), DecideConfig()
         ).clips
         self.assertEqual(first.first_stamp, SIX)
-        self.assertEqual(second.first_stamp, LATER)
+        self.assertEqual(second.first_stamp, LATER + timedelta(seconds=1))
         (only,) = decide(signals(5.0), DecideConfig()).clips
         self.assertIsNone(only.first_stamp)
 
@@ -321,7 +321,7 @@ class EdgeCaseTests(unittest.TestCase):
             20.0, {(9.0, 10.0): "blue", (10.0, 10.2): "unstable", (10.2, 11.0): "black"}
         )
         spans = [(c.start, c.end) for c in decide(sig, DecideConfig()).clips]
-        self.assertEqual(spans, [(0.0, 9.0), (11.0, 20.0)])
+        self.assertEqual(spans, [(0.0, 8.9), (11.1, 20.0)])
 
     def test_empty_tape_has_no_clips(self) -> None:
         self.assertEqual(

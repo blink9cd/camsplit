@@ -12,7 +12,7 @@ import argparse
 import sys
 from datetime import date
 from pathlib import PurePosixPath
-from typing import Callable, Dict, List, Tuple, Union
+from typing import Callable, Dict, List, Optional, Sequence, Tuple, Union
 
 import os_schedule_gen as sa
 from sched_daily import DailySchedule, HourlySchedule, IntervalSchedule
@@ -27,6 +27,7 @@ Schedule = Union[
     WeeklySchedule, MultiDaySchedule, DailySchedule, HourlySchedule, IntervalSchedule
 ]
 Files = List[Tuple[str, bytes]]
+RenderOutput = Tuple[Files, List[str]]
 
 
 def _task_xml(
@@ -34,8 +35,8 @@ def _task_xml(
     args: argparse.Namespace,
     start: date,
     env: Dict[str, str],
-    prog: str,
-) -> Files:
+    description: str,
+) -> RenderOutput:
     """``<name>.xml``, UTF-16 with its byte-order mark, as ``schtasks /XML`` expects."""
     if env:
         raise ValueError(
@@ -48,17 +49,14 @@ def _task_xml(
         None,
         start,
         task_name="\\" + args.name,
-        description=args.description,
+        description=description,
         args=tuple(args.arg or ()),
         working_directory=args.working_directory,
         execution_limit=f"PT{args.time_limit_minutes}M",
         logon_type=args.logon_type,
     )
-    for warning in task_xml_warnings(
-        args.program, args.arg or (), args.working_directory
-    ):
-        print(f"{prog}: {warning}", file=sys.stderr)
-    return [(f"{args.name}.xml", xml.encode("utf-16"))]
+    warnings = task_xml_warnings(args.program, args.arg or (), args.working_directory)
+    return [(f"{args.name}.xml", xml.encode("utf-16"))], warnings
 
 
 def _systemd(
@@ -66,8 +64,8 @@ def _systemd(
     args: argparse.Namespace,
     start: date,
     env: Dict[str, str],
-    _prog: str,
-) -> Files:
+    description: str,
+) -> RenderOutput:
     """``<name>.service`` and ``<name>.timer``."""
     service, timer = sa.build_systemd_units(
         schedule,
@@ -75,7 +73,7 @@ def _systemd(
         None,
         args.path_env or "",
         unit_basename=args.name,
-        description=args.description,
+        description=description,
         args=tuple(args.arg or ()),
         working_directory=args.working_directory,
         time_limit_seconds=args.time_limit_minutes * 60,
@@ -84,7 +82,7 @@ def _systemd(
     return [
         (f"{args.name}.service", service.encode("utf-8")),
         (f"{args.name}.timer", timer.encode("utf-8")),
-    ]
+    ], []
 
 
 def _launchd(
@@ -92,8 +90,8 @@ def _launchd(
     args: argparse.Namespace,
     start: date,
     env: Dict[str, str],
-    _prog: str,
-) -> Files:
+    _description: str,
+) -> RenderOutput:
     """``<name>.plist``, logging to ``<log-dir>/<name>.{out,err}.log`` when asked."""
     logs = PurePosixPath(args.log_dir) if args.log_dir is not None else None
     plist = sa.build_launchd_plist(
@@ -112,7 +110,7 @@ def _launchd(
         ),
         environment=env,
     )
-    return [(f"{args.name}.plist", plist)]
+    return [(f"{args.name}.plist", plist)], []
 
 
 def _cron(
@@ -120,8 +118,8 @@ def _cron(
     args: argparse.Namespace,
     start: date,
     env: Dict[str, str],
-    _prog: str,
-) -> Files:
+    _description: str,
+) -> RenderOutput:
     """``<name>.crontab``: the one line, then a newline, as crontab(5) needs."""
     line = sa.build_cron_line(
         schedule,
@@ -132,11 +130,12 @@ def _cron(
         working_directory=args.working_directory,
         environment=env,
     )
-    return [(f"{args.name}.crontab", (line + "\n").encode("utf-8"))]
+    return [(f"{args.name}.crontab", (line + "\n").encode("utf-8"))], []
 
 
 _RENDERERS: Dict[
-    str, Callable[[Schedule, argparse.Namespace, date, Dict[str, str], str], Files]
+    str,
+    Callable[[Schedule, argparse.Namespace, date, Dict[str, str], str], RenderOutput],
 ] = {
     "task-xml": _task_xml,
     "systemd": _systemd,
@@ -152,15 +151,25 @@ def render_all(
     env: Dict[str, str],
     *,
     prog: str,
+    description: str,
+    targets: Optional[Sequence[str]] = None,
 ) -> Union[Files, str]:
     """Every chosen target's ``(name, bytes)`` pairs, or the refusal that stopped one."""
-    chosen = [target for target in TARGETS if target in (args.target or TARGETS)]
+    requested = targets if targets is not None else (args.target or TARGETS)
+    chosen = [target for target in TARGETS if target in requested]
     files: Files = []
+    warnings: List[str] = []
     for target in chosen:
         try:
-            files += _RENDERERS[target](schedule, args, start, env, prog)
+            rendered, target_warnings = _RENDERERS[target](
+                schedule, args, start, env, description
+            )
         except (ValueError, UnicodeEncodeError) as exc:
             return f"cannot render the {target} target: {with_cli_option(str(exc))}"
+        files += rendered
+        warnings += target_warnings
+    for warning in warnings:
+        print(f"{prog}: {warning}", file=sys.stderr)
     return files
 
 

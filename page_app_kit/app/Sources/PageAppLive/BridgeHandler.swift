@@ -203,7 +203,7 @@ public final class BridgeHandler {
       panels.confirm(words, from: source) { [weak self] in
         self?.receive(source, shapeNativeReply(id: id, reply: .confirmed($0)))
       }
-    case .openFile, .openSettings, .syncWindow, .openSecretSheet, .secretStatus:
+    case .openFile, .openSettings, .syncWindow, .openSecretSheet, .secretStatus, .renderPDF:
       runExtendedNative(id: id, request, source: source)
     }
   }
@@ -334,8 +334,28 @@ extension BridgeHandler {
       openSecretSheet(id: id, secretID: secretID, from: source)
     case .secretStatus(let secretID):
       secretStatus(id: id, secretID: secretID, to: source)
+    case .renderPDF(let path, let maxPages, let maxWidth):
+      renderPDF(id: id, path: path, maxPages: maxPages, maxWidth: maxWidth, to: source)
     default:
       break
+    }
+  }
+
+  /// Render pages of a local PDF off the main actor and reply with PNG data URLs.
+  private func renderPDF(
+    id: String, path: String, maxPages: Int, maxWidth: Int, to target: WindowRole
+  ) {
+    Task.detached(priority: .userInitiated) { [weak self] in
+      let rendered = PdfRenderer.render(path: path, maxPages: maxPages, maxWidth: maxWidth)
+      await MainActor.run {
+        guard let self else { return }
+        switch rendered {
+        case .success(let result):
+          self.receive(target, shapeNativeReply(id: id, reply: .pdfPages(result)))
+        case .failure(let error):
+          self.replyNative(id: id, error.description, to: target)
+        }
+      }
     }
   }
 

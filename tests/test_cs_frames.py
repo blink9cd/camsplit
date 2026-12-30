@@ -46,6 +46,8 @@ class FeaturesOfTests(unittest.TestCase):
         f = cs_frames.features_of(_plane(90), _plane(128), _plane(128), None, 0.5)
         self.assertEqual(f.y_std, 0.0)
         self.assertEqual(f.noise, 0.0)
+        self.assertEqual(f.v_noise, 0.0)
+        self.assertEqual(f.row_jump, 0.0)
         self.assertEqual(f.y_mean, 90.0)
         self.assertEqual(f.t, 0.5)
 
@@ -54,6 +56,7 @@ class FeaturesOfTests(unittest.TestCase):
         y = rng.integers(0, 256, size=(64, 96), dtype=np.uint8)
         f = cs_frames.features_of(y, _plane(128), _plane(128), None, 0.0)
         self.assertGreater(f.noise, 60)
+        self.assertGreater(f.v_noise, 60)
 
     def test_noise_is_the_horizontal_neighbor_difference_without_wrapping(self) -> None:
         # Columns alternate 0 and 200: every horizontal step is 200, every vertical one 0.
@@ -61,6 +64,16 @@ class FeaturesOfTests(unittest.TestCase):
         y = np.tile(np.array([0, 200], dtype=np.uint8), (4, 3))
         f = cs_frames.features_of(y, y, y, None, 0.0)
         self.assertEqual(f.noise, 200.0)
+        self.assertEqual(f.v_noise, 0.0)
+        self.assertEqual(f.row_jump, 0.0)
+
+    def test_v_noise_and_row_jump_measure_vertical_steps_without_wrapping(self) -> None:
+        # Rows alternate 0 and 200: horizontal diff is 0, vertical diff and row jump are 200.
+        y = np.tile(np.array([[0], [200]], dtype=np.uint8), (3, 4))
+        f = cs_frames.features_of(y, _plane(128), _plane(128), None, 0.0)
+        self.assertEqual(f.noise, 0.0)
+        self.assertEqual(f.v_noise, 200.0)
+        self.assertEqual(f.row_jump, 200.0)
 
     def test_motion_is_zero_without_a_previous_plane(self) -> None:
         f = cs_frames.features_of(_plane(10), _plane(128), _plane(128), None, 0.0)
@@ -81,7 +94,16 @@ class FeaturesOfTests(unittest.TestCase):
 
     def test_every_feature_is_a_plain_float(self) -> None:
         f = cs_frames.features_of(_plane(1), _plane(2), _plane(3), _plane(4), 0.1)
-        for value in (f.y_mean, f.y_std, f.u_mean, f.v_mean, f.noise, f.motion):
+        for value in (
+            f.y_mean,
+            f.y_std,
+            f.u_mean,
+            f.v_mean,
+            f.noise,
+            f.motion,
+            f.v_noise,
+            f.row_jump,
+        ):
             self.assertIs(type(value), float)
 
 

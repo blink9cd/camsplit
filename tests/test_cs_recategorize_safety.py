@@ -375,18 +375,24 @@ class RecategorizePlanM4Tests(unittest.TestCase):
         with self.assertRaises(InputError):
             cs_recategorize_plan.load_run(run_dir)
 
-        # Bool for numeric fields is rejected (falls back to safe numeric defaults)
+        # Bool for numeric fields is rejected with InputError
         doc["clips"][0]["flags"] = []
-        doc["clips"][0]["start"] = True
-        doc["clips"][0]["end"] = False
-        doc["clips"][0]["vote"]["share"] = True
-        doc["settings"]["min_confidence"] = True
-        doc_path.write_text(json.dumps(doc), encoding="utf-8", newline="\n")
-        loaded = cs_recategorize_plan.load_run(run_dir)
-        self.assertEqual(loaded.min_confidence, 0.8)
-        self.assertEqual(loaded.clips[0].source.start, 0.0)
-        self.assertEqual(loaded.clips[0].source.end, 0.0)
-        self.assertEqual(loaded.clips[0].vote.share, 0.0)
+        for patch in (
+            ("settings", "min_confidence", True),
+            ("clip", "start", True),
+            ("clip", "end", False),
+            ("vote", "share", True),
+        ):
+            mut = json.loads(json.dumps(doc))
+            if patch[0] == "settings":
+                mut["settings"][patch[1]] = patch[2]
+            elif patch[0] == "clip":
+                mut["clips"][0][patch[1]] = patch[2]
+            else:
+                mut["clips"][0]["vote"][patch[1]] = patch[2]
+            doc_path.write_text(json.dumps(mut), encoding="utf-8", newline="\n")
+            with self.assertRaises(InputError):
+                cs_recategorize_plan.load_run(run_dir)
 
     def test_shift_warns_when_matching_undated_clips(self) -> None:
         run_dir = _make_run(self.root, clean_names=True, separate_notes=True)

@@ -12,9 +12,13 @@ of those branches provable only by inference.
 
 from __future__ import annotations
 
+import os
+import stat
+import types
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import mock
 
 import pyproject_config as pc
 from _fixtures import OTHER_TABLE as _OTHER_TABLE
@@ -231,3 +235,129 @@ class MalformedTableAndOptionalReadTest(unittest.TestCase):
             ),
             {"allow": [(base / "sub").resolve()]},
         )
+
+
+class DownwardWalkJunctionPruneTest(unittest.TestCase):
+    """Downward ``.gates.toml`` discovery skips junctions, reparse points, and vanished dirs."""
+
+    def test_walk_descendant_gates_skips_junctions_reparse_and_vanished_dirs(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            kept = repo / "kept"
+            junc = repo / "junc"
+            rep = repo / "rep"
+            for d in (kept, junc, rep):
+                d.mkdir(parents=True)
+                (d / ".gates.toml").write_text(
+                    '[widget_gate]\nexclude = ["x"]\n',
+                    encoding="utf-8",
+                    newline="\n",
+                )
+            (repo / ".git").mkdir()
+            real_lstat = os.lstat
+
+            def fake_lstat(path: object, *args: object, **kwargs: object) -> object:
+                if Path(str(path)) == rep:
+                    return types.SimpleNamespace(
+                        st_mode=stat.S_IFDIR | 0o755, st_file_attributes=0x400
+                    )
+                return real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+            with (
+                mock.patch.object(
+                    os.path,
+                    "isjunction",
+                    side_effect=lambda p: Path(str(p)) == junc,
+                    create=True,
+                ),
+                mock.patch.object(os, "lstat", side_effect=fake_lstat),
+            ):
+                sources = pc.read_gate_sources("widget_gate", repo)
+            self.assertEqual([s.path for s in sources], [kept / ".gates.toml"])
+            import pjcfg_ops
+
+            with mock.patch.object(os, "lstat", side_effect=OSError("gone")):
+                self.assertTrue(pjcfg_ops._is_dir_link_or_reparse(kept))
+
+    def test_walk_descendant_gates_skips_symlink_reparse_and_vanished_files(
+        self,
+    ) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp).resolve() / "repo"
+            kept = repo / "kept"
+            sym = repo / "sym"
+            rep = repo / "rep"
+            gone = repo / "gone"
+            for d in (kept, sym, rep, gone):
+                d.mkdir(parents=True)
+                (d / ".gates.toml").write_text(
+                    '[widget_gate]\nexclude = ["x"]\n',
+                    encoding="utf-8",
+                    newline="\n",
+                )
+            (repo / ".git").mkdir()
+            real_lstat = os.lstat
+
+            def fake_lstat(path: object, *args: object, **kwargs: object) -> object:
+                target = Path(str(path))
+                if target == sym / ".gates.toml":
+                    return types.SimpleNamespace(
+                        st_mode=stat.S_IFLNK | 0o777, st_file_attributes=0
+                    )
+                if target == rep / ".gates.toml":
+                    return types.SimpleNamespace(
+                        st_mode=stat.S_IFREG | 0o644, st_file_attributes=0x400
+                    )
+                if target == gone / ".gates.toml":
+                    raise OSError("vanished")
+                return real_lstat(path, *args, **kwargs)  # type: ignore[arg-type]
+
+            with mock.patch.object(os, "lstat", side_effect=fake_lstat):
+                sources = pc.read_gate_sources("widget_gate", repo)
+            self.assertEqual([s.path for s in sources], [kept / ".gates.toml"])
+
+
+class StripCoveringForTest(unittest.TestCase):
+    """``strip_covering_for`` and ``strip_covering_excludes`` control boundary stripping."""
+
+    def test_strip_covering_for_drops_covering_excludes_while_keeping_narrower(
+        self,
+    ) -> None:
+        root = Path("/proj").resolve()
+        parent = root / "parent"
+        child = parent / "child"
+        bodies = {
+            parent / ".gates.toml": (
+                '[widget_gate]\nexclude = ["child", "other", "child/inner", "."]\n'
+            ),
+            child / ".gates.toml": '[widget_gate]\nexclude = ["local"]\n',
+        }
+        inner_res = pc.read_gate_path_lists(
+            "widget_gate",
+            child / "inner",
+            keys=("exclude",),
+            stop=root,
+            strip_covering_for=child,
+            is_file=bodies.__contains__,
+            read_text=bodies.__getitem__,
+        )
+        self.assertEqual(
+            inner_res["exclude"],
+            (
+                (parent / "other").resolve(),
+                (parent / "child" / "inner").resolve(),
+                (child / "local").resolve(),
+            ),
+        )
+        unstripped = pc.read_gate_path_lists(
+            "widget_gate",
+            child,
+            keys=("exclude",),
+            stop=root,
+            strip_covering_excludes=False,
+            is_file=bodies.__contains__,
+            read_text=bodies.__getitem__,
+        )
+        self.assertIn(child, unstripped["exclude"])

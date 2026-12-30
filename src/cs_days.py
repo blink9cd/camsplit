@@ -12,7 +12,7 @@ from __future__ import annotations
 from bisect import bisect_left, bisect_right
 from collections import Counter
 from collections.abc import Iterable, Iterator, Sequence
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time, timedelta
 from itertools import pairwise
 from typing import Protocol
 
@@ -24,6 +24,9 @@ TIME_DECIMALS = 6
 REASON_DATE_ONLY = "cut, date-only stamp"
 # Exactly one day on is a recording running past midnight, not a new recording.
 MIDNIGHT_STEP = timedelta(days=1)
+# Clock-time window consistent with a recording running past midnight.
+MIDNIGHT_BEFORE_MIN = time(22, 0)
+MIDNIGHT_AFTER_MAX = time(3, 0)
 # The fewest parsed days a vote needs: one reading alone cannot outvote a misread.
 MIN_VOTERS = 2
 # Two consecutive stable days, and one such pair with a date boundary's reason.
@@ -127,15 +130,33 @@ def day_steps(days: Sequence[ClockReading]) -> Iterator[DayChange]:
             yield (a, b), f"date change {_change_text(a, b)}"
 
 
+def _is_midnight_rollover(before: ClockReading, after: ClockReading) -> bool:
+    """True when `before -> after` is a +1 day step consistent with running past midnight.
+
+    When clock times are absent on either side, +1 day is treated as a possible midnight
+    rollover. When both sides carry clock times, only `before >= 22:00` and `after <= 03:00`
+    is suppressed as midnight.
+    """
+    if _day(after) - _day(before) != MIDNIGHT_STEP:
+        return False
+    if before.stamp is None or after.stamp is None:
+        return True
+    return (
+        before.stamp.time() >= MIDNIGHT_BEFORE_MIN
+        and after.stamp.time() <= MIDNIGHT_AFTER_MAX
+    )
+
+
 def marked(steps: Iterable[DayChange]) -> Iterator[DayChange]:
-    """The steps a date boundary may mark: all but one day on, a recording running past midnight."""
-    return (s for s in steps if _day(s[0][1]) - _day(s[0][0]) != MIDNIGHT_STEP)
+    """The steps a date boundary may mark: all but a +1 day midnight rollover."""
+    return (s for s in steps if not _is_midnight_rollover(*s[0]))
 
 
 def day_changes(days: Sequence[ClockReading]) -> Iterator[DayChange]:
-    """Each pair of consecutive stable days that differ, but not by exactly one day on.
+    """Each pair of consecutive stable days that differ, excluding +1 day midnight rollovers.
 
-    One day on is a recording running past midnight, no change.
+    A +1 day step is treated as a midnight rollover (not a boundary) when either reading
+    has no clock time or the times fall in the 22:00-03:00 rollover window.
 
     Yields the pair and the reason a `date` boundary between them would carry.
     """

@@ -28,6 +28,8 @@ public enum NativeAction: String, CaseIterable, Sendable {
   case openSecretSheet = "open-secret-sheet"
   /// Query configured/mode status of a declared secret without reading its value.
   case secretStatus = "secret-status"
+  /// Render pages of a local PDF file to PNG data URLs via PDFKit.
+  case renderPDF = "render-pdf"
 }
 
 /// One message the page posted, once it passed every check.

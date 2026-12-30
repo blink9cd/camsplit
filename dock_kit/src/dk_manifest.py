@@ -228,6 +228,7 @@ def parse_manifest(document: object, tool_dir: Path) -> Manifest:
     toml_switches = (
         () if declared_switches is None else parse_toml_switches(declared_switches)
     )
+    _check_secret_switch_conflicts(secrets, toml_switches)
     top_record = None if record is None else parse_record(record)
     _check_under_settings(top_record, actions, settings)
     accepts = parse_accepts(fields["accepts"])
@@ -273,6 +274,29 @@ def _settings(
                 f"{label}: {SETTINGS_PLACEHOLDER} needs declared settings"
             )
     return settings, groups
+
+
+def _check_secret_switch_conflicts(
+    secrets: Sequence[SecretSpec], toml_switches: Sequence[TomlSwitchSpec]
+) -> None:
+    """Refuse target-format or (target, section, key) collisions across secrets and switches."""
+    secret_formats = {spec.target: spec.format for spec in secrets}
+    secret_toml_keys = {
+        (spec.target, spec.section, spec.key)
+        for spec in secrets
+        if spec.format == "toml_key"
+    }
+    for index, switch in enumerate(toml_switches):
+        fmt = secret_formats.get(switch.target)
+        if fmt is not None and fmt != "toml_key":
+            raise ManifestError(
+                f"toml_switches[{index}].target conflicts with {fmt} secret: {switch.target!r}"
+            )
+        if (switch.target, switch.section, switch.key) in secret_toml_keys:
+            raise ManifestError(
+                f"toml_switches[{index}] conflicts with secret {switch.section}.{switch.key}"
+                f" in {switch.target!r}"
+            )
 
 
 def _check_under_settings(
@@ -394,7 +418,8 @@ def _fill_from_last_match(spec: SummarySpec, stdout: str) -> str | None:
 
 def _last_match_values(spec: SummarySpec, stdout: str) -> dict[str, str] | None:
     """The last matching line's groups and *spec*'s sums, or None when none is usable."""
-    matches = [m for m in map(spec.pattern.search, stdout.splitlines()) if m]
+    lines = (line.removesuffix("\r") for line in stdout.split("\n"))
+    matches = [m for m in map(spec.pattern.search, lines) if m]
     if not matches:
         return None
     # A group that took no part reads as its default, so a sum adds the default too.

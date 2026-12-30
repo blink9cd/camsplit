@@ -20,7 +20,12 @@ import cs_compile_cards
 import cs_names
 import cs_probe
 import cs_proc
-from cs_errors import InputError, ProcessError, UsageError
+from cs_compile_poster import (
+    concat_copy_argv as concat_copy_argv,
+    concat_list_bytes as concat_list_bytes,
+    mux_chapters_argv as mux_chapters_argv,
+)
+from cs_errors import InputError
 
 #: Memory bound for one compile ffmpeg invocation (4 GiB, matching cut and clean).
 COMPILE_MEMORY_LIMIT: Final = 4 << 30
@@ -32,16 +37,19 @@ ENCODE_TIMEOUT_PER_S: Final = 10.0
 TARGET_AUDIO_RATE: Final = 48000
 #: Standard stereo channel count for normalized compilations.
 TARGET_AUDIO_CHANNELS: Final = 2
+#: Consistent MP4 video track timescale for normalized segments and date cards.
+VIDEO_TRACK_TIMESCALE: Final = 30000
+#: Audio fade-in / fade-out duration in seconds to prevent clip-seam clicks.
+AUDIO_FADE_S: Final = 0.04
 #: Fallback frame rate when a source clip reports an unusable rate.
 DEFAULT_FPS_STR: Final = "30000/1001"
 #: Fallback SD color space (BT.601 / NTSC).
 DEFAULT_COLOR_SPACE: Final = "smpte170m"
-_CONTROL_CHARS: Final = ("\n", "\r", "\x00")
 _STREAM_ENTRIES: Final = (
     "format=duration:"
     "stream=codec_type,codec_name,profile,width,height,sample_aspect_ratio,"
     "pix_fmt,r_frame_rate,avg_frame_rate,time_base,field_order,"
-    "color_space,color_primaries,color_trc,"
+    "color_space,color_primaries,color_transfer,"
     "sample_rate,channels,sample_fmt,channel_layout:"
     "stream_disposition=attached_pic:"
     "stream_tags=rotate:"
@@ -159,8 +167,10 @@ def _parse_rotation(video: dict[str, Any]) -> int:
                 raw = entry["rotation"]
                 if not isinstance(raw, bool):
                     try:
-                        return round(float(raw)) % 360
-                    except (TypeError, ValueError):
+                        val = float(raw)
+                        if math.isfinite(val):
+                            return round(val) % 360
+                    except (TypeError, ValueError, OverflowError):
                         continue
     tags = video.get("tags")
     if isinstance(tags, dict):
@@ -206,7 +216,7 @@ def probe_stream(
     stdout = runner(probe_argv(ffprobe, path), cs_probe.PROBE_TIMEOUT_S).stdout
     try:
         return _stream_from_doc(json.loads(stdout))
-    except (ValueError, KeyError, TypeError) as exc:
+    except (ValueError, KeyError, TypeError, RecursionError) as exc:
         raise InputError(f"cannot probe {path}: {cs_names.error_text(exc)}") from exc
 
 
@@ -217,7 +227,7 @@ def _stream_from_doc(doc: Any) -> StreamInfo:
         (
             s
             for s in streams
-            if s.get("codec_type") == "video" and not cs_probe._is_attached_pic(s)
+            if s.get("codec_type") == "video" and not cs_probe.is_attached_pic(s)
         ),
         None,
     )
@@ -226,14 +236,17 @@ def _stream_from_doc(doc: Any) -> StreamInfo:
     duration = float(doc["format"]["duration"])
     if not math.isfinite(duration) or duration < 0:
         raise InputError(f"invalid duration: {duration}")
+    width, height = int(video["width"]), int(video["height"])
+    if width <= 0 or height <= 0:
+        raise InputError(f"invalid video dimensions: {width}x{height}")
     fps_str = str(video.get("r_frame_rate", ""))
     audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
     return StreamInfo(
         duration=duration,
         video_codec=str(video.get("codec_name", "")),
         video_profile=str(video.get("profile", "")),
-        width=int(video["width"]),
-        height=int(video["height"]),
+        width=width,
+        height=height,
         sar=_clean_sar(video.get("sample_aspect_ratio")),
         pix_fmt=str(video.get("pix_fmt", "")),
         fps_str=fps_str,
@@ -248,7 +261,7 @@ def _stream_from_doc(doc: Any) -> StreamInfo:
         time_base=_clean_color(video.get("time_base")),
         avg_frame_rate=_clean_color(video.get("avg_frame_rate")),
         color_primaries=_clean_color(video.get("color_primaries")),
-        color_trc=_clean_color(video.get("color_trc")),
+        color_trc=_clean_color(video.get("color_transfer")),
         audio_sample_fmt=None if audio is None else _opt_str(audio.get("sample_fmt")),
         audio_channel_layout=None
         if audio is None
@@ -290,33 +303,47 @@ def _compat_key(info: StreamInfo) -> tuple[object, ...]:
     )
 
 
-def _even(value: int, fallback: int) -> int:
+def _even(value: int) -> int:
     """Return a positive even dimension, rounding odd values up by 1."""
-    if value <= 0:
-        return fallback
     return value + (value % 2)
 
 
-def target_profile_from(first: StreamInfo) -> TargetProfile:
-    """Derive a clean square-pixel normalized target profile from a group's first clip."""
+def _single_profile_from(first: StreamInfo) -> TargetProfile:
+    """Derive a clean square-pixel normalized target profile from one clip."""
     max_dim = cs_compile_cards.MAX_CARD_DIMENSION
+    if first.width <= 0 or first.height <= 0:
+        raise InputError(f"invalid video dimensions: {first.width}x{first.height}")
     if first.width > max_dim or first.height > max_dim:
         raise InputError(
             f"video dimensions exceed {max_dim}px: {first.width}x{first.height}"
         )
     sar_num, sar_den = _parse_sar(first.sar)
-    if first.width > 0 and first.width * sar_num > max_dim * sar_den:
+    if first.width * sar_num > max_dim * sar_den:
         raise InputError(
             f"SAR-scaled width exceeds {max_dim}px: {first.width}*{first.sar}"
         )
-    raw_width = round(first.width * sar_num / sar_den) if first.width > 0 else 0
-    width = _even(raw_width, 720)
-    height = _even(first.height, 480)
+    width = _even(round(first.width * sar_num / sar_den))
+    height = _even(first.height)
+    if width < 2 or height < 2:
+        raise InputError(f"SAR-scaled video dimensions too small: {width}x{height}")
     if first.rotation % 180 == 90:
         width, height = height, width
     fps_str = first.fps_str if 1.0 <= first.fps <= 120.0 else DEFAULT_FPS_STR
     color = "bt709" if first.color_space == "bt709" else DEFAULT_COLOR_SPACE
     return TargetProfile(width=width, height=height, fps_str=fps_str, color_space=color)
+
+
+def target_profile_from(source: StreamInfo | Sequence[StreamInfo]) -> TargetProfile:
+    """Derive a normalized target profile (modal with largest-area tie-break for sequences)."""
+    if isinstance(source, StreamInfo):
+        return _single_profile_from(source)
+    if not source:
+        raise InputError("cannot derive target profile from empty stream list")
+    counts: dict[TargetProfile, int] = {}
+    for info in source:
+        prof = _single_profile_from(info)
+        counts[prof] = counts.get(prof, 0) + 1
+    return max(counts, key=lambda p: (counts[p], p.width * p.height))
 
 
 def encode_timeout(seconds: float) -> float:
@@ -332,31 +359,23 @@ def run_ffmpeg(argv: Sequence[str], timeout: float) -> subprocess.CompletedProce
 
 
 def run_ffmpeg_pipe(argv: Sequence[str], payload: bytes, timeout: float) -> None:
-    """Run ffmpeg feeding `payload` on stdin under timeout and COMPILE_MEMORY_LIMIT."""
-    with cs_proc._bounded_errors(argv, timeout, COMPILE_MEMORY_LIMIT):
-        done = cs_proc.bounded_run.run_bounded_bytes(
-            list(argv),
-            timeout=timeout,
-            stdin_bytes=payload,
-            memory_limit=COMPILE_MEMORY_LIMIT,
-        )
-    if done.returncode != 0:
-        tail = done.stderr.decode(errors="replace")[-cs_proc.STDERR_TAIL_CHARS :]
-        raise ProcessError(f"{argv[0]} exited {done.returncode}: {tail}")
+    """Run ffmpeg feeding internal generated `payload` on stdin under COMPILE_MEMORY_LIMIT.
+
+    Only internally-generated bytes (PNG cards, RGBA overlays, concat lists, FFMETADATA1)
+    are piped here; any media file input is still read via `cs_probe.input_args`.
+    """
+    cs_proc.run_bounded_pipe(argv, payload, timeout, memory_limit=COMPILE_MEMORY_LIMIT)
 
 
 def _color_flags(color_space: str) -> list[str]:
-    """Consistent color metadata flags matching `color_space`."""
-    if color_space == "bt709":
-        return [
-            "-colorspace", "bt709",
-            "-color_primaries", "bt709",
-            "-color_trc", "bt709",
-        ]  # fmt: skip
+    """Consistent container and H.264 VUI color metadata flags for `color_space`."""
+    cs = "bt709" if color_space == "bt709" else DEFAULT_COLOR_SPACE
     return [
-        "-colorspace", "smpte170m",
-        "-color_primaries", "smpte170m",
-        "-color_trc", "smpte170m",
+        "-colorspace", cs,
+        "-color_primaries", cs,
+        "-color_trc", cs,
+        "-color_range", "tv",
+        "-x264-params", f"colorprim={cs}:transfer={cs}:colormatrix={cs}",
     ]  # fmt: skip
 
 
@@ -369,7 +388,10 @@ def card_encode_argv(
     preset: str,
     audio_bitrate: str,
 ) -> list[str]:
-    """Build ffmpeg argv looping one piped PNG date-card frame with silent stereo AAC."""
+    """Build ffmpeg argv looping one piped PNG date-card frame with exact frames and AAC."""
+    fps = _parse_fps(profile.fps_str) or _parse_fps(DEFAULT_FPS_STR)
+    frames = max(1, round(fps * cs_compile_cards.CARD_DURATION_S))
+    exact_dur = frames / fps
     graph = (
         "[0:v]loop=loop=-1:size=1:start=0,setsar=1,format=yuv420p[v];"
         f"anullsrc=cl=stereo:r={TARGET_AUDIO_RATE}[a]"
@@ -380,7 +402,8 @@ def card_encode_argv(
         "-i", "pipe:0",
         "-filter_complex", graph,
         "-map", "[v]", "-map", "[a]",
-        "-t", f"{cs_compile_cards.CARD_DURATION_S:g}",
+        "-frames:v", str(frames), "-t", f"{exact_dur:.6f}",
+        "-video_track_timescale", str(VIDEO_TRACK_TIMESCALE),
         "-c:v", "libx264", "-crf", str(crf), "-preset", preset,
         *_color_flags(profile.color_space),
         "-c:a", "aac", "-ar", str(TARGET_AUDIO_RATE),
@@ -405,9 +428,12 @@ def normalize_clip_argv(
     crf: int,
     preset: str,
     audio_bitrate: str,
+    duration: float | None = None,
+    audio_cleaned: bool = False,
 ) -> list[str]:
-    """Build ffmpeg argv normalizing `clip` (SAR-aware) to `profile` with optional corner RGBA."""
+    """Build ffmpeg argv normalizing `clip` (SAR, loudness, fades, apad) to `profile`."""
     scale = (
+        "setpts=PTS-STARTPTS,"
         "scale=trunc(iw*sar/2)*2:ih,setsar=1,"
         f"scale={profile.width}:{profile.height}:"
         "force_original_aspect_ratio=decrease,"
@@ -416,82 +442,57 @@ def normalize_clip_argv(
     )
     if corner_overlay:
         v_chain = (
-            f"[0:v]{scale}[base];"
+            f"[0:v:0]{scale}[base];"
             f"[base][1:v]overlay=0:0:"
             f"enable='between(t,0,{cs_compile_cards.CORNER_DURATION_S:g})':"
             "eof_action=repeat,format=yuv420p[v]"
         )
     else:
-        v_chain = f"[0:v]{scale},format=yuv420p[v]"
+        v_chain = f"[0:v:0]{scale},format=yuv420p[v]"
 
     if has_audio:
-        a_chain = (
-            f"[0:a:0]aresample={TARGET_AUDIO_RATE}:async=1,"
-            f"aformat=sample_rates={TARGET_AUDIO_RATE}:channel_layouts=stereo[a]"
+        fade_out = (
+            f",afade=t=out:st={max(0.0, duration - AUDIO_FADE_S):.3f}:d={AUDIO_FADE_S:g}"
+            if duration is not None and duration > 0
+            else ""
         )
-        shortest_flags: list[str] = []
+        norm_stage = (
+            ""
+            if audio_cleaned
+            else "dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled,"
+        )
+        a_chain = (
+            f"[0:a:0]aresample={TARGET_AUDIO_RATE}:async=1,asetpts=PTS-STARTPTS,"
+            f"aformat=sample_rates={TARGET_AUDIO_RATE}:channel_layouts=stereo,"
+            f"{norm_stage}"
+            f"afade=t=in:d={AUDIO_FADE_S:g}{fade_out},apad[a]"
+        )
+        dur_flags = (
+            ["-t", f"{duration:.6f}"]
+            if duration is not None and duration > 0
+            else ["-shortest"]
+        )
     else:
         a_chain = f"anullsrc=cl=stereo:r={TARGET_AUDIO_RATE}[a]"
-        shortest_flags = ["-shortest"]
+        dur_flags = ["-shortest"]
 
     size = f"{profile.width}x{profile.height}"
-    if corner_overlay:
-        return [
-            ffmpeg, "-v", "error", "-y",
-            *cs_probe.input_args(clip), "-i", cs_proc.ffmpeg_file(clip),
-            "-f", "rawvideo", "-pix_fmt", "rgba", "-s", size, "-r", "1",
-            "-i", "pipe:0",
-            "-filter_complex", f"{v_chain};{a_chain}",
-            "-map", "[v]", "-map", "[a]", *shortest_flags,
-            "-c:v", "libx264", "-crf", str(crf), "-preset", preset,
-            *_color_flags(profile.color_space),
-            "-c:a", "aac", "-ar", str(TARGET_AUDIO_RATE),
-            "-ac", str(TARGET_AUDIO_CHANNELS), "-b:a", audio_bitrate,
-            "-movflags", "+faststart", cs_proc.ffmpeg_file(out),
-        ]  # fmt: skip
+    corner_inputs = (
+        ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", size, "-r", "1", "-i", "pipe:0"]
+        if corner_overlay
+        else []
+    )
+    stdin_flag = [] if corner_overlay else ["-nostdin"]
     return [
-        ffmpeg, "-v", "error", "-y",
+        ffmpeg, "-v", "error", *stdin_flag, "-y",
         *cs_probe.input_args(clip), "-i", cs_proc.ffmpeg_file(clip),
+        *corner_inputs,
         "-filter_complex", f"{v_chain};{a_chain}",
-        "-map", "[v]", "-map", "[a]", *shortest_flags,
+        "-map", "[v]", "-map", "[a]", *dur_flags,
+        "-video_track_timescale", str(VIDEO_TRACK_TIMESCALE),
         "-c:v", "libx264", "-crf", str(crf), "-preset", preset,
         *_color_flags(profile.color_space),
         "-c:a", "aac", "-ar", str(TARGET_AUDIO_RATE),
         "-ac", str(TARGET_AUDIO_CHANNELS), "-b:a", audio_bitrate,
         "-movflags", "+faststart", cs_proc.ffmpeg_file(out),
-    ]  # fmt: skip
-
-
-def concat_list_bytes(segments: Sequence[Path]) -> bytes:
-    """Build an ffmpeg concat demuxer script referencing each local segment via ``file:``."""
-    lines: list[str] = []
-    for seg in segments:
-        raw = str(seg)
-        if any(ch in raw for ch in _CONTROL_CHARS):
-            raise UsageError(
-                f"concat segment path contains control characters: {raw!r}"
-            )
-        escaped = raw.replace("'", "'\\''")
-        lines.append(f"file 'file:{escaped}'\n")
-    return "".join(lines).encode("utf-8")
-
-
-def concat_copy_argv(ffmpeg: str, out: Path) -> list[str]:
-    """Build ffmpeg argv stream-copy concatenating segments listed on ``pipe:0``."""
-    return [
-        ffmpeg, "-v", "error", "-y",
-        "-f", "concat", "-safe", "0", "-protocol_whitelist", "file,pipe",
-        "-i", "pipe:0",
-        "-c", "copy", "-movflags", "+faststart", cs_proc.ffmpeg_file(out),
-    ]  # fmt: skip
-
-
-def mux_chapters_argv(ffmpeg: str, source_mp4: Path, out: Path) -> list[str]:
-    """Build ffmpeg argv remuxing `source_mp4` with FFMETADATA1 chapters piped on ``pipe:0``."""
-    return [
-        ffmpeg, "-v", "error", "-y",
-        *cs_probe.input_args(source_mp4), "-i", cs_proc.ffmpeg_file(source_mp4),
-        "-f", "ffmetadata", "-i", "pipe:0",
-        "-map", "0", "-map_metadata", "0", "-map_chapters", "1",
-        "-c", "copy", "-movflags", "+faststart", cs_proc.ffmpeg_file(out),
     ]  # fmt: skip

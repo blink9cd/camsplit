@@ -51,8 +51,12 @@ _RUN_SCOPED_ACTIONS: Final = frozenset(
         "keep-outputs",
     }
 )
-#: Actions that also require `request["tape"]` to match the session's pinned tape.
-_TAPE_SCOPED_ACTIONS: Final = frozenset({"cut-plan", "compare-clip"})
+#: Actions that always require `request["tape"]` to match the session's pinned tape.
+_TAPE_SCOPED_ACTIONS: Final = frozenset({"cut-plan"})
+#: Actions whose optional `request["tape"]`, when supplied, must match the pinned tape.
+_OPTIONAL_TAPE_SCOPED_ACTIONS: Final = frozenset(
+    {"compare-clip", "clean-clips", "categorize-clips", "keep-outputs"}
+)
 #: Keys allowed in server-pinned global defaults forwarded to doctor / setup-models.
 _DOCTOR_DEFAULT_KEYS: Final = frozenset(
     {"work", "whisper_model", "vad_model", "ollama_models", "caption_model"}
@@ -180,6 +184,12 @@ def handle_action(
             return _native_error(msg_id, "run_dir does not match session")
         if action in _TAPE_SCOPED_ACTIONS and (
             current_tape is None or body.get("tape") != str(current_tape)
+        ):
+            return _native_error(msg_id, "tape does not match session")
+        if (
+            action in _OPTIONAL_TAPE_SCOPED_ACTIONS
+            and body.get("tape") is not None
+            and (current_tape is None or body.get("tape") != str(current_tape))
         ):
             return _native_error(msg_id, "tape does not match session")
         if action == "keep-outputs" and (

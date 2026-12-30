@@ -19,6 +19,7 @@ Imported by ``bounded_run`` and this ``src/``'s siblings alone. Standard library
 
 from __future__ import annotations
 
+import codecs
 import contextlib
 import io
 import subprocess
@@ -220,7 +221,18 @@ class CappedChild:
         """What was read of each stream, or its *last* bytes, as the ``Popen`` was asked for it."""
         found: list[_Output] = []
         for pipe, kept in zip((self._proc.stdout, self._proc.stderr), self.kept):
-            data = kept if last is None else kept[-last:]
+            if last is not None and len(kept) > last:
+                data = kept[-last:]
+                if (
+                    isinstance(pipe, io.TextIOWrapper)
+                    and codecs.lookup(pipe.encoding).name == "utf-8"
+                ):
+                    skip = 0
+                    while skip < len(data) and 0x80 <= data[skip] <= 0xBF:
+                        skip += 1
+                    data = data[skip:]
+            else:
+                data = kept
             if pipe is None:
                 found.append(None)
             elif isinstance(pipe, io.TextIOWrapper):

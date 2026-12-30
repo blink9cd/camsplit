@@ -31,6 +31,7 @@ import dk_cli_modes  # noqa: E402 - on sys.path once _dk_app_fixtures is importe
 import dk_handoff  # noqa: E402 - on sys.path once _dk_app_fixtures is imported
 import dk_manifest  # noqa: E402 - on sys.path once _dk_app_fixtures is imported
 import dk_quick_action  # noqa: E402 - on sys.path once _dk_app_fixtures is imported
+import dk_spool  # noqa: E402 - on sys.path once _dk_app_fixtures is imported
 
 _PROG = "example_entry.py"
 #: An installing shell's PATH, invented.
@@ -56,6 +57,7 @@ class AppCliCase(unittest.TestCase):
     """main run on the scripted host, its streams kept."""
 
     def setUp(self) -> None:
+        self.enterContext(mock.patch.object(dk_spool, "is_win32", return_value=False))
         self.kit: AppKit = make_app_kit(self)
         self.runner = Recorder()
         self.out = ""
@@ -160,9 +162,14 @@ class UninstallAppModeTest(AppCliCase):
             self.assertEqual(self.run_cli("--mode", "uninstall-app"), 2)
         self.assertIn("could not run: the app modes need signed_app", self.err)
 
+    @unittest.skipIf(sys.platform == "win32", "macOS app install requires POSIX")
     def test_uninstall_after_install(self) -> None:
-        self.run_cli("--mode", "install-app")
+        self.assertEqual(self.run_cli("--mode", "install-app"), 0)
+        self.assertEqual(self.run_cli("--mode", "status-app"), 0)
+        self.assertEqual(self.run_cli("--mode", "status-app", "--format", "json"), 0)
+        self.assertEqual(json.loads(self.out)["verdict"], "healthy")
         self.assertEqual(self.run_cli("--mode", "uninstall-app"), 0)
+        self.assertEqual(self.run_cli("--mode", "status-app"), 1)
         self.assertFalse(self.kit.installed().exists())
         self.assertFalse((self.kit.state / dk_handoff.APP_FILE).exists())
 

@@ -11,9 +11,10 @@ Like the rest of the library, it runs on Python 3.12 or newer, this repository's
 floor.
 
 Entry point assumptions: ``main`` parses with the parent's ``build_parser`` and hands the
-namespace to ``run``, which reads the output
-directory, writes only inside it, and prints one path per written file on stdout. Every
-refusal goes to stderr with the exit code the epilog states.
+namespace to ``run``, which writes into ``--output-dir`` (printing one path per written
+file on stdout), prints to ``--stdout``, or delegates ``--install`` / ``--uninstall``
+(dry-run unless ``--apply`` is given) to ``sched_install``. Every refusal goes to stderr
+with the exit code the epilog states.
 """
 
 from __future__ import annotations
@@ -26,16 +27,18 @@ import secrets
 import sys
 from datetime import date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, List, Optional, Tuple, Union
+from typing import TYPE_CHECKING, Callable, List, Optional, Sequence, Tuple, Union
 
 if TYPE_CHECKING:
     from sched_install import InstallHost
 
-# The two sibling libraries the parser needs, resolved from this file's own location
-# (two folders up, beside this tool's folder), never from the working directory.
-_UTILITIES = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(_UTILITIES / "help_formatter"))
-sys.path.insert(0, str(_UTILITIES / "stdio_utf8"))
+# This tool's root and the two sibling libraries the parser needs, resolved from this
+# file's own location (two folders up, beside this tool's folder), never from the working directory.
+_ROOT = Path(__file__).resolve().parents[1]
+_UTILITIES = _ROOT.parent
+for _lib in (_ROOT, _UTILITIES / "help_formatter", _UTILITIES / "stdio_utf8"):
+    if str(_lib) not in sys.path:  # pragma: no branch - idempotent on re-import
+        sys.path.append(str(_lib))
 
 import os_schedule_gen as sa  # noqa: E402 - the builders this front end renders through
 import stdio_utf8  # noqa: E402 - reached by the insert above
@@ -46,6 +49,7 @@ from sched_daily import (  # noqa: E402
     parse_daily_time,
 )
 from sched_escape import (  # noqa: E402
+    MAX_JOB_NAME_LENGTH,
     cli_input_refusal,
     is_valid_job_name,
     parse_env_pairs,
@@ -111,7 +115,8 @@ HELP = {
     "name": (
         "Job name: the systemd unit, the launchd Label, the task \\<name> and every "
         "file name. Letters, digits, '.', '_' and '-' only, starting with a letter "
-        "or digit."
+        f"or digit, with no trailing '.' (1..{MAX_JOB_NAME_LENGTH} chars, not a "
+        "reserved Windows device name)."
     ),
     "time": (
         "24-hour time of day it fires (required unless --every-hour, --every-minutes, "
@@ -126,7 +131,7 @@ HELP = {
         f"Repeat every N minutes ({MIN_INTERVAL_MINUTES}..{MAX_INTERVAL_MINUTES}); "
         "cannot be combined with --time, --day or --every-hour."
     ),
-    "program": "The executable to run.",
+    "program": "The executable to run (required unless --uninstall is given).",
     "arg": (
         "One argument word for the program, repeatable, in order. Write a word "
         "starting with '-' as --arg=--mode."
@@ -151,13 +156,14 @@ HELP = {
     ),
     "work": (
         "The working directory in every artifact (cron enters it with cd); each "
-        "scheduler's own default when omitted. Must be absolute; systemd and cron "
-        "need a POSIX one."
+        "scheduler's own default when omitted. Must be absolute; systemd, launchd, and "
+        "cron need a POSIX one."
     ),
     "path": "PATH for the job under systemd, launchd and cron; inherited when omitted.",
     "logs": (
-        "An absolute directory for launchd's StandardOutPath and StandardErrorPath, "
-        "<DIR>/<name>.out.log and .err.log; launchd discards the output when omitted."
+        "An absolute POSIX directory for launchd's StandardOutPath and "
+        "StandardErrorPath, <DIR>/<name>.out.log and .err.log; launchd discards the "
+        "output when omitted."
     ),
     "limit": (
         "The task's ExecutionTimeLimit (PT<n>M) and systemd's TimeoutStartSec; "
@@ -173,7 +179,8 @@ def job_name(value: str) -> str:
     if not is_valid_job_name(value):
         raise argparse.ArgumentTypeError(
             f"use letters, digits, '.', '_' and '-' only, starting with a letter or "
-            f"digit (1..128 chars, not a reserved Windows name): {value!r}"
+            f"digit, with no trailing '.' (1..{MAX_JOB_NAME_LENGTH} chars, not a "
+            f"reserved Windows name): {value!r}"
         )
     return value
 
@@ -234,14 +241,14 @@ def _refuse(message: str) -> int:
     return EXIT_BAD_INPUT
 
 
-def _open_output_dir(path: Path) -> Optional[int]:
+def open_dir_nofollow(path: Path) -> Optional[int]:
     """Anchor *path* as a POSIX directory fd without following symlinks (None on Windows)."""
     if os.name != "posix":  # pragma: no cover - Windows lacks dir_fd
         return None
     return os.open(path, _DIR_OPEN_FLAGS)
 
 
-def _name_exists(path: Path, dir_fd: Optional[int]) -> bool:
+def name_exists_in_dir(path: Path, dir_fd: Optional[int]) -> bool:
     """True when *path* already exists (including as a dangling symlink)."""
     if dir_fd is None:  # pragma: no cover - Windows lacks dir_fd
         return os.path.lexists(path)
@@ -250,6 +257,19 @@ def _name_exists(path: Path, dir_fd: Optional[int]) -> bool:
     except FileNotFoundError:
         return False
     return True
+
+
+def report_exists(paths: Sequence[Path], prog: str, *, wrote_any: bool = False) -> int:
+    """Print collision errors on stderr and return ``EXIT_EXISTS``."""
+    for path in paths:
+        print(f"{prog}: {path} already exists", file=sys.stderr)
+    note = (
+        "stopped after writing earlier file(s); pass --force to overwrite"
+        if wrote_any
+        else "nothing was written; pass --force to overwrite"
+    )
+    print(f"{prog}: {note}", file=sys.stderr)
+    return EXIT_EXISTS
 
 
 def _create_temporary(path: Path, dir_fd: Optional[int]) -> "Tuple[int, str]":
@@ -293,14 +313,7 @@ def _write_all(
         try:
             _write_atomically(path, data, force=force, dir_fd=dir_fd)
         except FileExistsError:
-            print(f"{_prog()}: {path} already exists", file=sys.stderr)
-            note = (
-                "stopped after writing earlier file(s); pass --force to overwrite"
-                if wrote_any
-                else "nothing was written; pass --force to overwrite"
-            )
-            print(f"{_prog()}: {note}", file=sys.stderr)
-            return EXIT_EXISTS
+            return report_exists([path], _prog(), wrote_any=wrote_any)
         except OSError as exc:
             return _refuse(f"could not write {path}: {exc}")
         wrote_any = True
@@ -309,7 +322,10 @@ def _write_all(
 
 
 def _validate_and_render(
-    args: argparse.Namespace, *, today: Callable[[], date]
+    args: argparse.Namespace,
+    *,
+    today: Callable[[], date],
+    target_override: Optional[Sequence[str]] = None,
 ) -> "Union[Files, int]":
     """Validate schedule/program options and render targets; return Files or exit code."""
     if not args.program:
@@ -333,9 +349,20 @@ def _validate_and_render(
     )
     if isinstance(schedule, str):
         return _refuse(schedule)
-    if args.description is None:
-        args.description = f"Scheduled job {args.name}"
-    rendered = render_all(schedule, args, args.start_date or today(), env, prog=_prog())
+    description = (
+        args.description
+        if args.description is not None
+        else f"Scheduled job {args.name}"
+    )
+    rendered = render_all(
+        schedule,
+        args,
+        args.start_date or today(),
+        env,
+        prog=_prog(),
+        description=description,
+        targets=target_override,
+    )
     if isinstance(rendered, str):
         return _refuse(rendered)
     return rendered
@@ -356,7 +383,9 @@ def run(
         return sched_install.run_install_or_uninstall(
             args,
             host=host,
-            render_fn=lambda: _validate_and_render(args, today=today),
+            render_fn=lambda target: _validate_and_render(
+                args, today=today, target_override=(target,)
+            ),
             write_fn=_write_atomically,
             refuse_fn=_refuse,
             prog=_prog(),
@@ -380,19 +409,13 @@ def run(
     files = [(args.output_dir / name, data) for name, data in rendered]
     try:
         args.output_dir.mkdir(mode=_DIR_MODE, parents=True, exist_ok=True)
-        dir_fd = _open_output_dir(args.output_dir)
+        dir_fd = open_dir_nofollow(args.output_dir)
     except OSError as exc:
         return _refuse(f"could not create {args.output_dir}: {exc}")
     try:
-        existing = [path for path, _data in files if _name_exists(path, dir_fd)]
+        existing = [path for path, _data in files if name_exists_in_dir(path, dir_fd)]
         if existing and not args.force:
-            for path in existing:
-                print(f"{_prog()}: {path} already exists", file=sys.stderr)
-            print(
-                f"{_prog()}: nothing was written; pass --force to overwrite",
-                file=sys.stderr,
-            )
-            return EXIT_EXISTS
+            return report_exists(existing, _prog())
         return _write_all(files, force=bool(args.force), dir_fd=dir_fd)
     finally:
         if dir_fd is not None:  # pragma: no branch - POSIX always opens an int fd

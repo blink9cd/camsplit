@@ -12,14 +12,17 @@ import sys
 import unittest
 from collections.abc import Sequence
 from pathlib import Path
+from unittest import mock
 
 _KIT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(_KIT.parent / "atomic_write"))
 sys.path.insert(0, str(_KIT.parent / "bounded_run"))
 sys.path.insert(0, str(_KIT / "src"))
 
 import bounded_run  # noqa: E402 - on sys.path from the line above
 import dk_manifest_fields  # noqa: E402 - on sys.path from the line above
 import dk_notify  # noqa: E402 - on sys.path from the line above
+import dk_spool  # noqa: E402 - on sys.path from the line above
 
 #: A title holding a quote, a backslash and a leading dash, the three that break naive quoting.
 HOSTILE_TITLE = '-e "do shell script \\"x\\"'
@@ -52,7 +55,8 @@ def timing_out_runner(argv: Sequence[str]) -> int:
 def sent(title: str, message: str) -> list[str]:
     """The argv `notify` hands its runner for *title* and *message*."""
     recorder = Recorder()
-    dk_notify.notify(title, message, recorder)
+    with mock.patch.object(dk_spool, "is_win32", return_value=False):
+        dk_notify.notify(title, message, recorder)
     return recorder.calls[0]
 
 
@@ -79,7 +83,8 @@ class ArgvShapeTests(unittest.TestCase):
         self.assertEqual(sent("a", "b")[:-2], sent(HOSTILE_TITLE, "-x")[:-2])
 
     def test_success_is_true(self) -> None:
-        self.assertTrue(dk_notify.notify("t", "m", Recorder(0)))
+        with mock.patch.object(dk_spool, "is_win32", return_value=False):
+            self.assertTrue(dk_notify.notify("t", "m", Recorder(0)))
 
 
 class CleaningTests(unittest.TestCase):
@@ -120,13 +125,16 @@ class FailureTests(unittest.TestCase):
     """A failed notification is False, never an exception."""
 
     def test_a_nonzero_exit_is_false(self) -> None:
-        self.assertFalse(dk_notify.notify("t", "m", Recorder(1)))
+        with mock.patch.object(dk_spool, "is_win32", return_value=False):
+            self.assertFalse(dk_notify.notify("t", "m", Recorder(1)))
 
     def test_an_os_error_is_false(self) -> None:
-        self.assertFalse(dk_notify.notify("t", "m", raising_runner))
+        with mock.patch.object(dk_spool, "is_win32", return_value=False):
+            self.assertFalse(dk_notify.notify("t", "m", raising_runner))
 
     def test_a_timeout_is_false(self) -> None:
-        self.assertFalse(dk_notify.notify("t", "m", timing_out_runner))
+        with mock.patch.object(dk_spool, "is_win32", return_value=False):
+            self.assertFalse(dk_notify.notify("t", "m", timing_out_runner))
 
 
 @unittest.skipUnless(Path("/usr/bin/osascript").exists(), "needs macOS osascript")

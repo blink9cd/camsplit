@@ -99,6 +99,66 @@ class CondenseSceneTest(unittest.TestCase):
     def test_empty_or_punctuation_only_returns_empty(self) -> None:
         self.assertEqual(cs_categorize_names.condense_scene("   ... ::: "), "")
 
+    def test_compound_clothing_removed_cleanly(self) -> None:
+        self.assertEqual(
+            cs_categorize_names.condense_scene(
+                "A child in a shirt and red pants stands near the porch."
+            ),
+            "Child stands near the porch",
+        )
+        self.assertEqual(
+            cs_categorize_names.condense_scene(
+                "A person wearing a jacket and tie stands on a stage."
+            ),
+            "Person stands on a stage",
+        )
+
+    def test_extended_lead_patterns_stripped(self) -> None:
+        self.assertEqual(
+            cs_categorize_names.condense_scene(
+                "From behind, a child is walking down a hallway."
+            ),
+            "Child walking down a hallway",
+        )
+        self.assertEqual(
+            cs_categorize_names.condense_scene(
+                "A series of frames depicting children playing in the snow."
+            ),
+            "Children playing in the snow",
+        )
+
+    def test_raised_budget_and_dangling_phrase_trimming(self) -> None:
+        self.assertEqual(cs_categorize_names.MAX_TITLE_WORDS, 12)
+        self.assertEqual(cs_categorize_names.MAX_TITLE_CHARS, 72)
+        self.assertEqual(
+            cs_categorize_names.condense_scene(
+                "A child is playing in a living room with a music box."
+            ),
+            "Child playing in a living room with a music box",
+        )
+        self.assertEqual(
+            cs_categorize_names.condense_scene(
+                "A boy is dribbling a soccer ball across the field."
+            ),
+            "Boy dribbling a soccer ball across the field",
+        )
+        self.assertEqual(
+            cs_categorize_names.condense_scene("Children playing together next to"),
+            "Children playing together",
+        )
+        self.assertEqual(
+            cs_categorize_names.condense_scene("Child standing in a park holding"),
+            "Child standing in a park",
+        )
+        self.assertEqual(
+            cs_categorize_names.condense_scene("People sitting in a room wearing"),
+            "People sitting in a room",
+        )
+        self.assertEqual(
+            cs_categorize_names.condense_scene("Person standing on a porch that"),
+            "Person standing on a porch",
+        )
+
 
 class CompactTapeTagTest(unittest.TestCase):
     """compact_tape_tag shortens vendor batch slugs and cleans generic slugs."""
@@ -232,7 +292,9 @@ class PickSummaryAndPlacementTest(unittest.TestCase):
         placed = cs_categorize_names.clean_placement(src, vote, flags, scene, None)
         self.assertEqual(
             placed.relpath,
-            PurePosixPath("undated/T2-1 c11 - Holding a child in a grassy area.mp4"),
+            PurePosixPath(
+                "undated/no_date/T2-1 c11 - Holding a child in a grassy area.mp4"
+            ),
         )
 
         placed_no_summary = cs_categorize_names.clean_placement(
@@ -240,7 +302,21 @@ class PickSummaryAndPlacementTest(unittest.TestCase):
         )
         self.assertEqual(
             placed_no_summary.relpath,
-            PurePosixPath("undated/T2-1 c11.mp4"),
+            PurePosixPath("undated/no_date/T2-1 c11.mp4"),
+        )
+
+        placed_untrusted = cs_categorize_names.clean_placement(
+            src,
+            DateVote(date(1986, 1, 1), None, 1.0, 5, 5, ""),
+            (Flag.RESET_CLOCK,),
+            scene,
+            None,
+        )
+        self.assertEqual(
+            placed_untrusted.relpath,
+            PurePosixPath(
+                "undated/untrusted_date/T2-1 c11 - Holding a child in a grassy area.mp4"
+            ),
         )
 
     def test_clean_placement_refuses_no_day_without_flags(self) -> None:
@@ -296,7 +372,7 @@ class CategorizeCleanNamesIntegrationTest(OrchestratorCase):
         self.assertEqual(
             outcome.records[1].destination,
             PurePosixPath(
-                "undated/family c02 - Child blowing out birthday candles.mp4"
+                "undated/no_date/family c02 - Child blowing out birthday candles.mp4"
             ),
         )
 
@@ -326,7 +402,7 @@ class CategorizeCleanNamesIntegrationTest(OrchestratorCase):
         )
         self.assertEqual(
             outcome.records[1].destination,
-            PurePosixPath("undated/family c02 - Beach Day.mp4"),
+            PurePosixPath("undated/no_date/family c02 - Beach Day.mp4"),
         )
 
         # With neither scene nor title text, falls back to clean date + compact tag
@@ -339,7 +415,7 @@ class CategorizeCleanNamesIntegrationTest(OrchestratorCase):
         )
         self.assertEqual(
             outcome_no_title.records[1].destination,
-            PurePosixPath("undated/family c02.mp4"),
+            PurePosixPath("undated/no_date/family c02.mp4"),
         )
 
 

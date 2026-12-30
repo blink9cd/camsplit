@@ -83,7 +83,7 @@ private func switchSpec(
 }
 
 @MainActor
-@Test func statusModelLoadsAndTogglesTomlSwitches() throws {
+@Test func statusModelLoadsAndTogglesTomlSwitches() async throws {
   _ = NSApplication.shared
   let scratch = try LiveScratch()
   let home = scratch.path("home")
@@ -99,9 +99,8 @@ private func switchSpec(
      ]}
     """#
   let settings = try JSONDecoder().decode(AppSettings.self, from: Data(settingsJSON.utf8))
-  let model = StatusModel(settings: settings)
-  model.tomlSwitchHome = home
-  model.refreshTomlSwitches()
+  let model = StatusModel(settings: settings, tomlSwitchHome: home)
+  await model.refreshTomlSwitches()?.value
 
   let appleSpec = try #require(model.tomlSwitchSpecs.first)
   #expect(model.tomlSwitchValues["source_apple"] == true)

@@ -86,6 +86,7 @@ class ParseRecipeTests(unittest.TestCase):
             '[{"kind": "snow", "seconds": Infinity}]',
             '[{"kind": "rec", "seconds": 1}]',
             '[{"kind": "rec", "seconds": 1, "epoch": "soon"}]',
+            '[{"kind": "rec", "seconds": 1, "epoch": "2000-01-01T00:00:00+00:00"}]',
             '[{"kind": "rec", "seconds": 1, "epoch": 5}]',
             '[{"kind": "snow", "seconds": 1, "epoch": "2000-01-01T00:00:00"}]',
             '[{"kind": "rec", "seconds": 1, "epoch": "2000-01-01", "pattern": -1}]',

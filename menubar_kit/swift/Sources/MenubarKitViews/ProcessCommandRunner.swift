@@ -6,18 +6,20 @@
 // MenubarKitViewsSmokeTests target.
 import Foundation
 import MenubarKitCore
-import os
 
 /// `CommandRunner` over `posix_spawn`: each command runs in a process group of its own,
-/// with standard input on /dev/null, its output capped, and its standard error's tail kept,
-/// and always reports by its timeout plus `graceSeconds`.
+/// with stdin on /dev/null, stdout capped, and stderr's tail kept, reporting by its
+/// timeout plus `command.termGraceSeconds` (default `Command.defaultTermGraceSeconds`)
+/// and `graceSeconds`.
 ///
 /// The deadline, not end-of-file, ends the wait: a grandchild that inherited standard
 /// output can hold the pipe open after the command itself is gone, so the reader polls
-/// and gives up when told, and the whole process group is killed at the timeout.
+/// and gives up when told, and the whole process group receives `SIGTERM` (escalating to
+/// `SIGKILL` after `termGraceSeconds`) at the timeout.
 ///
-/// `start` is `run` with a `CommandHandle` whose `cancel()` kills the group sooner. A
-/// canceled run reports `.exited(code: 128 + SIGKILL, ...)`; callers read cancellation from
+/// `start` is `run` with a `CommandHandle` whose `cancel()` stops the group sooner
+/// (`SIGTERM`, then `SIGKILL` if anything remains after `termGraceSeconds`). A canceled
+/// run always reports `.exited(code: 128 + SIGKILL, ...)`; callers read cancellation from
 /// the handle's `isCanceled`, never from the outcome.
 @MainActor
 public final class ProcessCommandRunner: CommandRunner {
@@ -39,7 +41,7 @@ public final class ProcessCommandRunner: CommandRunner {
   }
 
   /// A runner using an injected base environment (augmented with Homebrew bin paths at spawn).
-  init(environment: @escaping @Sendable () -> [String: String]) {
+  public init(environment: @escaping @Sendable () -> [String: String]) {
     self.environment = environment
   }
 
@@ -54,10 +56,11 @@ public final class ProcessCommandRunner: CommandRunner {
     }
   }
 
-  /// Run `command` as `run` does, and return a handle whose `cancel()` kills its process
-  /// group at once rather than at the timeout.
+  /// Run `command` as `run` does, and return a handle whose `cancel()` stops its process
+  /// group sooner (`SIGTERM`, escalating to `SIGKILL` after `termGraceSeconds`) rather than
+  /// waiting for the timeout.
   ///
-  /// `done` still fires exactly once. After a cancel the outcome is
+  /// `done` still fires exactly once. After a cancel the outcome is always reported as
   /// `.exited(code: 128 + SIGKILL, ...)` with whatever output arrived; `CommandOutcome` has
   /// no cancel flag, so read cancellation from the handle's `isCanceled`, which is already
   /// true when `done` runs.
@@ -77,10 +80,14 @@ public final class ProcessCommandRunner: CommandRunner {
   /// How long one slice of a cancelable wait for the exit lasts, before the cancel flag is
   /// read again: the most a cancel waits before its kill.
   nonisolated static let cancelPollSeconds = 0.05
+  /// How long `runBlocking` waits for the leader to become reapable after a timeout/cancel
+  /// kill before handing reaping off to the waiter thread.
+  nonisolated static let reapWaitSeconds = 1.0
 
-  /// Run `command` to its end, its timeout, or a cancel through `cancel`, blocking the
-  /// calling thread for at most the timeout, plus `graceSeconds` (one shared wait for both
-  /// pipes), plus one second for each of the two readers to stop.
+  /// Run `command` to its end, timeout, or cancel, blocking for at most timeout +
+  /// `command.termGraceSeconds` (default `Command.defaultTermGraceSeconds`) for
+  /// `SIGTERM`-then-`SIGKILL` + `graceSeconds` (shared by both pipes) + 1 s per reader
+  /// + `reapWaitSeconds`.
   nonisolated static func runBlocking(
     _ command: Command,
     cancel: CancelFlag? = nil,
@@ -97,56 +104,41 @@ public final class ProcessCommandRunner: CommandRunner {
     let reader = OutputReader(descriptor: spawned.output, cap: maxOutputBytes, keep: .head)
     // Both pipes are read at once, so neither fills and stalls the command.
     let errorReader = OutputReader(descriptor: spawned.error, cap: maxErrorBytes, keep: .tail)
-    let exited = DispatchSemaphore(value: 0)
-    let status = OSAllocatedUnfairLock<Int32?>(initialState: nil)
-    Thread {
-      let code = spawned.waitForExit()
-      status.withLock { $0 = code }
-      exited.signal()
-    }.start()
+    let coordinator = ReapCoordinator(
+      waitWithoutReaping: { spawned.waitWithoutReaping() },
+      reap: { spawned.reap() })
     let deadline = DispatchTime.now() + command.timeoutSeconds
-    let inTime = waitForExit(exited, until: deadline, cancel: cancel)
+    let inTime = coordinator.waitForExit(
+      until: deadline, cancel: cancel, pollSeconds: cancelPollSeconds)
     // From here a cancel is a no-op: either one already landed, and the run reports as
     // canceled, or the run's own ending stands.
     let canceled = cancel?.finish() ?? false
-    // The wait ends early on a cancel or the timeout, and either kills the group. A cancel
-    // that landed after an in-time exit kills nothing: the leader is already reaped, so its
-    // group id may have been reused. It still reports as canceled, agreeing with the flag.
-    if !inTime { spawned.killGroup() }
+    // The wait ends early on a cancel or the timeout, and either kills the group. The leader
+    // stays unreaped until after cleanup so the kernel cannot reuse its pid/pgid while
+    // `killGroup` or `forceKillGroup` still targets `-pid` (or `pid` on `setpgid` escape).
+    if !inTime { spawned.killGroup(graceSeconds: command.termGraceSeconds) }
     // After an exit, a stray child may still hold the pipe; after a kill, the reader needs
     // a moment to see the end. Either way the wait is bounded, and anything still in the
-    // group is killed. A stray that left the group (`setsid`) and closed its output is
-    // neither seen nor killed: it can outlive the report, though it holds nothing the
-    // report waits on.
+    // group is killed while the leader's zombie still pins the process group id. A stray
+    // that left the group (`setsid`) and closed its output is neither seen nor killed: it
+    // can outlive the report, though it holds nothing the report waits on.
     // One grace period for both pipes: the second reader gets only what the first left.
     let graceEnd = ProcessInfo.processInfo.systemUptime + graceSeconds
     let outputDone = reader.finished(within: graceSeconds)
     let remaining = max(graceEnd - ProcessInfo.processInfo.systemUptime, 0)
     if !(outputDone && errorReader.finished(within: remaining)) {
-      spawned.killGroup()
+      spawned.forceKillGroup()
     }
     let output = reader.stop()
     let errorBytes = errorReader.stop()
     let errorTail = CommandOutcome.errorTail(from: errorBytes)
+    // Reap the leader when already exited, or after a bounded post-kill wait. If the leader
+    // is still stuck (e.g. D-state), hand reaping off to the waiter thread instead of hanging.
+    let code = coordinator.reapOrHandOff(inTime: inTime, waitSeconds: reapWaitSeconds)
     // A cancel reports the kill it made, whatever the command's own status would have been.
     if canceled { return .exited(code: 128 + SIGKILL, output: output, errorTail: errorTail) }
-    guard inTime, let code = status.withLock({ $0 }) else { return .timedOut }
+    guard inTime, let code else { return .timedOut }
     return .exited(code: code, output: output, errorTail: errorTail)
-  }
-
-  /// Whether `exited` was signaled by `deadline`. With a `cancel` flag the wait runs in
-  /// `cancelPollSeconds` slices and also ends, false, once the flag is set; without one it is
-  /// a single wait.
-  nonisolated private static func waitForExit(
-    _ exited: DispatchSemaphore, until deadline: DispatchTime, cancel: CancelFlag?
-  ) -> Bool {
-    guard let cancel else { return exited.wait(timeout: deadline) == .success }
-    while !cancel.isCanceled {
-      let slice = min(deadline, .now() + cancelPollSeconds)
-      if exited.wait(timeout: slice) == .success { return true }
-      if DispatchTime.now() >= deadline { return false }
-    }
-    return false
   }
 }
 
@@ -205,17 +197,69 @@ private struct SpawnedGroup: Sendable {
     return (ends[0], ends[1])
   }
 
-  /// Wait for the command itself to exit; its exit code, or 128 plus the killing signal.
-  func waitForExit() -> Int32 {
-    var status: Int32 = 0
-    while waitpid(pid, &status, 0) == -1, errno == EINTR {}
-    let signal = status & 0x7f
-    return signal == 0 ? (status >> 8) & 0xff : 128 + signal
+  /// Block until the command itself exits, leaving it unreaped (`WNOWAIT`) so its pid/pgid
+  /// cannot be reused before `killGroup` or `forceKillGroup` finishes.
+  /// Returns `true` when `waitid` observed the exit, or `false` on a non-`EINTR` error.
+  func waitWithoutReaping() -> Bool {
+    var info = siginfo_t()
+    while true {
+      if waitid(P_PID, id_t(pid), &info, WEXITED | WNOWAIT) == 0 { return true }
+      if errno != EINTR { return false }
+    }
   }
 
-  /// Kill every process in the command's group, strays included.
-  func killGroup() {
-    kill(-pid, SIGKILL)
+  /// Reap the exited command and return its exit code (or 128 plus the killing signal),
+  /// or `nil` if `waitpid` fails with a non-`EINTR` error.
+  func reap() -> Int32? {
+    var status: Int32 = 0
+    while true {
+      let result = waitpid(pid, &status, 0)
+      if result == pid {
+        let signal = status & 0x7f
+        return signal == 0 ? (status >> 8) & 0xff : 128 + signal
+      }
+      if result == -1 && errno == EINTR { continue }
+      return nil
+    }
+  }
+
+  /// How long `killGroup` waits after `SIGTERM` before escalating to `SIGKILL`, so a
+  /// leader can trap `SIGTERM` and reap child sessions of its own.
+  static let termGraceSeconds: Double = Command.defaultTermGraceSeconds
+  /// How often `killGroup` polls whether the process group has exited after `SIGTERM`.
+  private static let termPollSeconds: Double = 0.025
+
+  /// Whether `kill(-pid, signal)` reported the process group is gone (`ESRCH`) or unreachable
+  /// (`EPERM`, which macOS returns when only zombies remain in the group). On either error,
+  /// an unreaped leader may have escaped via `setpgid` (with or without a zombie child left
+  /// behind), so kill `pid` directly while it is still pinned unreaped.
+  private func groupUnreachable(signal: Int32) -> Bool {
+    if kill(-pid, signal) == 0 { return false }
+    guard errno == ESRCH || errno == EPERM else { return false }
+    _ = kill(pid, SIGKILL)
+    return true
+  }
+
+  /// Ask every process in the command's group to exit cleanly with `SIGTERM`, wait up to
+  /// `termGraceSeconds` for the group to vanish, and escalate to `SIGKILL` if anything
+  /// remains.
+  func killGroup(graceSeconds: Double = Self.termGraceSeconds) {
+    if groupUnreachable(signal: SIGTERM) { return }
+    let deadline = ProcessInfo.processInfo.systemUptime + graceSeconds
+    while ProcessInfo.processInfo.systemUptime < deadline {
+      if groupUnreachable(signal: 0) { return }
+      Thread.sleep(forTimeInterval: Self.termPollSeconds)
+    }
+    if groupUnreachable(signal: 0) { return }
+    forceKillGroup()
+  }
+
+  /// Force-kill any stray process still in the command's group and the unreaped leader `pid`
+  /// directly (safe while `pid` is pinned unreaped via `WNOWAIT`, and catches an escaped
+  /// leader even when a live child remains in the original group).
+  func forceKillGroup() {
+    _ = kill(-pid, SIGKILL)
+    _ = kill(pid, SIGKILL)
   }
 
   /// `posix_spawn` of `command` in a new group, standard output on `stdout`, standard error
@@ -245,10 +289,21 @@ private struct SpawnedGroup: Sendable {
       try check(
         "posix_spawn_file_actions_adddup2",
         posix_spawn_file_actions_adddup2(&actions, stderr, STDERR_FILENO))
+      var sigmask = sigset_t()
+      sigemptyset(&sigmask)
+      var sigdef = sigset_t()
+      sigemptyset(&sigdef)
+      sigaddset(&sigdef, SIGTERM)
       try check(
         "posix_spawnattr_setflags",
         posix_spawnattr_setflags(
-          &attributes, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT)))
+          &attributes,
+          Int16(
+            POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT
+              | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF)))
+      try check("posix_spawnattr_setsigmask", posix_spawnattr_setsigmask(&attributes, &sigmask))
+      try check(
+        "posix_spawnattr_setsigdefault", posix_spawnattr_setsigdefault(&attributes, &sigdef))
       try check("posix_spawnattr_setpgroup", posix_spawnattr_setpgroup(&attributes, 0))
     } catch {
       return .failure(error)
@@ -286,74 +341,5 @@ private struct SpawnedGroup: Sendable {
   /// A spawn error naming `call` and the system's text for `code`.
   private static func failure(_ call: String, _ code: Int32) -> SpawnError {
     SpawnError(description: "\(call): \(String(cString: strerror(code)))")
-  }
-}
-
-/// Reads a nonblocking descriptor on its own thread until its end, a stop, or an error,
-/// keeping at most `cap` bytes (the first, or the last), and closes it when done.
-private final class OutputReader: Sendable {
-  /// Which bytes survive past the cap.
-  enum Keep: Sendable {
-    /// The first `cap` bytes: a status answer reads from its start.
-    case head
-    /// The last `cap` bytes: an error's reason is its last line.
-    case tail
-  }
-
-  /// What the reader has, and whether it has been told to stop.
-  private struct State {
-    var kept = Data()
-    var stopped = false
-  }
-
-  /// How long one poll waits, in milliseconds, before checking for a stop.
-  private static let pollMilliseconds: Int32 = 50
-  /// How much one read takes.
-  private static let readSize = 64 * 1024
-
-  private let state = OSAllocatedUnfairLock(initialState: State())
-  private let done = DispatchSemaphore(value: 0)
-
-  /// A reader of `descriptor`, started at once.
-  init(descriptor: Int32, cap: Int, keep: Keep) {
-    Thread { [self] in
-      drain(descriptor, cap: cap, keep: keep)
-      close(descriptor)
-      done.signal()
-    }.start()
-  }
-
-  /// Whether the output reached its end within `seconds`.
-  func finished(within seconds: Double) -> Bool {
-    guard done.wait(timeout: .now() + seconds) == .success else { return false }
-    done.signal()  // Left signaled, so a later `stop` does not wait again.
-    return true
-  }
-
-  /// Tell the reader to stop, wait for it (a poll at most), and return what it kept.
-  func stop() -> Data {
-    state.withLock { $0.stopped = true }
-    _ = done.wait(timeout: .now() + .seconds(1))
-    return state.withLock { $0.kept }
-  }
-
-  /// Read until end-of-file, an error, or a stop.
-  private func drain(_ descriptor: Int32, cap: Int, keep: Keep) {
-    var buffer = [UInt8](repeating: 0, count: Self.readSize)
-    while !state.withLock({ $0.stopped }) {
-      var entry = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
-      let ready = poll(&entry, 1, Self.pollMilliseconds)
-      if ready == 0 || (ready < 0 && errno == EINTR) { continue }
-      let count = read(descriptor, &buffer, buffer.count)
-      if count < 0, errno == EAGAIN || errno == EINTR { continue }
-      guard count > 0 else { return }
-      let chunk = Data(buffer[0..<count])
-      state.withLock { state in
-        switch keep {
-        case .head: state.kept.append(chunk.prefix(max(cap - state.kept.count, 0)))
-        case .tail: state.kept = Data((state.kept + chunk).suffix(cap))
-        }
-      }
-    }
   }
 }

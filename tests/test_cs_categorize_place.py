@@ -140,7 +140,7 @@ class CopyTests(OrchestratorCase):
 
         def run_dir_with_a_part(folder: Path) -> Path:
             made = real(folder)
-            part = made / "undated" / "family_clip02.part.mp4"
+            part = made / "undated" / "no_date" / "family_clip02.part.mp4"
             part.parent.mkdir(parents=True)
             part.write_bytes(b"not ours")
             return made
@@ -152,7 +152,7 @@ class CopyTests(OrchestratorCase):
         second = outcome.records[1]
         self.assertFalse(second.ok)
         self.assertIn("family_clip02.part.mp4 is taken", second.reason or "")
-        part = outcome.run_dir / "undated" / "family_clip02.part.mp4"
+        part = outcome.run_dir / "undated" / "no_date" / "family_clip02.part.mp4"
         self.assertEqual(part.read_bytes(), b"not ours")
 
     def test_a_copy_name_taken_meanwhile_fails_the_clip_naming_it(self) -> None:

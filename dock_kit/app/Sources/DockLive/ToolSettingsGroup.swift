@@ -105,6 +105,13 @@ struct ToolSettingsGroup: View {
           field(spec)
           Button("Choose…") { chooseFolder(spec) }
             .accessibilityIdentifier(Self.identifier(spec) + ".choose")
+          if !text(spec).isEmpty {
+            Button("Clear") {
+              drafts[spec.key] = ""
+              write(spec)
+            }
+            .accessibilityIdentifier(Self.identifier(spec) + ".clear")
+          }
         }
       }
     case .file:

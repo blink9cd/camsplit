@@ -332,12 +332,18 @@ class RecategorizeEngineTests(unittest.TestCase):
         self.assertTrue((run_dir / "by_year" / "1986").is_dir())
         self.assertTrue(
             (
-                out_dir / "undated" / "3_51890146_unmarked_cases_2_1_video_clip01.mp4"
+                out_dir
+                / "undated"
+                / "no_date"
+                / "3_51890146_unmarked_cases_2_1_video_clip01.mp4"
             ).is_file()
         )
         self.assertTrue(
             (
-                out_dir / "undated" / "3_51890146_unmarked_cases_2_1_video_clip01.txt"
+                out_dir
+                / "undated"
+                / "no_date"
+                / "3_51890146_unmarked_cases_2_1_video_clip01.txt"
             ).is_file()
         )
         self.assertTrue((out_dir / "categorize.json").is_file())

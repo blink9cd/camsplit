@@ -206,6 +206,36 @@ class ChainTests(unittest.TestCase):
             "bwdif=mode=send_frame:parity=tff:deint=all",
         )
 
+    def test_fps_normalizes_cfr_right_after_bwdif_when_deinterlaced(self) -> None:
+        bff = cs_clean.choose_deinterlace("auto", BFF)
+        self.assertEqual(
+            cs_clean.filter_chain(CleanSettings(), bff, fps=30000 / 1001),
+            "bwdif=mode=send_frame:parity=bff:deint=all,fps=30000/1001,"
+            "drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,"
+            "chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25",
+        )
+        minimal = CleanSettings(band_lines=0, chroma_shift=0, denoise="none")
+        tff = cs_clean.choose_deinterlace("on", TFF)
+        self.assertEqual(
+            cs_clean.filter_chain(minimal, tff, fps=25.0),
+            "bwdif=mode=send_frame:parity=tff:deint=all,fps=25",
+        )
+        for bad_fps in (0.0, -29.97, float("inf"), float("nan")):
+            with self.subTest(fps=bad_fps):
+                self.assertEqual(
+                    cs_clean.filter_chain(minimal, tff, fps=bad_fps),
+                    "bwdif=mode=send_frame:parity=tff:deint=all",
+                )
+
+    def test_fps_is_ignored_when_not_deinterlaced(self) -> None:
+        chain = cs_clean.filter_chain(CleanSettings(), OFF, fps=30000 / 1001)
+        self.assertNotIn("fps=", chain)
+        self.assertEqual(
+            chain,
+            "drawbox=x=0:y=ih-12:w=iw:h=12:color=black:t=fill,"
+            "chromashift=cbh=-4:crh=-4,hqdn3d=2:1.5:3:2.25",
+        )
+
 
 class ArgvTests(unittest.TestCase):
     def test_every_pass_reads_the_clip_as_mp4_whatever_it_holds(self) -> None:
@@ -222,6 +252,8 @@ class ArgvTests(unittest.TestCase):
     def test_idet_reads_the_whole_clip_as_a_file(self) -> None:
         argv = cs_clean.idet_argv("ffmpeg", Path("-x.mp4"))
         self.assertEqual(argv[argv.index("-i") + 1], "file:-x.mp4")
+        self.assertIn("-map", argv)
+        self.assertEqual(argv[argv.index("-map") + 1], "0:v:0")
         self.assertEqual(argv[-6:], ["-an", "-vf", "idet", "-f", "null", "-"])
         self.assertNotIn("-ss", argv)
 
@@ -245,9 +277,14 @@ class ArgvTests(unittest.TestCase):
         )
 
     def test_audio_chain_is_the_owners_chain(self) -> None:
+        self.assertTrue(
+            cs_clean.AUDIO_CHAIN.startswith("aresample=async=1:first_pts=0,")
+        )
         self.assertEqual(
             cs_clean.AUDIO_CHAIN,
-            "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm",
+            "aresample=async=1:first_pts=0,"
+            "highpass=f=80,adeclip=w=15:o=50,afftdn=nr=16:nf=-30:tn=1,"
+            "dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled",
         )
 
     def test_audio_bitrate_matches_cut(self) -> None:
@@ -372,6 +409,14 @@ class CheckTests(unittest.TestCase):
 class NameTests(unittest.TestCase):
     def test_a_part_keeps_the_clips_name_before_its_suffix(self) -> None:
         self.assertEqual(cs_clean.part_name("t_clip01.mp4"), "t_clip01.part.mp4")
+
+    def test_tiny_fps_omits_fps_filter_from_chain(self) -> None:
+        chain = cs_clean.filter_chain(
+            CleanSettings(band_lines=0, chroma_shift=0, denoise="none"),
+            Deinterlace(True, "tff", "interlaced"),
+            fps=1e-6,
+        )
+        self.assertNotIn("fps=", chain)
 
     def test_only_a_finished_clip_is_cleaned_and_the_rest_say_why(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

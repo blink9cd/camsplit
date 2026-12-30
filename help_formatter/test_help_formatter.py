@@ -237,6 +237,16 @@ class UnsetHidingRenderedTests(unittest.TestCase):
         parser = self._parser(epilog="one\ntwo")
         self.assertIn("one two", parser.format_help())
 
+    def test_cli_path_and_no_nul_str_accept_clean_and_reject_nul(self) -> None:
+        from pathlib import Path
+
+        self.assertEqual(help_formatter.cli_path("a/b"), Path("a/b"))
+        self.assertEqual(help_formatter.no_nul_str("a/b"), "a/b")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            help_formatter.cli_path("a\x00b")
+        with self.assertRaises(argparse.ArgumentTypeError):
+            help_formatter.no_nul_str("a\x00b")
+
 
 # Hyphenated names long enough that a narrow help column must wrap around them.
 _HYPHENATED = ("harness-recheck", "seed-top-up", "cold-promote", "positive-control")

@@ -231,10 +231,17 @@ def clip_files(clips_dir: Path) -> tuple[Path, ...]:
     """
     if not clips_dir.is_dir():
         raise InputError(f"no clips folder at {clips_dir}")
+    try:
+        entries = list(clips_dir.iterdir())
+    except OSError as exc:
+        raise InputError(
+            f"cannot list clips folder {clips_dir}: {exc.strerror or exc}"
+        ) from exc
     found = (
         p
-        for p in clips_dir.glob(f"*{cs_cut.CLIP_SUFFIX}")
-        if p.is_file()
+        for p in entries
+        if p.suffix.lower() == cs_cut.CLIP_SUFFIX
+        and p.is_file()
         and not p.name.startswith(".")
         and not p.name.endswith(cs_cut.PART_SUFFIX)
     )
@@ -276,7 +283,11 @@ def _latest_signals(run_dir: Path) -> Path:
         return default
     best_num = int(own.group(1))
     best_path = default
-    for entry in run_dir.parent.iterdir():
+    try:
+        siblings = list(run_dir.parent.iterdir())
+    except OSError:
+        return default
+    for entry in siblings:
         match = _RUN_RE.match(entry.name)
         if match is None or entry.is_symlink() or not entry.is_dir():
             continue

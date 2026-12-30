@@ -98,9 +98,53 @@ private final class OpenedDescriptor: @unchecked Sendable {
     try FileManager.default.attributesOfItem(atPath: scratch.path("state"))[
       .posixPermissions] as? Int
   #expect(mode == 0o700)
+  let fileMode =
+    try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int
+  #expect(fileMode == 0o600)
   try NotificationsFileWriter.write(allowed: false, to: file)
   let second = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(filePath: file)))
   #expect(second as? [String: Bool] == ["allowed": false])
+}
+
+@MainActor
+@Test func notifierSyncPermissionHealsTamperedFile() async throws {
+  let scratch = try LiveScratch()
+  let file = scratch.path("state/app-notifications.json")
+  let expected = NotificationsFile.data(allowed: false)
+  let notifier = Notifier()
+  notifier.configure(notificationsFile: file)
+
+  await notifier.syncPermission()
+  #expect(try Data(contentsOf: URL(filePath: file)) == expected)
+
+  // Deleted file heals on next sync even though the effective boolean did not change.
+  try FileManager.default.removeItem(atPath: file)
+  await notifier.syncPermission()
+  #expect(try Data(contentsOf: URL(filePath: file)) == expected)
+
+  // Corrupted content heals.
+  try Data("{corrupt".utf8).write(to: URL(filePath: file))
+  await notifier.syncPermission()
+  #expect(try Data(contentsOf: URL(filePath: file)) == expected)
+
+  // Widened permissions heal back to 0600.
+  try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file)
+  await notifier.syncPermission()
+  let healedMode =
+    try FileManager.default.attributesOfItem(atPath: file)[.posixPermissions] as? Int
+  #expect(healedMode == 0o600)
+
+  // Symlink in place of the file is replaced with a regular 0600 file.
+  let target = scratch.path("other.json")
+  try expected.write(to: URL(filePath: target))
+  try FileManager.default.removeItem(atPath: file)
+  try FileManager.default.createSymbolicLink(atPath: file, withDestinationPath: target)
+  await notifier.syncPermission()
+  var info = stat()
+  #expect(lstat(file, &info) == 0)
+  #expect((info.st_mode & S_IFMT) == S_IFREG)
+  #expect((info.st_mode & 0o777) == 0o600)
+  #expect(try Data(contentsOf: URL(filePath: file)) == expected)
 }
 
 @Test func theSeenFileIsWrittenWholeAndReadBack() throws {

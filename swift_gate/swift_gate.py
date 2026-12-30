@@ -130,6 +130,8 @@ def _run_git(  # pragma: no cover - real subprocess seam, faked in tests
 
 def _expanded_path(text: str) -> Path:
     """*text* as a path with a leading ``~`` expanded, for a symbolic --help default."""
+    if "\x00" in text:
+        raise argparse.ArgumentTypeError("path must not contain NUL bytes")
     return Path(text).expanduser()
 
 
@@ -161,6 +163,19 @@ def locate_swift(explicit: str | None, platform_name: str) -> str | None:
     if Path(explicit).name == explicit:
         return shutil.which(explicit)
     return explicit if Path(explicit).is_file() else None
+
+
+def _positive_finite_float(raw: str) -> float:
+    """Argparse type: finite positive float (> 0)."""
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"invalid float value: {raw!r}") from exc
+    if not math.isfinite(value) or value <= 0.0:
+        raise argparse.ArgumentTypeError(
+            f"must be a finite positive number, got {raw!r}"
+        )
+    return value
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -195,11 +210,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
-        "--path", required=True, type=Path, help="A directory holding SwiftPM packages."
+        "--path",
+        required=True,
+        type=help_formatter.cli_path,
+        help="A directory holding SwiftPM packages.",
     )
     parser.add_argument(
         "--exclude",
-        type=Path,
+        type=help_formatter.cli_path,
         action="append",
         default=[],
         metavar="PATH",
@@ -219,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--scratch-path",
-        type=Path,
+        type=help_formatter.cli_path,
         default=None,
         help="Base dir for build scratch, one hashed subdir per package; when omitted, "
         "swift_gate under the system temp dir, created or tightened to mode 0700. A "
@@ -231,7 +249,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--timeout-seconds",
-        type=float,
+        type=_positive_finite_float,
         default=DEFAULT_TIMEOUT_SECONDS,
         help="Per-call timeout in seconds; a timeout fails the gate rather than hanging it.",
     )

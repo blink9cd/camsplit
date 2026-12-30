@@ -72,12 +72,19 @@ def parse_toml_switches(
     Raises ManifestError naming the entry (``toml_switches[<i>]``) and the rule it breaks.
     """
     specs: list[TomlSwitchSpec] = []
+    seen_keys: set[tuple[str, str, str]] = set()
     for entry, entry_label in bounded_list(
         value, MAX_TOML_SWITCHES, label, "toml_switches"
     ):
         spec = _switch(entry, entry_label)
         if any(spec.id == seen.id for seen in specs):
             raise ManifestError(f"{entry_label}.id repeats {spec.id!r}")
+        triple = (spec.target, spec.section, spec.key)
+        if triple in seen_keys:
+            raise ManifestError(
+                f"{entry_label} repeats {spec.section}.{spec.key} in {spec.target!r}"
+            )
+        seen_keys.add(triple)
         specs.append(spec)
     return tuple(specs)
 

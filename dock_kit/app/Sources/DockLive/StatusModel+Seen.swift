@@ -86,4 +86,32 @@ extension StatusModel {
       }
     }
   }
+
+  /// Settle the wait for a drop's or an action's job against *document*, then move the
+  /// selection in the order DockCore sets (``QueueFollow/settle(_:previous:status:picked:)``),
+  /// *previous* the read before it.
+  func settleSelection(previous: StatusDocument?, document: StatusDocument) {
+    var picked: String?
+    switch pendingJob?.resolve(in: document) {
+    case .select(let job):
+      pendingJob = nil
+      picked = job
+    case .leave:
+      pendingJob = nil
+    case .notYet, nil:
+      break
+    }
+    let settled = sessionHistory.visibleSelection(
+      QueueFollow.settle(pane, previous: previous, status: document, picked: picked),
+      in: document)
+    if settled != pane { choose(settled) }
+  }
+
+  /// Set the Dock badge from the latest status and the runs seen (``Badge``). Set again
+  /// once the notification permission settles, since macOS shows a notifying app's badge
+  /// only once it may badge, and after each run is marked seen.
+  func setBadge() {
+    NSApp.dockTile.badgeLabel = Badge.label(status, seen: seen ?? .fresh(now: .now))
+    NSApp.dockTile.display()
+  }
 }

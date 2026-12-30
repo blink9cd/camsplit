@@ -112,7 +112,7 @@ class ResumeOverridesAndSummariesTests(fx.CategorizeCase):
         )
         self.assertEqual(
             first.records[1].destination,
-            PurePosixPath("undated/family c02 - BEACH TRIP.mp4"),
+            PurePosixPath("undated/no_date/family c02 - BEACH TRIP.mp4"),
         )
 
         self.scene_calls.clear()

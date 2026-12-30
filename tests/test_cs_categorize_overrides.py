@@ -233,7 +233,7 @@ class CategorizeOverridesIntegrationTests(OrchestratorCase):
         first, second = outcome.records
         self.assertEqual(
             (first.destination, first.flags),
-            (PurePosixPath("undated/family_clip01.mp4"), (Flag.NO_STAMP,)),
+            (PurePosixPath("undated/no_date/family_clip01.mp4"), (Flag.NO_STAMP,)),
         )
         self.assertEqual(
             (second.destination, second.flags),

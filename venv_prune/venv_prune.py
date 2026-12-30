@@ -43,8 +43,9 @@ A path that cannot be examined (missing, permission-denied, or not a directory a
 all) reads as *not* a virtualenv, which is the safe direction for a gate: the cost
 of a wrong ``False`` is scanning a tree that turns out to be third-party, while the
 cost of a wrong ``True`` is silently skipping real source and reporting a clean run
-for code nobody checked. ``Path.is_file`` already collapses those OSError cases to
-``False``, so the safe default is the default.
+for code nobody checked. ``is_virtualenv`` uses ``os.lstat`` (with
+``except OSError: return False``) and ``stat.S_ISREG``, rejecting symlinks and
+unreadable paths so the safe default is enforced directly.
 """
 
 from __future__ import annotations

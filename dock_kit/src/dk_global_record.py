@@ -115,6 +115,19 @@ def parse_global_record(raw_json: str) -> dict[str, object] | None:
     return result
 
 
+def _is_link_dir(path: Path) -> bool:
+    """True when *path* exists as a symbolic link or Windows reparse point."""
+    if os.path.islink(path):
+        return True
+    try:
+        info = path.lstat()
+    except OSError:
+        return False
+    return atomic_write.is_link_like(
+        info.st_mode, getattr(info, "st_file_attributes", 0)
+    )
+
+
 def extract_and_save(
     state: Path,
     job_id: str,
@@ -142,7 +155,7 @@ def extract_and_save(
         + "\n"
     ).encode("ascii")
     records_dir = state / RECORDS_DIR
-    if os.path.islink(records_dir):
+    if _is_link_dir(records_dir):
         if warn is not None:
             warn(f"refused symlinked {RECORDS_DIR} directory\n")
         return None
@@ -181,7 +194,7 @@ def maybe_save_record(
 def remove_records(state: Path, job_ids: Collection[str]) -> None:
     """Remove saved global-action records for *job_ids* from ``<state>/records/``."""
     records_dir = state / RECORDS_DIR
-    if os.path.islink(records_dir) or not records_dir.is_dir():
+    if _is_link_dir(records_dir) or not records_dir.is_dir():
         return
     for job_id in job_ids:
         if JOB_ID_PATTERN.match(job_id):
@@ -271,8 +284,14 @@ def _valid_target(kind: str, target: object) -> bool:
         return _GLOBAL_ACTION_NAME.match(target) is not None
     if kind == "open-secret":
         return _SECRET_ID_NAME.match(target) is not None
+    is_abs = target.startswith("/") or (
+        len(target) >= 3
+        and target[0].isalpha()
+        and target[1] == ":"
+        and target[2] in ("\\", "/")
+    )
     return (
-        target.startswith("/")
+        is_abs
         and len(target) <= MAX_DETAIL_CHARS
         and not any(unicodedata.category(ch) in _REFUSED_ONE_LINE for ch in target)
     )

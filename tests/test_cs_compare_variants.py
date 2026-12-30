@@ -283,6 +283,11 @@ class AllowlistTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(_one(name), name)
 
+    def test_alimiter_is_allowed_in_audio_rules(self) -> None:
+        self.assertIn("alimiter", cv.ALLOWED_AUDIO_FILTERS)
+        chain = "alimiter=limit=0.89:level=disabled"
+        self.assertEqual(cv.parse_baseline(chain, cv.AUDIO_RULES), chain)
+
     def test_every_default_variant_uses_only_allowed_filters(self) -> None:
         used = {n for v in cv.DEFAULT_VARIANTS for n in cv.filter_names(v.filter)}
         self.assertLessEqual(used, cv.ALLOWED_FILTERS)

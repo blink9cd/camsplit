@@ -78,6 +78,19 @@ extension StatusModel {
       toolSpecs, values: toolValues, folderExists: Self.folderExists, fileExists: Self.fileExists)
   }
 
+  /// Open the Settings window at the unreadable tool-settings banner, or queue opening it
+  /// once the main window appears, keeping the unreadable message on the status line.
+  func openSettingsForUnreadableToolSettings() {
+    statusLine = ToolSettingsFile.unreadableMessage
+    guard let openSettings else {
+      Log.window.notice("The Settings window waits for the main window to appear")
+      settingsOpenPending = true
+      return
+    }
+    openSettings()
+    NSApp.activate()
+  }
+
   /// Open the Settings window at the field of the setting *notice* names, and bring it
   /// forward. Before any window has appeared there is no way to open it yet: the request
   /// waits (``settingsOpenPending``) for the window's first appearance, and the status

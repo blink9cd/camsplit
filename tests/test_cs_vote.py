@@ -311,12 +311,22 @@ class PlaceTests(unittest.TestCase):
             p.relpath, PurePosixPath("by_year/1997/1997-06-14_family_clip104.mp4")
         )
 
-    def test_flagged_goes_to_undated(self) -> None:
+    def test_flagged_goes_to_undated_subfolders(self) -> None:
         v = DateVote(date(1999, 1, 1), None, 1.0, 5, 5, "")
         p = cs_vote.place(source(), v, (Flag.RESET_CLOCK,))
-        self.assertEqual(p.relpath, PurePosixPath("undated/family_clip03.mp4"))
+        self.assertEqual(
+            p.relpath, PurePosixPath("undated/untrusted_date/family_clip03.mp4")
+        )
         self.assertEqual(p.flags, (Flag.RESET_CLOCK,))
         self.assertFalse(p.dated)
+
+        p_no_stamp = cs_vote.place(
+            source(), DateVote(None, None, 0.0, 0, 0, ""), (Flag.NO_STAMP,)
+        )
+        self.assertEqual(
+            p_no_stamp.relpath, PurePosixPath("undated/no_date/family_clip03.mp4")
+        )
+        self.assertFalse(p_no_stamp.dated)
 
     def test_undated_vote_must_carry_a_flag(self) -> None:
         with self.assertRaises(ValueError):
@@ -386,7 +396,8 @@ class PlacePropertyTests(unittest.TestCase):
         self.assertEqual(p.flags, raised)
         self.assertTrue(parts[-1].endswith(cs_cut.clip_name(slug, index)))
         if raised:
-            self.assertEqual(parts[:-1], ("undated",))
+            want_sub = "no_date" if raised == (Flag.NO_STAMP,) else "untrusted_date"
+            self.assertEqual(parts[:-1], ("undated", want_sub))
         else:
             self.assertEqual(parts[:-1], ("by_year", f"{day.year:04d}"))
             self.assertTrue(parts[-1].startswith(day.isoformat()))

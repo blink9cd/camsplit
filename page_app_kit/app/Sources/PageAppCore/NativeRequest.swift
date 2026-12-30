@@ -28,6 +28,21 @@ public enum NativeRequest: Equatable, Sendable {
   case openSecretSheet(id: String)
   /// Query status of the declared secret `id` without reading its value.
   case secretStatus(id: String)
+  /// Render pages of the PDF at `path` to PNG data URLs.
+  case renderPDF(path: String, maxPages: Int, maxWidth: Int)
+
+  /// The default maximum number of pages `render-pdf` renders.
+  public static let defaultRenderMaxPages = 5
+  /// The highest `max_pages` `render-pdf` accepts.
+  public static let maxRenderPages = 10
+  /// The default maximum pixel width `render-pdf` renders.
+  public static let defaultRenderMaxWidth = 1000
+  /// The lowest `max_width` `render-pdf` accepts.
+  public static let minRenderWidth = 200
+  /// The highest `max_width` `render-pdf` accepts.
+  public static let maxRenderWidth = 2000
+  /// The keys `render-pdf` accepts.
+  private static let renderPDFKeys: Set<String> = ["path", "max_pages", "max_width"]
 
   /// The longest `open-settings` target accepted, in Unicode scalars.
   static let maxSettingsTarget = 64
@@ -69,12 +84,13 @@ public enum NativeRequest: Equatable, Sendable {
       decodeBody(ConfirmRequest.self, for: action, from: request) { .confirm($0) }
     case .openFile:
       decodeBody(PathFields.self, for: action, from: request) { .openFile(path: $0.path) }
-    case .openSettings, .syncWindow, .openSecretSheet, .secretStatus:
+    case .openSettings, .syncWindow, .openSecretSheet, .secretStatus, .renderPDF:
       decodeExtended(action, request: request)
     }
   }
 
-  /// Decode window and secret native actions, keeping `decode`'s cyclomatic complexity bounded.
+  /// Decode window, secret, and PDF native actions, keeping `decode`'s cyclomatic complexity
+  /// bounded.
   private static func decodeExtended(
     _ action: NativeAction, request: Data
   ) -> Result<NativeRequest, BridgeError> {
@@ -85,8 +101,10 @@ public enum NativeRequest: Equatable, Sendable {
       decodeSyncWindow(request)
     case .openSecretSheet:
       decodeSecretID(request, action: .openSecretSheet) { .openSecretSheet(id: $0) }
-    default:
+    case .secretStatus:
       decodeSecretID(request, action: .secretStatus) { .secretStatus(id: $0) }
+    default:
+      decodeRenderPDF(request)
     }
   }
 
@@ -196,6 +214,57 @@ public enum NativeRequest: Equatable, Sendable {
       return .failure(.native(badRequest(action)))
     }
     return .success(map(id))
+  }
+
+  /// Decode `render-pdf`: required non-empty `path` (no Cc/Cf), optional integer `max_pages`
+  /// (`1...10`, default 5) and `max_width` (`200...2000`, default 1000), and no unknown keys.
+  private static func decodeRenderPDF(_ request: Data) -> Result<NativeRequest, BridgeError> {
+    guard let object = try? JSONSerialization.jsonObject(with: request) as? [String: Any] else {
+      return .failure(.native(badRequest(.renderPDF)))
+    }
+    guard object.keys.allSatisfy({ renderPDFKeys.contains($0) }) else {
+      return .failure(.native("the render-pdf request holds an unknown key"))
+    }
+    guard let path = object["path"] as? String, !path.isEmpty,
+      !path.unicodeScalars.contains(where: isControlOrFormat)
+    else {
+      return .failure(
+        .native(
+          "the render-pdf path must be a non-empty string with no control or format characters"))
+    }
+    let maxPagesResult = decodeOptionalInt(
+      object, key: "max_pages", default: defaultRenderMaxPages, range: 1...maxRenderPages)
+    switch maxPagesResult {
+    case .failure(let error):
+      return .failure(error)
+    case .success(let maxPages):
+      return decodeOptionalInt(
+        object, key: "max_width", default: defaultRenderMaxWidth,
+        range: minRenderWidth...maxRenderWidth
+      ).map { .renderPDF(path: path, maxPages: maxPages, maxWidth: $0) }
+    }
+  }
+
+  /// Decode an optional integer field in `range`, rejecting booleans, floats, and non-numbers.
+  private static func decodeOptionalInt(
+    _ object: [String: Any], key: String, default defaultValue: Int, range: ClosedRange<Int>
+  ) -> Result<Int, BridgeError> {
+    guard let raw = object[key] else { return .success(defaultValue) }
+    guard let value = strictInt(raw), range.contains(value) else {
+      return .failure(
+        .native(
+          "the render-pdf \(key) must be an integer from \(range.lowerBound) to \(range.upperBound)"
+        ))
+    }
+    return .success(value)
+  }
+
+  /// Extract an exact integer from a `JSONSerialization` value, refusing booleans and floats.
+  private static func strictInt(_ raw: Any) -> Int? {
+    guard let number = raw as? NSNumber else { return nil }
+    guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
+    guard !CFNumberIsFloatType(number) else { return nil }
+    return number.intValue
   }
 }
 

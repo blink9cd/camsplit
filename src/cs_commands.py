@@ -345,7 +345,7 @@ def run_replan(args: argparse.Namespace, *, tool_version: str) -> int:
     decide = _config_from(DecideConfig, args, DECIDE_DEST)
     run = cs_replan.replan(args.signals, args.work, decide, tool_version=tool_version)
     # The run folder is the command's result: stdout, as _report_one explains.
-    print(run, file=sys.stdout)
+    print(cs_names.printable(str(run)), file=sys.stdout)
     return 0
 
 
@@ -357,7 +357,12 @@ def run_cut(args: argparse.Namespace) -> int:
     _require(CUT_TOOLS)
     cs_area.check_output_allowed(args.plan.parent, [args.input])
     # The clips folder is the command's result: stdout, as _report_one explains.
-    print(cs_cut.cut_tape(args.input, args.plan, encode_from(args)), file=sys.stdout)
+    print(
+        cs_names.printable(
+            str(cs_cut.cut_tape(args.input, args.plan, encode_from(args)))
+        ),
+        file=sys.stdout,
+    )
     return 0
 
 
@@ -372,7 +377,7 @@ def run_synth(args: argparse.Namespace) -> int:
         args.out, recipe, width=args.width, height=args.height, seed=args.seed
     )
     # The tape's path is the command's result: stdout, as _report_one explains.
-    print(out, file=sys.stdout)
+    print(cs_names.printable(str(out)), file=sys.stdout)
     return 0
 
 
@@ -399,8 +404,8 @@ def run_evaluate(args: argparse.Namespace, *, tool_version: str) -> int:
     out = cs_evaluate.publish_result(args.plan.parent, doc)
     # The summary is the command's result: stdout, as _report_one explains.
     for line in cs_evaluate.summary_lines(evaluation):
-        print(line, file=sys.stdout)
-    print(f"wrote {out}", file=sys.stdout)
+        print(cs_names.printable(line), file=sys.stdout)
+    print(f"wrote {cs_names.printable(str(out))}", file=sys.stdout)
     return 0 if evaluation.recall >= args.min_recall else 1
 
 

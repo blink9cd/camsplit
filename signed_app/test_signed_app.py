@@ -34,7 +34,7 @@ _MIN_TESTS_BY_FILE: dict[str, int] = {
     "test_app_hardening.py": 10,
     "test_app_host.py": 4,
     "test_app_icon.py": 27,
-    "test_app_install.py": 21,
+    "test_app_install.py": 23,
     "test_app_location.py": 39,
     "test_app_plist.py": 7,
     "test_app_resources.py": 15,

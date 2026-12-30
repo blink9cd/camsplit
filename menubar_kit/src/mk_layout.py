@@ -26,6 +26,11 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Final
 
+import atomic_write
+
+#: Maximum size accepted for a layout JSON file (64 KiB).
+MAX_LAYOUT_BYTES: Final = 64 * 1024
+
 #: The keys every tray's layout file holds.
 BASE_KEYS: Final = frozenset(
     {
@@ -122,10 +127,11 @@ class Layout:
 def _read_object(path: Path) -> dict[str, object]:
     """The JSON object in *path*, or a LayoutError saying why there is none."""
     try:
-        document = json.loads(path.read_text(encoding="utf-8"))
+        raw = atomic_write.read_bytes_nofollow(path, max_bytes=MAX_LAYOUT_BYTES).data
+        document = json.loads(raw.decode("utf-8"))
     except (OSError, UnicodeDecodeError) as error:
         raise LayoutError(f"cannot read the layout file: {error}") from error
-    except json.JSONDecodeError as error:
+    except (json.JSONDecodeError, RecursionError) as error:
         raise LayoutError(f"the layout file is not JSON: {error}") from error
     if not isinstance(document, dict):
         raise LayoutError("the layout file must hold one JSON object")
@@ -169,7 +175,11 @@ def _check_value(
         raise LayoutError(f"layout key {key} must be relative to the home folder")
     if is_path and ".." in Path(value).parts:
         raise LayoutError(f"layout key {key} must not hold a .. part")
-    if key in _BASE_NAME_KEYS | name_keys and ("/" in value or value in _DOT_PARTS):
+    if any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in value):
+        raise LayoutError(f"layout key {key} must not contain control characters")
+    if key in _BASE_NAME_KEYS | name_keys and (
+        "/" in value or "\\" in value or value in _DOT_PARTS
+    ):
         raise LayoutError(f"layout key {key} must be one path part, not . or ..")
     return value
 

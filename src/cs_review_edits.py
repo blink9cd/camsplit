@@ -125,6 +125,8 @@ def validate_indices(indices: Sequence[int], limit: int, label: str) -> set[int]
     """Return validated unique indices in ``[0, limit)``; raise InputError otherwise."""
     seen: set[int] = set()
     for idx in indices:
+        if isinstance(idx, bool) or not isinstance(idx, int):
+            raise InputError(f"{label} index must be an integer, got {idx!r}")
         if idx < 0 or idx >= limit:
             bounds = "no items available" if limit == 0 else f"0..{limit - 1}"
             raise InputError(f"{label} index {idx} out of range ({bounds})")

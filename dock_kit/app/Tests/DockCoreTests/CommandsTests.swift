@@ -45,7 +45,26 @@ import Testing
   let argv = Commands.enqueue(
     try settingsFixture(), action: "run",
     items: [try #require(URL(string: "https://example.com/x"))])
-  #expect(argv.last == "--items")
+  #expect(argv.isEmpty)
+}
+
+@Test func unresolvedPortableSettingsProduceEmptyCommands() throws {
+  let raw = #"""
+    {"name": "example-tool", "display_name": "Example Tool", "scheme": "example-tool-dock",
+     "homebrew": {"formula": "example", "python_rel": "libexec/bin/python", "entry_rel": "libexec/entry.py"},
+     "accepts": {"folders": true, "extensions": []}}
+    """#
+  let settings = try JSONDecoder().decode(AppSettings.self, from: Data(raw.utf8))
+  #expect(Commands.status(settings, rows: 10).isEmpty)
+  #expect(Commands.enqueueGlobal(settings, action: "doctor").isEmpty)
+  #expect(Commands.stop(settings, jobID: "00000001765180000000-3fa2c91e").isEmpty)
+  #expect(Commands.remove(settings, jobID: "00000001765180000000-3fa2c91e").isEmpty)
+  #expect(Commands.forget(["00000001765180000000-3fa2c91e"], settings: settings).isEmpty)
+  #expect(
+    Commands.enqueue(
+      settings, action: "run",
+      items: [URL(filePath: "/music/Album", directoryHint: .isDirectory)]
+    ).isEmpty)
 }
 
 @Test func statusAsksForJSONAndTheRows() throws {

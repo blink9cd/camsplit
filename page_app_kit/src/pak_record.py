@@ -91,7 +91,7 @@ def recorded_bundle(state: Path) -> Path | None:
             state / APP_FILE, max_bytes=_MAX_RECORD_BYTES
         ).data
         document = json.loads(raw.decode("utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     bundle = document.get("bundle") if isinstance(document, dict) else None
     if not isinstance(bundle, str) or not os.path.isabs(bundle):

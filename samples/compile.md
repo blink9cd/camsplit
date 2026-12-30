@@ -17,9 +17,9 @@ It writes the compilations under `$DEMO/work/categorized/run-01/compilations/` a
 0:
 
 ```text
-by_day/1997-06-14.mp4
-by_day/2001-12-12.mp4
-by_day/2002-09-02.mp4
+by_day/1997/1997-06-14.mp4
+by_day/2001/2001-12-12.mp4
+by_day/2002/2002-09-02.mp4
 by_year/1997.mp4
 by_year/2001.mp4
 by_year/2002.mp4
@@ -27,5 +27,5 @@ compile.json
 ```
 
 Pass `--group month` or `--group all` to also build monthly compilations under
-`by_month/`, `--overlay corner-date` to burn a 3-second corner date instead of a title
-card, or `--year 1997` to compile a single year.
+`by_month/<YYYY>/`, `--overlay corner-date` to burn a 3-second corner date instead of a
+title card, or `--year 1997` to compile a single year.

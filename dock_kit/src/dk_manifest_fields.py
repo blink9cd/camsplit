@@ -18,6 +18,7 @@ from __future__ import annotations
 import math
 import re
 import string
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import PurePosixPath
@@ -44,6 +45,10 @@ MAX_LINE: Final = 200
 ELLIPSIS: Final = "\N{HORIZONTAL ELLIPSIS}"
 #: Characters a one-line text may not hold.
 _LINE_BREAKS: Final = ("\n", "\r")
+#: Unicode line/paragraph separators refused in one-line text.
+_LINE_SEPARATORS: Final = frozenset({"Zl", "Zp"})
+#: Unicode control, format, and surrogate categories refused in one-line text.
+_CONTROL_CATEGORIES: Final = frozenset({"Cc", "Cf", "Cs"})
 #: Marks of an attribute or index field (``{n.real}``, ``{n[0]}``), always refused.
 _FIELD_ACCESS_MARKS: Final = (".", "[")
 #: The longest relative path a manifest may name, in characters.
@@ -106,8 +111,12 @@ def one_line(value: object, label: str) -> str:
     text = nonempty_string(value, label)
     if len(text) > MAX_LINE:
         raise ManifestError(f"{label} is over {MAX_LINE} characters")
-    if any(mark in text for mark in _LINE_BREAKS):
+    if any(mark in text for mark in _LINE_BREAKS) or any(
+        unicodedata.category(mark) in _LINE_SEPARATORS for mark in text
+    ):
         raise ManifestError(f"{label} holds a line break")
+    if any(unicodedata.category(mark) in _CONTROL_CATEGORIES for mark in text):
+        raise ManifestError(f"{label} holds a control character: {text!r}")
     return text
 
 

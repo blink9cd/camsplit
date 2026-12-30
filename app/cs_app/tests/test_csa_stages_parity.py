@@ -251,7 +251,8 @@ class ReviewParityActionsTest(unittest.TestCase):
             with (
                 mock.patch("cs_cut.cut_tape", return_value=clips_2),
                 mock.patch(
-                    "cs_clean_run.clean_clips", return_value=(clean_dir, object())
+                    "cs_clean_run.clean_clips",
+                    return_value=(clean_dir, SimpleNamespace(results=())),
                 ) as default_clean_mock,
             ):
                 reply_default = csa_actions.dispatch(
@@ -273,7 +274,8 @@ class ReviewParityActionsTest(unittest.TestCase):
             with (
                 mock.patch("cs_cut.cut_tape", return_value=clips_2),
                 mock.patch(
-                    "cs_clean_run.clean_clips", return_value=(clean_dir, object())
+                    "cs_clean_run.clean_clips",
+                    return_value=(clean_dir, SimpleNamespace(results=())),
                 ),
                 mock.patch("cd_job.splits_for", return_value=run_dir / "splits.csv"),
                 mock.patch("cs_categorize.categorize", return_value=fake_out_ok),
@@ -293,7 +295,8 @@ class ReviewParityActionsTest(unittest.TestCase):
             with (
                 mock.patch("cs_cut.cut_tape", return_value=clips_2),
                 mock.patch(
-                    "cs_clean_run.clean_clips", return_value=(clean_dir, object())
+                    "cs_clean_run.clean_clips",
+                    return_value=(clean_dir, SimpleNamespace(results=())),
                 ),
                 mock.patch("cd_job.splits_for", return_value=run_dir / "splits.csv"),
                 mock.patch("cs_categorize.categorize", return_value=fake_out),
@@ -313,7 +316,8 @@ class ReviewParityActionsTest(unittest.TestCase):
 
             # clean-clips happy (with and without tape; defaults to video+audio) + error.
             with mock.patch(
-                "cs_clean_run.clean_clips", return_value=(clean_dir, object())
+                "cs_clean_run.clean_clips",
+                return_value=(clean_dir, SimpleNamespace(results=())),
             ) as clean_mock:
                 self.assertEqual(
                     csa_actions.dispatch(

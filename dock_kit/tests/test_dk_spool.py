@@ -57,10 +57,11 @@ class StateDirTests(unittest.TestCase):
 
     def test_state_dir(self) -> None:
         home = Path("/home-for-test")
-        self.assertEqual(
-            dk_spool.state_dir("example-tool", home),
-            home / "Library" / "Application Support" / "example-tool-dock",
-        )
+        with mock.patch.object(dk_spool, "is_win32", return_value=False):
+            self.assertEqual(
+                dk_spool.state_dir("example-tool", home),
+                home / "Library" / "Application Support" / "example-tool-dock",
+            )
 
 
 class EnqueueTests(StateCase):

@@ -86,10 +86,42 @@ def parse_secrets(value: object, label: str = "secrets") -> tuple[SecretSpec, ..
     Raises ManifestError naming the entry (``secrets[<i>]``) and the rule it breaks.
     """
     specs: list[SecretSpec] = []
+    target_formats: dict[str, SecretFormat] = {}
+    raw_targets: set[str] = set()
+    env_keys: set[tuple[str, str]] = set()
+    toml_keys: set[tuple[str, str | None, str]] = set()
     for entry, entry_label in bounded_list(value, MAX_SECRETS, label, "secrets"):
         spec = _secret(entry, entry_label)
         if any(spec.id == seen.id for seen in specs):
             raise ManifestError(f"{entry_label}.id repeats {spec.id!r}")
+        existing_fmt = target_formats.get(spec.target)
+        if existing_fmt is not None and existing_fmt != spec.format:
+            raise ManifestError(
+                f"{entry_label}.target conflicts with {existing_fmt} format: {spec.target!r}"
+            )
+        target_formats[spec.target] = spec.format
+        if spec.format == "raw":
+            if spec.target in raw_targets:
+                raise ManifestError(
+                    f"{entry_label}.target repeats raw target {spec.target!r}"
+                )
+            raw_targets.add(spec.target)
+        elif spec.format == "env":
+            assert spec.env_key is not None
+            pair = (spec.target, spec.env_key)
+            if pair in env_keys:
+                raise ManifestError(
+                    f"{entry_label} repeats env key {spec.env_key!r} in {spec.target!r}"
+                )
+            env_keys.add(pair)
+        else:
+            assert spec.key is not None
+            triple = (spec.target, spec.section, spec.key)
+            if triple in toml_keys:
+                raise ManifestError(
+                    f"{entry_label} repeats toml key {spec.key!r} in {spec.target!r}"
+                )
+            toml_keys.add(triple)
         specs.append(spec)
     return tuple(specs)
 

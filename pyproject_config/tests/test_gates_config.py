@@ -334,19 +334,19 @@ class ReadGatePathListsTest(unittest.TestCase):
     def test_parent_traversal_escape_and_absolute_paths_raise(self) -> None:
         root = Path("/proj").resolve()
         sub = root / "sub"
-        cases = (
+        for raw_list in (
             '["../outside"]',
             '["/etc/passwd"]',
             '["C:/Windows"]',
+            '["C:foo"]',
             '["bad\\u0000path"]',
-        )
-        for raw_list in cases:
+        ):
             bodies = {sub / ".gates.toml": f"[widget_gate]\nexclude = {raw_list}\n"}
             with self.subTest(raw_list=raw_list), self.assertRaises(pc.ConfigError):
                 _lists("widget_gate", sub, bodies, keys=("exclude",), stop=root)
 
     def test_symlink_escape_with_local_lexical_path_raises_config_error(self) -> None:
-        """Review Focus #1: symlink inside <dir> resolving outside <dir> MUST fail."""
+        """Symlink inside <dir> resolving outside <dir> MUST fail."""
         with TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             outside = base / "outside"

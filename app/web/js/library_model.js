@@ -52,7 +52,7 @@ export function createLibraryState(data) {
       data.flag_counts && typeof data.flag_counts === "object" ? data.flag_counts : {},
     selectedKeys: new Set(),
     activeKey: null,
-    overrides: {},
+    overrides: Object.create(null),
     shifts: [],
   };
 }
@@ -105,6 +105,15 @@ export function stageDateOverride(state, keys, { day, time, undated }) {
     const cleanDay = day.trim();
     if (!DAY_RE.test(cleanDay)) {
       return { ok: false, error: "Date must be YYYY-MM-DD." };
+    }
+    const [y, mo, d] = cleanDay.split("-").map(Number);
+    const check = new Date(Date.UTC(y, mo - 1, d));
+    if (
+      check.getUTCFullYear() !== y ||
+      check.getUTCMonth() !== mo - 1 ||
+      check.getUTCDate() !== d
+    ) {
+      return { ok: false, error: "Date is not a valid calendar date." };
     }
     const cleanTime = time.trim();
     if (cleanTime) {

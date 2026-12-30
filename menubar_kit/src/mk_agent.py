@@ -225,13 +225,12 @@ def _stage_bundle(
     identity: str,
     options: mk_bundle.BundleOptions,
 ) -> Path:  # pragma: only-on posix
-    """Build, sign and verify a new bundle in a fresh staging folder; return the bundle.
-
-    The staging folder is named by this process's id, so a folder of that name is one an
-    earlier run of this command left, and is replaced. A failure removes it.
-    """
+    """Build, sign and verify a new bundle in a fresh staging folder."""
     staging = paths.data_dir / f".staging-{host.pid}"
-    if staging.exists():
+    if os.path.lexists(staging):
+        st = staging.lstat()
+        if atomic_write.is_link_like(st.st_mode, getattr(st, "st_file_attributes", 0)):
+            raise Refused(f"refusing symlinked staging path {staging}")
         shutil.rmtree(staging)
     make_private(staging)
     try:

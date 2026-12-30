@@ -170,6 +170,12 @@ def _cli_path(path: Path) -> str:
     return f"./{text}" if text.startswith("-") else text
 
 
+#: Whisper cross-window context limit (0 disables context carry-over to stop loops).
+WHISPER_MAX_CONTEXT = "0"
+#: Whisper entropy threshold for suppressing repetitive hallucination loops.
+WHISPER_ENTROPY_THRESHOLD = "2.4"
+
+
 def whisper_argv(
     whisper: str, model: Path, vad_model: Path, language: str, prefix: Path, wav: Path
 ) -> list[str]:
@@ -183,6 +189,10 @@ def whisper_argv(
         _cli_path(vad_model),
         "-l",
         language,
+        "-mc",
+        WHISPER_MAX_CONTEXT,
+        "-et",
+        WHISPER_ENTROPY_THRESHOLD,
         "-nt",
         "-otxt",
         "-of",

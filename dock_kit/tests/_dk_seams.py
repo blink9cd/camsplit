@@ -21,7 +21,9 @@ for _sibling in (
     "bounded_run",
     "help_formatter",
     "run_lock",
+    "status_report",
     "stdio_utf8",
+    "tray_kit",
     # Only the two app modes import it, lazily; its folder on the path is all they need.
     "signed_app",
 ):

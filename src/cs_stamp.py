@@ -363,6 +363,12 @@ def shows_seconds(text: str, order: DateOrder = "mdy") -> bool:
     return found is not None and bool(found[1][5] or found[1][6])
 
 
+def has_meridiem(text: str, order: DateOrder = "mdy") -> bool:
+    """True when the clock `parse_stamp` reads from `text` carries explicit AM or PM."""
+    found = _time_match(_without_date(clean_ocr(text), order))
+    return found is not None and found[1][7] is not None
+
+
 # fuzz-target
 def line_match(
     text: str, kind: LineKind, order: DateOrder = "mdy", *, full_clock: bool = False

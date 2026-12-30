@@ -225,34 +225,45 @@ public enum ToolSettingsFile {
     let schema: Int
   }
 
-  /// Whether the top-level `schema` value in *data* is written as an integer token
-  /// (refusing `1.0` or `1e0`, which `JSONDecoder` accepts as `Int`). Caller has already
-  /// verified *data* is a valid JSON object with only `schema` (decoding to `Int`) and
-  /// `values` (a JSON object).
+  /// Whether every top-level `"schema"` token in *data* consists solely of ASCII digits
+  /// (refusing `1.0`, `1e0`, and duplicate non-integer `"schema"` entries).
   static func hasIntegerSchema(_ data: Data) -> Bool {
     let bytes = Array(data)
     var index = 0
     var depth = 0
+    var found = false
     while index < bytes.count {
       let byte = bytes[index]
       if byte == UInt8(ascii: "\"") {
-        index = skipString(bytes, from: index)
+        let end = skipString(bytes, from: index)
+        if depth == 1, let isInt = checkSchemaValue(bytes: bytes, keyStart: index, keyEnd: end) {
+          guard isInt else { return false }
+          found = true
+        }
+        index = end
         continue
       }
-      if byte == UInt8(ascii: "{") {
+      if byte == UInt8(ascii: "{") || byte == UInt8(ascii: "[") {
         depth += 1
-      } else if byte == UInt8(ascii: "}") {
+      } else if byte == UInt8(ascii: "}") || byte == UInt8(ascii: "]") {
         depth -= 1
-      } else if depth == 1, byte == UInt8(ascii: ":") {
-        var start = index + 1
-        while start < bytes.count, isJSONSpace(bytes[start]) { start += 1 }
-        if start < bytes.count, bytes[start] != UInt8(ascii: "{") {
-          return isIntegerToken(bytes, from: start)
-        }
       }
       index += 1
     }
-    return false
+    return found
+  }
+
+  /// If the string token `bytes[keyStart..<keyEnd]` is a `"schema"` key followed by `:`,
+  /// return whether its value token is a plain integer; otherwise return nil.
+  private static func checkSchemaValue(bytes: [UInt8], keyStart: Int, keyEnd: Int) -> Bool? {
+    var after = keyEnd
+    while after < bytes.count, isJSONSpace(bytes[after]) { after += 1 }
+    guard after < bytes.count, bytes[after] == UInt8(ascii: ":") else { return nil }
+    let keyData = Data(bytes[keyStart..<keyEnd])
+    guard (try? JSONDecoder().decode(String.self, from: keyData)) == "schema" else { return nil }
+    var start = after + 1
+    while start < bytes.count, isJSONSpace(bytes[start]) { start += 1 }
+    return isIntegerToken(bytes, from: start)
   }
 
   /// The index after the closing quote of the JSON string starting at *openQuote*.

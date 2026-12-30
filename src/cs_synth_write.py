@@ -164,6 +164,7 @@ def write_tape(
     truth_path = _check_target(out, width, height)
     ffmpeg = cs_proc.require_tool("ffmpeg")
     fps = fps_num / fps_den
+    truth = truth_of(recipe, fps=fps)
     nframes = sum(frame_counts(recipe, fps))
     timeout = ENCODE_TIMEOUT_BASE_S + ENCODE_TIMEOUT_PER_FRAME_S * nframes
     with tempfile.TemporaryDirectory(dir=out.parent, prefix=f".{out.name}.") as tmp:
@@ -180,7 +181,7 @@ def write_tape(
             cs_proc.ffmpeg_file(tmp_out),
         ]  # fmt: skip
         _encode(argv, _frames(recipe, fps, width, height, seed), timeout)
-        _write_json(tmp_truth, truth_of(recipe, fps=fps))
+        _write_json(tmp_truth, truth)
         _publish(tmp_truth, truth_path)
         _publish(tmp_out, out)
     return out

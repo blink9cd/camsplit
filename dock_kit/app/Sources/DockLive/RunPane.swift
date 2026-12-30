@@ -228,7 +228,7 @@ struct TrackTable: View {
             ForEach(columns, id: \.title) { Text($0.title).bold() }
           }
           Divider()
-          ForEach(rows) { row in
+          ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
             GridRow {
               Text(row.name).lineLimit(1)
               Text(row.outcome).foregroundStyle(Self.color(row.tone))

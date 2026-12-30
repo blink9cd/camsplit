@@ -78,7 +78,7 @@ public enum IncomingURL: Equatable, Sendable {
   static func handOffJob(_ url: URL, host: String, scheme: String) -> String? {
     guard url.scheme?.lowercased() == scheme.lowercased(),
       url.host(percentEncoded: true) == host,
-      url.user == nil, url.port == nil, url.query == nil, url.fragment == nil
+      url.user == nil, url.password == nil, url.port == nil, url.query == nil, url.fragment == nil
     else { return nil }
     let path = url.path(percentEncoded: true)
     guard path.hasPrefix("/") else { return nil }

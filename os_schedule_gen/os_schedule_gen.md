@@ -1,6 +1,6 @@
 # os_schedule_gen.py
 
-A multi-OS scheduler file generator: a shared library that owns one weekly or daily
+A multi-OS scheduler file generator: a shared library that owns a weekly, multi-day, daily, hourly, or interval
 instant and derives from it the four artifacts each platform's scheduler wants: a Task
 Scheduler XML task, a systemd `.service`/`.timer` pair, a launchd LaunchAgent plist, and
 a crontab line. A small command line (*The command line* below) renders one schedule
@@ -44,7 +44,7 @@ instances live in this module, and each was a real defect or a real near-miss:
 | `build_task_xml(schedule, python, script, start_date, *, task_name=TASK_NAME, description=..., args=("--mode", "run"), working_directory=None, execution_limit="PT4H", logon_type="S4U")` | Schema-valid least-privilege weekly or daily Task Scheduler XML; one call to `render_task_xml`. |
 | `render_task_xml(*, task_name, description, triggers, logon_type, command, arguments, working_directory, execution_limit, priority=7, restart_on_failure=None)` | Any least-privilege Task Scheduler task, from a trigger list. |
 | `RestartPolicy(interval_minutes, count)` | The policy `render_task_xml` renders as `RestartOnFailure`, which retries a program that could not start. |
-| `WeeklyAt` · `DailyAt` · `RepeatEvery` · `AtLogon` · `TaskTrigger` | The trigger types `render_task_xml` renders, and their union. |
+| `WeeklyAt` · `DailyAt` · `RepeatEvery` · `AtLogon` · `TaskTrigger` · `trigger_for_schedule(schedule, start_date)` | The trigger types `render_task_xml` renders, their union, and the schedule-to-trigger mapper. |
 | `LOGON_TYPES` | The logon types `render_task_xml` accepts; the constant in `src/sched_task_xml.py` is the list. |
 | `build_systemd_units(schedule, python, script, path_value, *, unit_basename=SYSTEMD_UNIT_BASENAME, description=..., args=("--mode", "run"), working_directory=None, time_limit_seconds=RUN_TIME_LIMIT_SECONDS, environment=<none>)` | The `.service` then `.timer` text. |
 | `build_launchd_plist(schedule, python, script, state_dir, path_value, *, label=LAUNCHD_LABEL, args=("--mode", "run"), run_at_load=False, every_hour=False, working_directory=None, log_paths=None, environment=<none>, apps=<none>)` | The LaunchAgent plist, as bytes. |
@@ -52,27 +52,28 @@ instances live in this module, and each was a real defect or a real near-miss:
 | `build_parser()` · `main(argv=None)` | The command line's parser, and its entry point returning the exit code. |
 | `systemd_unit_dir(home, environ=None)` | Where a systemd USER unit lives, honoring `XDG_CONFIG_HOME`. |
 | `launchd_plist_path(home, label=LAUNCHD_LABEL)` | Where the user LaunchAgent plist lives. |
-| `associated_entry(apps)` · `ASSOCIATED_KEY` · `NO_APPS` | The plist entry naming the app an agent belongs to (none for no apps), its key, and the empty default. |
-| `DailySchedule` · `HourlySchedule` · `IntervalSchedule` · `MultiDaySchedule` · `parse_daily_time(time_hhmm)` | Daily, hourly, interval (1..1440 min), and multi-day schedules, plus the `--time` parser (`None` when malformed). |
+| `associated_entry(apps)` · `ASSOCIATED_KEY` · `NO_APPS` · `NO_ENVIRONMENT` | The plist entry naming the app an agent belongs to (none for no apps), its key, and the read-only empty defaults. |
+| `DailySchedule` · `HourlySchedule` · `IntervalSchedule` · `MultiDaySchedule` · `Schedule` · `parse_daily_time(time_hhmm)` · `launchd_interval(schedule, every_hour)` | Daily, hourly, interval (1..1440 min), and multi-day schedules, their union, the `--time` parser (`None` when malformed), and the launchd calendar-interval helper. |
 | `logs_dir(state_dir)` | Where sweep logs live: one definition, because the launchd registrar must create it long before the sweep writes into it. |
-| `select_backend(platform, has_systemd=...)` | Which backend a platform installs into. Defined, with `systemd_unit_dir`, `logs_dir`, `requires_elevation` and `BACKEND_*`, in `src/sched_hosts.py`. |
+| `select_backend(platform, *, has_systemd)` | Which backend a platform installs into. Defined, with `systemd_unit_dir`, `logs_dir`, `requires_elevation` and `BACKEND_*`, in `src/sched_hosts.py`. |
 | `requires_elevation(backend)` | True only for Task Scheduler; both POSIX backends are user-scoped. |
 | `TASK_NAME` · `SYSTEMD_UNIT_BASENAME` · `LAUNCHD_LABEL` | The keys each scheduler looks a job up BY, each a literal stated once, with every filename derived from it. |
 | `BACKEND_*` | Stable backend identifier strings (printed to operators, asserted in tests). |
 | `RUN_TIME_LIMIT_HOURS` · `RUN_TIME_LIMIT_SECONDS` | One default ceiling, two notations; a caller with a longer run passes its own. |
 
-## Daily schedules, and jobs other than the sweep
+## Daily, multi-day, hourly, and interval schedules
 
 `DailySchedule(hour, minute)` and `parse_daily_time("HH:MM")` describe an instant that fires
-every day. Every builder accepts either schedule type, and each spells "every day" its own
-way:
+every day; `MultiDaySchedule(weekdays, hour, minute)` fires on multiple weekdays;
+`HourlySchedule(minute)` fires every hour at `minute`; and `IntervalSchedule(minutes)`
+repeats every `1..1440` minutes. Every builder accepts any `Schedule` type:
 
-| Builder | Daily form |
-| --- | --- |
-| `build_systemd_units` | `OnCalendar=*-*-* HH:MM` |
-| `build_cron_line` | `m h * * *` |
-| `build_task_xml` | a `DailyAt` trigger: a `CalendarTrigger` with `<ScheduleByDay><DaysInterval>1</DaysInterval></ScheduleByDay>` |
-| `build_launchd_plist` | a `StartCalendarInterval` with no `Weekday` |
+| Builder | Daily | Multi-day | Hourly | Interval |
+| --- | --- | --- | --- | --- |
+| `build_systemd_units` | `OnCalendar=*-*-* HH:MM` | `OnCalendar=Mon,Wed HH:MM` | `OnCalendar=*-*-* *:MM` | `OnBootSec=<N>min` + `OnUnitActiveSec=<N>min` |
+| `build_cron_line` | `m h * * *` | `m h * * d1,d2` | `m * * * *` | `*/N * * * *` (when divisible) |
+| `build_task_xml` | `DailyAt` (`ScheduleByDay`) | `WeeklyAt` (`DaysOfWeek`) | `RepeatEvery(60, ...)` | `RepeatEvery(N, ...)` |
+| `build_launchd_plist` | `StartCalendarInterval` (no `Weekday`) | list of `StartCalendarInterval` dicts | `StartCalendarInterval` (`Minute` only) | `StartInterval` (`N * 60` s) |
 
 Each builder's keywords let a tool other than the sweep author its own job: a name (the
 task path, the unit basename, the launchd `label`), a description, `args`, a working
@@ -102,7 +103,8 @@ reads a leading `-` as an option.
 hour. It is for a caller that decides for itself whether a run is due, as the sweep's
 `--mode run --if-due` does. It is a calendar trigger rather than `StartInterval` because launchd
 coalesces calendar firings missed during sleep into one on wake, while it simply misses an
-interval firing that falls during sleep.
+interval firing that falls during sleep. It applies to calendar schedules only and is ignored
+for `IntervalSchedule`.
 
 ## Task Scheduler tasks other than the sweep
 
@@ -170,7 +172,7 @@ python os_schedule_gen.py --name NAME (--output-dir DIR | --stdout | --install |
 
 | Option | Required | Default | Meaning |
 | --- | --- | --- | --- |
-| `--name` | yes | n/a | `[A-Za-z0-9][A-Za-z0-9._-]*` only: a leading `-` or `.`, and `.` and `..`, are refused. The systemd unit basename, the launchd `Label`, the task `\<name>`, and every file name. |
+| `--name` | yes | n/a | `[A-Za-z0-9][A-Za-z0-9._-]*` (1..128 chars, no trailing `.`, not a reserved Windows device name such as `CON`, `NUL`, `COM1`..`COM9`, `LPT1`..`LPT9`); a leading `-` or `.`, and `.` and `..`, are refused. The systemd unit basename, the launchd `Label`, the task `\<name>`, and every file name. |
 | `--time HH:MM` | conditional | n/a | The 24-hour time it fires. Required unless `--every-hour`, `--every-minutes`, or `--uninstall` is given. |
 | `--day DAY` | no | none: every day | A `DAYS` member, repeatable (deduplicated and ordered). Given, the schedule is weekly or multi-day; omitted, daily. |
 | `--every-hour` | no | off | Fire every hour at `--time`'s minute (or `:00` when `--time` is omitted). Cannot be combined with `--day` or `--every-minutes`. |
@@ -180,15 +182,15 @@ python os_schedule_gen.py --name NAME (--output-dir DIR | --stdout | --install |
 | `--env KEY=VAL` | no | none | Extra environment variable, repeatable, for `systemd`, `launchd`, and `cron` (refused for `task-xml`). Use `--path-env` for `PATH`. Do not pass secrets here or in `--arg`; generated files store them in plaintext. |
 | `--output-dir DIR` | one of `--output-dir` / `--stdout` / `--install` / `--uninstall` | n/a | Directory the files are written into; created (with parents) if missing after validation passes. |
 | `--stdout` | one of `--output-dir` / `--stdout` / `--install` / `--uninstall` | off | Print rendered output to stdout instead of writing files (single-file output is raw; multi-file output adds `--- <name> ---` headers; Task XML is decoded from UTF-16). |
-| `--install` | one of `--output-dir` / `--stdout` / `--install` / `--uninstall` | off | Print the dry-run OS installation plan (directories to create, destination files, and registration commands). Add `--apply` to execute. Refused for `cron` (emit-only). |
-| `--uninstall` | one of `--output-dir` / `--stdout` / `--install` / `--uninstall` | off | Print the dry-run OS removal plan for `--name` (deregister command and files to remove). Add `--apply` to execute. Refused for `cron` (emit-only). |
+| `--install` | one of `--output-dir` / `--stdout` / `--install` / `--uninstall` | off | Print the dry-run OS installation plan (directories to create, destination files, and registration commands). Add `--apply` to execute. Supports at most one `--target` at a time; refused for `cron` (emit-only). For `task-xml`, stages `<name>.xml` under `~/.os_schedule_gen/`. |
+| `--uninstall` | one of `--output-dir` / `--stdout` / `--install` / `--uninstall` | off | Print the dry-run OS removal plan for `--name` (deregister command and files to remove, including `~/.os_schedule_gen/<name>.xml` for `task-xml`). Add `--apply` to execute. Supports at most one `--target` at a time; refused for `cron` (emit-only). |
 | `--apply` | no | off | Execute the `--install` or `--uninstall` plan instead of dry-run output; refused without `--install` or `--uninstall`. |
-| `--target` | no | all four | `task-xml`, `systemd`, `launchd` or `cron`; repeatable. |
+| `--target` | no | all four | `task-xml`, `systemd`, `launchd` or `cron`; repeatable (`--install` / `--uninstall` accept at most one). |
 | `--force` | no | off | Overwrite files that already exist. |
 | `--description` | no | `Scheduled job <name>` | systemd `Description=` and the task's `Description`. |
-| `--working-directory DIR` | no | none | The working directory in every artifact; omitted, none is written and each scheduler uses its own default. Must be absolute, in the POSIX or the Windows sense, for every target; systemd and cron need a POSIX one. |
+| `--working-directory DIR` | no | none | The working directory in every artifact; omitted, none is written and each scheduler uses its own default. Must be absolute, in the POSIX or the Windows sense, for every target; systemd, launchd, and cron need a POSIX one. |
 | `--path-env PATH` | no | none: inherit | The job's `PATH` under systemd, launchd and cron, as the builders' `path_value`. |
-| `--log-dir DIR` | no | none | An absolute directory, for every target: launchd's `StandardOutPath` and `StandardErrorPath`, `<DIR>/<name>.out.log` and `.err.log`; omitted, both keys are left out. |
+| `--log-dir DIR` | no | none | An absolute POSIX directory, for every target: launchd's `StandardOutPath` and `StandardErrorPath`, `<DIR>/<name>.out.log` and `.err.log`; omitted, both keys are left out. |
 | `--time-limit-minutes` | no | 240 | A whole number from 1 to 525600 (one year): the task's `ExecutionTimeLimit`, written `PT<n>M` as given rather than normalized, and systemd's `TimeoutStartSec`, in seconds. |
 | `--logon-type` | no | `S4U` | A `LOGON_TYPES` member; Task XML only. |
 | `--start-date` | no | today | `YYYY-MM-DD`: the task's `StartBoundary` date, "not before". |
@@ -248,12 +250,14 @@ A path is data, and a scheduler must read it back as exactly that path. So:
 - `build_systemd_units`, `build_cron_line` and `build_task_xml` raise `ValueError` for a
   value holding a newline, a carriage return or a NUL. No escape keeps one inside a
   unit-file value or a crontab line, and a value carrying one could start a key, or a job, of its own.
-- `build_task_xml` also raises `ValueError`, naming the keyword, for any value holding a
-  C0 control character other than tab, or DEL. XML 1.0 cannot carry the C0 controls at
-  all, so the file would not parse, and DEL means nothing in any task field. Tab stays: XML
-  holds it and the Windows command line reads it as an ordinary character inside quotes.
-  Its `task_name` must be a task path: a leading `\`, then `\`-separated segments, each in
-  the set a unit name is held to, so a `..` segment, an empty one or markup is refused.
+- All four builders raise `ValueError`, naming the keyword, for any value holding a
+  forbidden control character: C0 controls other than tab, DEL (`0x7f`), C1 controls
+  (`0x80`..`0x9f`), Unicode bidi controls, lone surrogates, or XML 1.0 noncharacters
+  (`U+FFFE`, `U+FFFF`). Tab stays: XML holds it and the Windows command line reads it as
+  an ordinary character inside quotes. `build_task_xml`'s `task_name` must be a task path:
+  a leading `\`, then `\`-separated segments, each in the set a unit name is held to
+  (1..128 chars, no trailing `.`, not a reserved Windows device name), so a `..` segment,
+  an empty one or markup is refused.
 - **systemd:** each `ExecStart=` word is double-quoted, with `\` and `"` backslash-escaped,
   `%` doubled (a specifier) and `$` doubled (a variable). The `Environment=` value is
   quoted the same way except for `$`, which has no meaning there. `WorkingDirectory=` takes

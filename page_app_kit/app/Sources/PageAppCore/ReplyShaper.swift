@@ -54,6 +54,43 @@ enum ReplyText {
   private static let mebibyte = 1 << 20
 }
 
+/// One rendered page of a PDF document, encoded as a PNG data URL.
+public struct RenderedPdfPage: Equatable, Sendable {
+  /// 1-based page number in the source document.
+  public let page: Int
+  /// Rendered image width in pixels.
+  public let width: Int
+  /// Rendered image height in pixels.
+  public let height: Int
+  /// PNG data URL (`data:image/png;base64,...`).
+  public let dataURL: String
+
+  /// A rendered page with every field as given.
+  public init(page: Int, width: Int, height: Int, dataURL: String) {
+    self.page = page
+    self.width = width
+    self.height = height
+    self.dataURL = dataURL
+  }
+}
+
+/// The rendered pages returned by the `render-pdf` native action.
+public struct PdfRenderResult: Equatable, Sendable {
+  /// Total pages in the source PDF document.
+  public let pageCount: Int
+  /// Number of pages rendered in `pages`.
+  public let renderedPages: Int
+  /// Rendered page images, in 1-based page order.
+  public let pages: [RenderedPdfPage]
+
+  /// A render result with every field as given.
+  public init(pageCount: Int, renderedPages: Int, pages: [RenderedPdfPage]) {
+    self.pageCount = pageCount
+    self.renderedPages = renderedPages
+    self.pages = pages
+  }
+}
+
 /// A native action's reply body.
 public enum NativeReply: Sendable {
   /// `{"path": str | null}`: the panel's choice, or null when it was dismissed.
@@ -64,6 +101,8 @@ public enum NativeReply: Sendable {
   case confirmed(Bool)
   /// `{"id": str, "configured": bool, "mode_ok": bool}`: safe secret metadata only.
   case secretStatus(SecretStatus)
+  /// `{"page_count": int, "rendered_pages": int, "pages": [...]}`: rendered PDF page images.
+  case pdfPages(PdfRenderResult)
 }
 
 /// The fixed menus' items the page hears about; the client's own follow the File items
@@ -182,6 +221,16 @@ public func shapeNativeReply(id: String, reply: NativeReply) -> String {
     case .confirmed(let confirmed): ["confirmed": confirmed]
     case .secretStatus(let status):
       ["id": status.id, "configured": status.configured, "mode_ok": status.modeOK]
+    case .pdfPages(let result):
+      [
+        "page_count": result.pageCount,
+        "rendered_pages": result.renderedPages,
+        "pages": result.pages.map {
+          [
+            "page": $0.page, "width": $0.width, "height": $0.height, "data_url": $0.dataURL,
+          ] as [String: Any]
+        },
+      ]
     }
   return encodeJSON(["id": id, "ok": true, "reply": body], id: id)
 }

@@ -116,7 +116,9 @@ def run_child(argv: Sequence[str], step: str) -> Finished:
         raise JobFailed(f"{step}: cannot start: {error}") from error
     finished = Finished(code=0)
     assert proc.stdout is not None and proc.stderr is not None  # narrows: both PIPE
-    drain = threading.Thread(target=_drain, args=(proc.stderr, finished.errors))
+    drain = threading.Thread(
+        target=_drain, args=(proc.stderr, finished.errors), daemon=True
+    )
     try:
         # Started inside the try, so a SIGINT landing as it starts still reaps the child.
         drain.start()
@@ -132,7 +134,8 @@ def run_child(argv: Sequence[str], step: str) -> Finished:
         if drain.ident is not None:  # started; joining a thread never started raises
             drain.join(timeout=REAP_SECONDS)
         proc.stdout.close()
-        proc.stderr.close()
+        if not drain.is_alive():
+            proc.stderr.close()
     return finished
 
 
@@ -347,7 +350,7 @@ def _inside(path: Path, work: Path, step: str) -> str:
     return relative.as_posix()
 
 
-def _categorize_doc(run_dir: Path) -> dict[str, object]:
+def categorize_doc(run_dir: Path) -> dict[str, object]:
     """The categorize.json in *run_dir*; JobFailed when it cannot be read."""
     path = run_dir / CATEGORIZE_RECORD
     try:
@@ -363,7 +366,7 @@ def record_job(tape: Path, work: Path, clips: Path, run_dir: Path) -> None:
     split_run = _inside(clips.parent, work, "split")
     categorize_run = _inside(run_dir, work, "categorize")
     try:
-        rows = cd_record.clip_rows(_categorize_doc(run_dir))
+        rows = cd_record.clip_rows(categorize_doc(run_dir))
     except ValueError as error:
         raise JobFailed(f"categorize: {error}") from error
     record: cd_record.DockRecord = {

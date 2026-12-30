@@ -1,10 +1,5 @@
 #!/usr/bin/env python3
-"""Layered gate configuration discovery and bounded path-list resolution.
-
-Private helper module under ``src/``, re-exported by
-``pyproject_config.py``. Implements ``read_gate_sources``, ``read_gate_path_lists``,
-and the delegation helper used by ``read_path_lists``.
-"""
+"""Layered gate configuration discovery and bounded path-list resolution (private)."""
 
 from __future__ import annotations
 
@@ -26,6 +21,8 @@ from pjcfg_ops import (  # noqa: E402 - sibling private module in src/
     GATES_FILENAME,
     GLOBAL_ONLY_KEYS,
     REPO_BOUNDED_KEYS,
+    _is_dir_link_or_reparse,
+    _is_regular_file_not_reparse,
     _is_world_writable,
     _parse,
     _path_fault,
@@ -40,6 +37,7 @@ from pyproject_config import (  # noqa: E402 - parent facade owns these shared p
     _UNRESOLVABLE,
     ConfigError,
     IsFileFn,
+    PathBoundaryError,
     ReadTextFn,
     _bounded_ancestors,
     _shown,
@@ -97,15 +95,9 @@ def _build_walk_context(
         stage_name, start_dir, stop=stop, is_file=is_file
     )
     return _WalkContext(
-        stage_name,
-        start,
-        here,
-        start_dir,
-        ancestors_down,
-        effective_root,
-        is_file,
-        read_text,
-    )
+        stage_name, start, here, start_dir, ancestors_down, effective_root,
+        is_file, read_text,
+    )  # fmt: skip
 
 
 def _walk_ancestors_and_root(
@@ -147,11 +139,15 @@ def _walk_ancestors_and_root(
 
 
 def _should_skip_dir(current: Path, name: str) -> bool:
-    """True when *name* under *current* is a cache, virtualenv, or nested checkout."""
+    """True when *name* under *current* is a cache, link/reparse, venv, or checkout."""
     if name in _PRUNE_DIRS:
         return True
     child = current / name
-    return venv_prune.is_virtualenv(child) or nested_checkout.is_nested_checkout(child)
+    return (
+        _is_dir_link_or_reparse(child)
+        or venv_prune.is_virtualenv(child)
+        or nested_checkout.is_nested_checkout(child)
+    )
 
 
 def _walk_descendant_gates(start_dir: Path) -> list[Path]:
@@ -161,7 +157,9 @@ def _walk_descendant_gates(start_dir: Path) -> list[Path]:
         current = Path(dirpath)
         dirnames[:] = [n for n in sorted(dirnames) if not _should_skip_dir(current, n)]
         if current != start_dir and GATES_FILENAME in filenames:
-            found.append(current / GATES_FILENAME)
+            candidate = current / GATES_FILENAME
+            if _is_regular_file_not_reparse(candidate):
+                found.append(candidate)
     return found
 
 
@@ -218,7 +216,7 @@ def _collect_non_legacy_sources(
             shown = _shown(gate_file, ctx.start, is_file=ctx.is_file)
             data = _parse(gate_file, ctx.read_text, shown=shown)
             global_sources.append(
-                GateConfigSource(gate_file, ctx.effective_root, data, is_legacy=False)
+                GateConfigSource(gate_file, ctx.effective_root, data, False)
             )
 
     dot_files = [
@@ -248,7 +246,7 @@ def _collect_legacy_sources(ctx: _WalkContext) -> list[GateConfigSource]:
             table = _tool_table_optional(data, ctx.stage_name, pyproject=shown)
             if table is not None:
                 legacy_sources.append(
-                    GateConfigSource(pyproject, directory, table, is_legacy=True)
+                    GateConfigSource(pyproject, directory, table, True)
                 )
     return legacy_sources
 
@@ -289,13 +287,10 @@ def read_gate_sources(
     read_text: ReadTextFn = default_read_text,
     walk_dir: WalkDirFn | None = None,
 ) -> tuple[GateConfigSource, ...]:
-    """Collect layered gate config sources for *stage_name* from lowest to highest precedence.
+    """Collect layered gate config sources for *stage_name* (lowest to highest precedence).
 
-    Precedence order:
-    1. ``<repo_root>/config/gates/<stage_name>.toml``
-    2. Ancestor ``pyproject.toml`` ``[tool.<stage_name>]`` from root down to *start*
-    3. Ancestor ``<dir>/.gates.toml`` ``[<stage_name>]`` from root down to *start*
-    4. Descendant ``<sub-dir>/.gates.toml`` ``[<stage_name>]`` when *walk_down* is true
+    Order: ``config/gates/<stage_name>.toml``, ancestor ``pyproject.toml``, ancestor
+    ``.gates.toml``, and descendant ``.gates.toml`` (when *walk_down* is true).
     """
     _ctx, sources = _collect_all_sources(
         stage_name,
@@ -332,19 +327,20 @@ def _resolve_string_entries(
         )
         for entry in entries:
             pos = len(resolved) + 1
-            if PurePosixPath(entry).is_absolute() or PureWindowsPath(entry).anchor:
-                raise ConfigError(f"{prefix} (number {pos}) that must be relative")
+            win = PureWindowsPath(entry)
+            if PurePosixPath(entry).is_absolute() or win.anchor or win.drive:
+                raise PathBoundaryError(f"{prefix} ({pos}) must be relative")
             candidate = _resolve_safe(resolved_base / entry)
             if is_repo_bounded:
                 if resolved_root is not None and not candidate.is_relative_to(
                     resolved_root
                 ):
-                    raise ConfigError(
+                    raise PathBoundaryError(
                         f"{prefix} (number {pos}) that escapes the repository root"
                     )
             elif not (is_legacy and allow_legacy_outside_base):
                 if not candidate.is_relative_to(resolved_base):
-                    raise ConfigError(
+                    raise PathBoundaryError(
                         f"{prefix} (number {pos}) that escapes the config directory"
                     )
             resolved.append(candidate)
@@ -363,6 +359,7 @@ def _resolve_source_key_paths(
     key: str,
     bool_self_keys: Collection[str],
     allow_legacy_outside_base: bool,
+    strip_covering_for: Path | None = None,
 ) -> list[Path]:
     """Resolve one *key* from a single *source*, enforcing containment and boundary guards."""
     raw = source.table.get(key)
@@ -370,12 +367,6 @@ def _resolve_source_key_paths(
         return []
     shown = _shown(source.path, ctx.start, is_file=ctx.is_file)
     resolved_base = _resolve_safe(source.base_dir)
-    is_strict_ancestor_dot_gates = (
-        not source.is_legacy
-        and source.path.name == GATES_FILENAME
-        and resolved_base != ctx.start_dir
-        and ctx.start_dir.is_relative_to(resolved_base)
-    )
     if isinstance(raw, bool):
         if key not in bool_self_keys:
             raise ConfigError(
@@ -396,8 +387,15 @@ def _resolve_source_key_paths(
             is_legacy=source.is_legacy,
             allow_legacy_outside_base=allow_legacy_outside_base,
         )
-    if key == _EXCLUDE_KEY and is_strict_ancestor_dot_gates:
-        return [c for c in candidates if not ctx.start_dir.is_relative_to(c)]
+    if (
+        strip_covering_for is not None
+        and key == _EXCLUDE_KEY
+        and not source.is_legacy
+        and source.path.name == GATES_FILENAME
+        and resolved_base != strip_covering_for
+        and strip_covering_for.is_relative_to(resolved_base)
+    ):
+        return [c for c in candidates if not strip_covering_for.is_relative_to(c)]
     return candidates
 
 
@@ -408,6 +406,7 @@ def _merge_sources_path_lists(
     keys: Sequence[str],
     bool_self_keys: Collection[str],
     allow_legacy_outside_base: bool = False,
+    strip_covering_for: Path | None = None,
 ) -> dict[str, tuple[Path, ...]]:
     """Merge resolved paths for *keys* across *sources*, deduplicated in order."""
     merged: dict[str, list[Path]] = {key: [] for key in keys}
@@ -420,6 +419,7 @@ def _merge_sources_path_lists(
                 key=key,
                 bool_self_keys=bool_self_keys,
                 allow_legacy_outside_base=allow_legacy_outside_base,
+                strip_covering_for=strip_covering_for,
             )
             for item in paths:
                 if item not in seen[key]:
@@ -436,6 +436,8 @@ def read_gate_path_lists(
     bool_self_keys: Collection[str] = (),
     stop: Path | None = None,
     walk_down: bool = True,
+    strip_covering_excludes: bool = True,
+    strip_covering_for: Path | None = None,
     is_file: IsFileFn = default_is_file,
     read_text: ReadTextFn = default_read_text,
     walk_dir: WalkDirFn | None = None,
@@ -451,9 +453,17 @@ def read_gate_path_lists(
         walk_dir=walk_dir,
     )
     assert sources is not None  # require_non_legacy is False
-    return _merge_sources_path_lists(
-        ctx, sources, keys=keys, bool_self_keys=bool_self_keys
+    strip_target = (
+        None
+        if not strip_covering_excludes
+        else _resolved_target(strip_covering_for)
+        if strip_covering_for is not None
+        else ctx.start_dir
     )
+    return _merge_sources_path_lists(
+        ctx, sources, keys=keys, bool_self_keys=bool_self_keys,
+        strip_covering_for=strip_target,
+    )  # fmt: skip
 
 
 def read_delegated_gate_path_lists(
@@ -485,5 +495,6 @@ def read_delegated_gate_path_lists(
         keys=keys,
         bool_self_keys=(),
         allow_legacy_outside_base=allow_outside_base,
+        strip_covering_for=ctx.start_dir,
     )
     return {key: list(values) for key, values in merged.items()}

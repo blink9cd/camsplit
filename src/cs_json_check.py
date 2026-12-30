@@ -108,6 +108,12 @@ class JsonCheck:
             raise self.fail(name, "must be a string")
         return value
 
+    def as_bool(self, value: object, name: str) -> bool:
+        """`value` as a strict boolean, or InputError naming `name`."""
+        if not isinstance(value, bool):
+            raise self.fail(name, "must be a boolean")
+        return value
+
     def as_int(self, value: object, name: str, minimum: int = 0) -> int:
         """`value` as an integer of at least `minimum` (a bool is not one), or InputError."""
         if isinstance(value, bool) or not isinstance(value, int) or value < minimum:

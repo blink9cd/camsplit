@@ -22,6 +22,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 
+import atomic_write
 from app_host import Host
 from mk_layout import Layout
 
@@ -59,11 +60,15 @@ def _identifier(bundle: Path) -> str | None:
     None when the Info.plist is missing, too large, or unreadable; "" when it is a
     readable property list that is not a dictionary or holds no text identifier.
     """
-    plist = bundle / "Contents" / "Info.plist"
+    contents = bundle / "Contents"
+    plist = contents / "Info.plist"
     try:
-        if plist.stat().st_size > MAX_PLIST_BYTES:
+        cinfo = contents.lstat()
+        if atomic_write.is_link_like(
+            cinfo.st_mode, getattr(cinfo, "st_file_attributes", 0)
+        ):
             return None
-        data = plist.read_bytes()
+        data = atomic_write.read_bytes_nofollow(plist, max_bytes=MAX_PLIST_BYTES).data
     except OSError:
         return None
     document = _parse_plist(data)

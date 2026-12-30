@@ -36,7 +36,7 @@ import json
 import os
 import re
 import subprocess
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Final
 
 import atomic_write
@@ -44,7 +44,9 @@ import atomic_write
 # dk_app_open imports this module too. Each refers to the other's names only when called,
 # never while importing, so either may be imported first.
 import dk_app_open
+import dk_history
 import dk_notify
+import dk_spool
 from dk_manifest import Manifest
 from dk_spool import JOB_ID_PATTERN
 
@@ -113,13 +115,53 @@ def announce(
 ) -> str:
     """Hand *job_id* to *manifest*'s app when it may take it; never falls back to osascript.
 
-    Answers ``APP`` when the app was handed it, and ``NONE`` when the app is unavailable,
-    not allowed to notify, or ``open`` failed. Never raises.
+    On Windows, checks ``app-notifications.json`` (defaulting to allowed when absent),
+    reads the finished job's title and summary from ``history.jsonl``, and posts a WinRT
+    toast through ``desktop_notify`` under AUMID ``local.dockkit.<name>``.
+
+    Answers ``APP`` when the app or toast took it, and ``NONE`` otherwise. Never raises.
     """
+    if dk_spool.is_win32():
+        return _announce_win32(manifest, state, job_id, run)
     url = _handoff_url(manifest, state, job_id)
     if url is not None and _ran(handoff_argv(url), run):
         return APP
     return NONE
+
+
+def _announce_win32(
+    manifest: Manifest, state: Path, job_id: str, run: dk_notify.Runner
+) -> str:
+    """Post a WinRT toast for finished *job_id* on Windows when notifications are allowed."""
+    if JOB_ID_PATTERN.match(job_id) is None or not _allowed_win32(state):
+        return NONE
+    title, body = _job_toast_text(manifest, state, job_id)
+    app_id = f"local.dockkit.{manifest.name}"
+    return APP if dk_notify.notify(title, body, run, app_id=app_id) else NONE
+
+
+def _allowed_win32(state: Path) -> bool:
+    """Whether Windows notifications are allowed (defaults to True when file is absent)."""
+    path = state / NOTIFICATIONS_FILE
+    if not os.path.lexists(path):
+        return True
+    document = _read_object(path)
+    return document is not None and document.get("allowed") is True
+
+
+def _job_toast_text(manifest: Manifest, state: Path, job_id: str) -> tuple[str, str]:
+    """Title and summary for *job_id* from ``history.jsonl``, with graceful fallback."""
+    try:
+        view = dk_history.read_history(state, limit=50)
+    except OSError:
+        return manifest.action_title, "Finished"
+    for record in reversed(view.records):
+        if record.job_id == job_id:
+            item_name = PureWindowsPath(record.item).name if record.item else ""
+            title = item_name or manifest.action_title
+            body = record.summary or "Finished"
+            return title, body
+    return manifest.action_title, "Finished"
 
 
 def _handoff_url(manifest: Manifest, state: Path, job_id: str) -> str | None:

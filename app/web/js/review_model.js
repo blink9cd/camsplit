@@ -197,7 +197,8 @@ export function parseTimestamp(raw) {
   if (mins >= 60 || secs >= 60) {
     return null;
   }
-  return hours * 3600 + mins * 60 + secs;
+  const total = hours * 3600 + mins * 60 + secs;
+  return Number.isFinite(total) ? total : null;
 }
 
 /**

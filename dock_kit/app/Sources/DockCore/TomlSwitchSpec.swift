@@ -54,14 +54,11 @@ extension SecretCodec {
   public static func tomlBoolValue(
     _ text: String, section: String, key: String, defaultValue: Bool
   ) -> Bool {
-    var currentSection: String?
-    var inArrayTable = false
+    var scanner = TomlScanner()
     for line in splitLines(text) {
-      if let header = tomlHeader(line) {
-        applyHeader(header, currentSection: &currentSection, inArrayTable: &inArrayTable)
-        continue
-      }
-      guard !inArrayTable, currentSection == section, let rhs = tomlAssignment(line, key: key)
+      guard case .statement = scanner.step(line),
+        !scanner.inArrayTable, scanner.currentSection == section,
+        let rhs = tomlAssignment(line, key: key)
       else { continue }
       return parseTomlBool(rhs) ?? defaultValue
     }

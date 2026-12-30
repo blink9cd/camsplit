@@ -117,7 +117,8 @@ def _old_help_string(
 
 TOOLS = _cli_case.TOOLS
 # The live run must land every clip edge within this of the truth.
-LIVE_EDGE_TOLERANCE_S = 0.25
+# Includes the 0.1 s gap-edge guard added to keep sub-step snow/fade bleed out of clips.
+LIVE_EDGE_TOLERANCE_S = 0.35
 _run = _cli_case.run_main
 AnalyzeCliCase = _cli_case.AnalyzeCliCase
 

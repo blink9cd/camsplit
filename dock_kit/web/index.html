@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; object-src 'none'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    >
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="description" content="Generic Dock Kit desktop runner UI.">
+    <title>Dock</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="css/dock.css">
+    <script type="module" src="js/app.js"></script>
+  </head>
+  <body>
+    <header class="top-bar">
+      <div class="brand">
+        <h1 id="app-title" class="app-title">Dock</h1>
+      </div>
+      <nav class="top-actions" aria-label="Application actions">
+        <div id="global-actions" class="global-actions"></div>
+        <button type="button" id="btn-settings" class="btn">Settings</button>
+      </nav>
+    </header>
+
+    <div id="banner" class="banner" role="alert" aria-live="assertive" hidden>
+      <p id="banner-text" class="banner-text"></p>
+      <button type="button" id="banner-dismiss" class="btn btn-small">
+        Dismiss
+      </button>
+    </div>
+
+    <main class="dock-layout">
+      <aside id="run-list" class="run-list" aria-label="Queue and history"></aside>
+      <section id="run-pane" class="run-pane" aria-label="Job details"></section>
+      <section
+        id="settings-view"
+        class="settings-view"
+        aria-label="Settings"
+        hidden
+      ></section>
+    </main>
+
+    <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title">
+      <h2 id="confirm-title" class="dialog-title">Confirm Action</h2>
+      <p id="confirm-text" class="dialog-body"></p>
+      <div class="dialog-actions">
+        <button type="button" id="confirm-cancel" class="btn">Cancel</button>
+        <button type="button" id="confirm-ok" class="btn btn-primary">
+          Continue
+        </button>
+      </div>
+    </dialog>
+  </body>
+</html>

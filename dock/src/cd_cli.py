@@ -17,6 +17,7 @@ folders above this file, by the interpreter running this one.
 from __future__ import annotations
 
 import argparse
+import math
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -193,9 +194,11 @@ def _global_defaults(routed: cd_route.Routed) -> dict[str, object]:
     conf_raw = _extract_option(cat, "--min-confidence")
     if conf_raw is not None:
         try:
-            defaults["min_confidence"] = float(conf_raw)
+            conf_val = float(conf_raw)
         except ValueError:
-            pass
+            conf_val = math.nan
+        if math.isfinite(conf_val) and 0.0 < conf_val <= 1.0:
+            defaults["min_confidence"] = conf_val
     for key, opt, is_int in (
         ("deinterlace", "--deinterlace", False),
         ("denoise", "--denoise", False),
@@ -208,9 +211,11 @@ def _global_defaults(routed: cd_route.Routed) -> dict[str, object]:
         if val is not None:
             if is_int:
                 try:
-                    defaults[key] = int(val)
+                    num = int(val)
                 except ValueError:
-                    pass
+                    continue
+                if num >= 0:
+                    defaults[key] = num
             else:
                 defaults[key] = val
     return defaults

@@ -36,7 +36,7 @@ public enum AlertNoticeReader {
   }
 
   /// Read every byte from `descriptor`, returning `nil` on I/O error or past `limit`.
-  private static func readAll(_ descriptor: Int32, limit: Int) -> Data? {
+  fileprivate static func readAll(_ descriptor: Int32, limit: Int) -> Data? {
     var kept = Data()
     var buffer = [UInt8](repeating: 0, count: chunkSize)
     while true {
@@ -78,24 +78,16 @@ public enum NotificationsPermissionWriter {
       guard let base = ptr.baseAddress else { return "" }
       return String(cString: base)
     }
-    var writeError: Error?
-    payload.withUnsafeBytes { raw in
-      guard let base = raw.baseAddress else { return }
-      var remaining = raw.count
-      var offset = 0
-      while remaining > 0 {
-        let written = Darwin.write(descriptor, base.advanced(by: offset), remaining)
-        if written < 0 {
-          if errno == EINTR { continue }
-          writeError = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
-          return
-        }
-        offset += written
-        remaining -= written
-      }
+    var writeError = writeAll(payload, to: descriptor)
+    if writeError == nil, Darwin.fchmod(descriptor, S_IRUSR | S_IWUSR) != 0 {
+      writeError = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
     }
-    _ = Darwin.fchmod(descriptor, S_IRUSR | S_IWUSR)
-    _ = Darwin.close(descriptor)
+    if writeError == nil, Darwin.fsync(descriptor) != 0 {
+      writeError = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
+    if Darwin.close(descriptor) != 0, writeError == nil {
+      writeError = NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+    }
     if let writeError {
       _ = Darwin.unlink(tempPath)
       throw writeError
@@ -104,6 +96,25 @@ public enum NotificationsPermissionWriter {
       let code = Int(errno)
       _ = Darwin.unlink(tempPath)
       throw NSError(domain: NSPOSIXErrorDomain, code: code)
+    }
+  }
+
+  /// Write every byte of `payload` to `descriptor`, retrying on `EINTR`.
+  private static func writeAll(_ payload: Data, to descriptor: Int32) -> Error? {
+    payload.withUnsafeBytes { raw in
+      guard let base = raw.baseAddress else { return nil }
+      var remaining = raw.count
+      var offset = 0
+      while remaining > 0 {
+        let written = Darwin.write(descriptor, base.advanced(by: offset), remaining)
+        if written < 0 {
+          if errno == EINTR { continue }
+          return NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        offset += written
+        remaining -= written
+      }
+      return nil
     }
   }
 }
@@ -125,14 +136,18 @@ public final class MenubarNotifier: NSObject, UNUserNotificationCenterDelegate {
   private var noticeFile: String?
   /// The last written permission boolean, to avoid redundant disk writes.
   private var lastWrittenAllowed: Bool?
-  /// The last posted notice identifier, to avoid duplicate banners.
-  private var lastPostedID: String?
+  /// Notice identifiers currently being posted, so concurrent calls do not double-post.
+  private var inFlightIDs: Set<String> = []
+  /// The last notice identifier successfully posted, to avoid duplicate banners.
+  private var lastSucceededID: String?
   /// Whether `start()` has already begun, so repeated calls are ignored.
   private var starting = false
   /// Whether `start()` has finished initial authorization and permission sync.
   private var started = false
   /// Whether `postLatestNotice()` was called before `start()` finished setup.
   private var pendingNotice = false
+  /// Monotonic counter incremented on each `reconfigure` so stale async completions do not write or cache.
+  private var generation = 0
 
   /// Called on the main actor when the user clicks a posted notification.
   public var onOpen: (@MainActor () -> Void)?
@@ -164,6 +179,25 @@ public final class MenubarNotifier: NSObject, UNUserNotificationCenterDelegate {
     )
   }
 
+  /// Rebind state paths after the state directory changes, clearing cached permission and
+  /// notice deduplication state so the new directory is synced fresh.
+  public func reconfigure(permissionFile: String, noticeFile: String) {
+    generation += 1
+    self.permissionFile = permissionFile
+    self.noticeFile = noticeFile
+    self.lastWrittenAllowed = nil
+    self.lastSucceededID = nil
+  }
+
+  /// Rebind both `app-notifications.json` and `alert-notice.json` inside
+  /// `stateDirectory`.
+  public func reconfigure(stateDirectory: String) {
+    reconfigure(
+      permissionFile: NotificationsPermissionFile.path(in: stateDirectory),
+      noticeFile: AlertNotice.path(in: stateDirectory)
+    )
+  }
+
   /// Request authorization once, sync `app-notifications.json`, and drain any alert
   /// received while startup was in flight.
   public func start() async {
@@ -184,11 +218,13 @@ public final class MenubarNotifier: NSObject, UNUserNotificationCenterDelegate {
   /// atomically when the effective boolean changed.
   public func syncPermission() async {
     guard let permissionFile else { return }
+    let gen = generation
     var allowed = false
     if let center {
       let status = await center.notificationSettings().authorizationStatus
       allowed = (status == .authorized || status == .provisional)
     }
+    guard gen == generation else { return }
     writePermission(allowed, to: permissionFile)
   }
 
@@ -205,15 +241,19 @@ public final class MenubarNotifier: NSObject, UNUserNotificationCenterDelegate {
       log.error("Alert notice could not be read or parsed")
       return
     }
-    guard notice.id != lastPostedID else { return }
+    guard notice.id != lastSucceededID, !inFlightIDs.contains(notice.id) else { return }
+    inFlightIDs.insert(notice.id)
+    defer { inFlightIDs.remove(notice.id) }
     let content = UNMutableNotificationContent()
     content.title = notice.title
     content.body = notice.message
     content.sound = .default
     let request = UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)
+    let gen = generation
     do {
       try await center.add(request)
-      lastPostedID = notice.id
+      guard gen == generation else { return }
+      lastSucceededID = notice.id
       log.notice("Posted alert notification \(notice.id, privacy: .public)")
       onPosted?()
     } catch {
@@ -233,9 +273,29 @@ public final class MenubarNotifier: NSObject, UNUserNotificationCenterDelegate {
     }
   }
 
-  /// Atomically write `allowed` (`0600`) to `path` when it differs from the last write.
+  /// Whether `path` is a regular, user-owned `0600` file whose bytes match the encoded
+  /// `allowed` payload, opened without following symlinks.
+  private static func hasExpectedPermission(_ allowed: Bool, at path: String) -> Bool {
+    let expected = NotificationsPermissionFile.encode(allowed: allowed)
+    let descriptor = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+    guard descriptor >= 0 else { return false }
+    defer { _ = Darwin.close(descriptor) }
+    var info = stat()
+    guard Darwin.fstat(descriptor, &info) == 0,
+      (info.st_mode & S_IFMT) == S_IFREG,
+      info.st_uid == Darwin.getuid(),
+      (info.st_mode & 0o777) == 0o600,
+      info.st_size == expected.count
+    else { return false }
+    return AlertNoticeReader.readAll(descriptor, limit: expected.count) == expected
+  }
+
+  /// Atomically write `allowed` (`0600`) to `path` unless `path` is already a regular,
+  /// user-owned `0600` file with the exact encoded payload.
   private func writePermission(_ allowed: Bool, to path: String) {
-    guard allowed != lastWrittenAllowed else { return }
+    if allowed == lastWrittenAllowed, Self.hasExpectedPermission(allowed, at: path) {
+      return
+    }
     do {
       try NotificationsPermissionWriter.write(allowed: allowed, to: path)
       lastWrittenAllowed = allowed

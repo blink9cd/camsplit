@@ -1,8 +1,10 @@
-r"""The escapes and refusals that keep a path a path in the systemd units and the cron line.
+r"""Escapes, job-name checks, and input refusals across all four scheduler formats.
 
-Private to os_schedule_gen: its builders and its command-line front end call these. It
-also holds the launchd plist's entry helpers (``ASSOCIATED_KEY``, ``NO_APPS`` and
-``associated_entry``), which sit beside the environment merge.
+Private to os_schedule_gen: its builders and its command-line front end call these for
+Task Scheduler, systemd, launchd, and cron escaping, environment/CLI validation, and
+job-name checks. It also holds the launchd plist's entry helpers
+(``ASSOCIATED_KEY``, ``NO_APPS`` and ``associated_entry``), which sit beside the
+environment merge.
 
 The escapes follow one rule set per format, because each consumer reads a different set of characters specially:
 systemd's unit parser, its specifier and variable expansion, cron's ``%`` and ``sh``, and the
@@ -95,8 +97,8 @@ def associated_entry(apps: Sequence[str]) -> dict[str, list[str]]:
 
 
 def is_valid_job_name(name: str) -> bool:
-    """True when *name* matches :data:`JOB_NAME` and is not a Windows reserved device name."""
-    if JOB_NAME.fullmatch(name) is None:
+    """True when *name* matches :data:`JOB_NAME`, has no trailing dot, and is not reserved."""
+    if JOB_NAME.fullmatch(name) is None or name.endswith("."):
         return False
     return name.split(".", 1)[0].upper() not in _WINDOWS_RESERVED_NAMES
 
@@ -111,8 +113,8 @@ def refuse_bad_name(name: str, *, what: str) -> None:
     if not is_valid_job_name(name):
         raise ValueError(
             f"{what} must be letters, digits, '.', '_' or '-', starting with a letter "
-            f"or digit (1..{MAX_JOB_NAME_LENGTH} chars, not a reserved Windows name): "
-            f"{name!r}"
+            f"or digit, with no trailing '.' (1..{MAX_JOB_NAME_LENGTH} chars, not a "
+            f"reserved Windows name): {name!r}"
         )
 
 
@@ -185,7 +187,9 @@ def refuse_bad_task_name(task_name: str) -> None:
     head, *parts = segments
     if head or not parts or not all(is_valid_job_name(part) for part in parts):
         raise ValueError(
-            "task_name must be a backslash, then backslash-separated segments of letters, "
+            "task_name must be a backslash, then backslash-separated segments "
+            f"(1..{MAX_JOB_NAME_LENGTH} chars, no trailing '.', not a reserved Windows "
+            "name) of letters, "
             f"digits, '.', '_' or '-', each starting with a letter or digit: {task_name!r}"
         )
 
@@ -426,6 +430,9 @@ _OPTION_FOR_KEYWORD = (
     ("working_directory", "--working-directory"),
     ("description", "--description"),
     ("path_value", "--path-env"),
+    ("environment", "--env"),
+    ("stdout_log", "--log-dir"),
+    ("stderr_log", "--log-dir"),
     ("python", "--program"),
     ("args", "--arg"),
 )
@@ -466,7 +473,7 @@ def cli_input_refusal(
     ):
         return f"--working-directory must be an absolute path: {working_directory!r}"
     if log_dir is not None and not PurePosixPath(log_dir).is_absolute():
-        return f"--log-dir must be an absolute path: {log_dir!r}"
+        return f"--log-dir must be an absolute POSIX path: {log_dir!r}"
     return None
 
 

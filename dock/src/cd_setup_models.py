@@ -1,18 +1,14 @@
 """In-app setup-models action for camsplit.
 
-Downloads and SHA-256 verifies the pinned Whisper and voice-activity models into
-``cs_transcribe.models_folder()`` using HTTPS-only redirects, bounded reads, and atomic
-``os.replace``. When Ollama is installed, starts a private isolated ``ollama serve``
-pointing at the Ollama models folder with ``OLLAMA_NO_CLOUD=1``, runs ``ollama pull``
-against that private server, and always stops it in ``finally``. Prints one line per
-model and closes with a summary line matching ``camsplit.dock.json``'s ``setup-models``
-rule:
-
-    models: <ready> ready · <failed> failed
+Downloads and SHA-256 verifies pinned Whisper and VAD models into
+``cs_transcribe.models_folder()`` (HTTPS-only, bounded reads, atomic ``os.replace``).
+When Ollama is installed, starts a private isolated ``ollama serve`` with
+``OLLAMA_NO_CLOUD=1``, runs ``ollama pull``, and always stops it in ``finally``.
 """
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import hashlib
 import http.client
@@ -142,11 +138,8 @@ class HttpsOnlyRedirectHandler(urllib.request.HTTPRedirectHandler):
 
 def _is_symlink_or_reparse_stat(info: os.stat_result) -> bool:
     """True when `info` describes a symbolic link or Windows reparse point."""
-    reparse = bool(
-        getattr(info, "st_file_attributes", 0)
-        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
-    )
-    return stat.S_ISLNK(info.st_mode) or reparse
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)  # fmt: skip
+    return stat.S_ISLNK(info.st_mode) or bool(reparse)
 
 
 def _is_symlink_or_reparse(path: Path) -> bool:
@@ -211,13 +204,8 @@ def _default_download(
     try:
         with opener.open(spec.url, timeout=DOWNLOAD_TIMEOUT_S) as response:
             write_verified_stream(response, spec, dest)
-    except (
-        urllib.error.URLError,
-        OSError,
-        http.client.HTTPException,
-        ValueError,
-    ) as error:
-        raise DownloadError(f"{spec.name}: {error}") from error
+    except (urllib.error.URLError, OSError, http.client.HTTPException, ValueError) as error:  # fmt: skip
+        raise DownloadError(f"{spec.name}: {cs_names.error_text(error)}") from error
 
 
 def _bounded_run_cmd(
@@ -229,36 +217,70 @@ def _bounded_run_cmd(
     return bounded_run.run_bounded(argv, timeout=timeout, env=env)
 
 
+def _redact_error(error: BaseException, folders: Sequence[Path]) -> str:
+    """Return *error* text with *folders* and machine roots stripped."""
+    return cs_names.hide_folders(
+        cs_names.error_text(error), [*folders, *cs_names.machine_folders()]
+    )
+
+
 def pull_via_private_server(
     ollama_models: Path,
     model: str,
     *,
     start_server: Callable[..., cs_ollama_server.Server] = cs_ollama_server.start,
     run_cmd: CommandRunner = _bounded_run_cmd,
+    find_tool: Callable[[str], str | None] = cs_proc.find_tool,
 ) -> tuple[int, str]:
     """Start a private isolated ``ollama serve``, pull *model* into *ollama_models*, and stop it."""
-    ollama_models.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="camsplit-pull-") as logs:
+    ollama_bin = find_tool(cs_ollama_server.OLLAMA)
+    if ollama_bin is None:
+        return 1, f"{cs_ollama_server.OLLAMA} not found on PATH or standard folders"
+    hidden = cs_ollama_server.models_hidden
+    ollama_roots = list(
+        dict.fromkeys((*hidden(ollama_models), *hidden(ollama_models.parent)))
+    )
+    try:
+        ollama_models.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        msg = _redact_error(error, ollama_roots)
+        return 1, f"cannot create Ollama models folder: {msg}"
+    try:
+        log_tmp = tempfile.TemporaryDirectory(prefix="camsplit-pull-")
+    except OSError as error:
+        msg = _redact_error(error, ollama_roots)
+        return 1, f"could not create Ollama log folder: {msg}"
+    try:
+        logs = Path(log_tmp.name)
         try:
-            server = start_server(ollama_models, log_dir=Path(logs))
+            server = start_server(ollama_models, log_dir=logs)
         except (CamsplitError, OSError) as error:
-            return 1, f"could not start private Ollama server: {error}"
+            detail = (
+                _redact_error(error, [*ollama_roots, logs])
+                if isinstance(error, OSError)
+                else str(error)
+            )
+            return 1, f"could not start private Ollama server: {detail}"
         try:
             env = cs_ollama_server.server_env(os.environ, server.port, ollama_models)
             try:
                 done = run_cmd(
-                    [cs_ollama_server.OLLAMA, "pull", model],
-                    timeout=OLLAMA_PULL_TIMEOUT_S,
-                    env=env,
+                    [ollama_bin, "pull", model], timeout=OLLAMA_PULL_TIMEOUT_S, env=env
                 )
             except (subprocess.TimeoutExpired, OSError) as error:
                 return 1, f"ollama pull failed ({type(error).__name__})"
             lines = (done.stderr or done.stdout).strip().splitlines()
-            return done.returncode, (
-                lines[-1] if lines else f"exited {done.returncode}"
+            detail = (
+                cs_names.hide_machine(lines[-1], ollama_roots)
+                if lines
+                else f"exited {done.returncode}"
             )
+            return done.returncode, detail
         finally:
             server.stop()
+    finally:
+        with contextlib.suppress(OSError):
+            log_tmp.cleanup()
 
 
 def real_seams() -> SetupSeams:  # pragma: no cover - live host seam
@@ -279,13 +301,7 @@ def _file_sha256(path: Path, expected_size: int) -> tuple[str | None, int]:
     if not stat.S_ISREG(linfo.st_mode):
         raise OSError(errno.EINVAL, "not a regular file", path.name)
     no_follow = getattr(os, "O_NOFOLLOW", 0)
-    flags = (
-        os.O_RDONLY
-        | no_follow
-        | getattr(os, "O_NONBLOCK", 0)
-        | getattr(os, "O_NOCTTY", 0)
-        | getattr(os, "O_BINARY", 0)
-    )
+    flags = os.O_RDONLY | no_follow | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOCTTY", 0) | getattr(os, "O_BINARY", 0)  # fmt: skip
     fd = os.open(path, flags)
     try:
         handle = os.fdopen(fd, "rb")
@@ -296,11 +312,11 @@ def _file_sha256(path: Path, expected_size: int) -> tuple[str | None, int]:
         info = os.fstat(handle.fileno())
         if not stat.S_ISREG(info.st_mode):
             raise OSError(errno.EINVAL, "not a regular file", path.name)
-        if not no_follow and (
-            linfo.st_ino == 0
-            or info.st_ino == 0
-            or (linfo.st_dev, linfo.st_ino) != (info.st_dev, info.st_ino)
-        ):
+        same_ino = linfo.st_ino != 0 and (linfo.st_dev, linfo.st_ino) == (
+            info.st_dev,
+            info.st_ino,
+        )
+        if not no_follow and not same_ino:
             raise OSError(errno.ELOOP, "file changed during open", path.name)
         if info.st_size != expected_size:
             return None, info.st_size
@@ -322,11 +338,12 @@ def _setup_file_model(
     spec: ModelSpec,
     models_dir: Path,
     seams: SetupSeams,
-    custom_paths: Mapping[str, Path] = {},
+    custom_paths: Mapping[str, Path] | None = None,
 ) -> SetupResult:
     """Ensure one pinned file model is present at its target path, downloading if needed."""
-    is_custom = spec.name in custom_paths
-    dest = custom_paths[spec.name] if is_custom else models_dir / spec.name
+    custom = custom_paths or {}
+    is_custom = spec.name in custom
+    dest = custom[spec.name] if is_custom else models_dir / spec.name
     if "\x00" in str(dest):
         return SetupResult(spec.name, "failed", "invalid model path")
     try:
@@ -350,11 +367,9 @@ def _setup_file_model(
                 return SetupResult(spec.name, "present", "custom model already present")
         seams.download(spec, dest)
     except (DownloadError, OSError) as error:
-        detail = cs_names.hide_folders(
-            cs_names.error_text(error),
-            [dest.parent, models_dir, *cs_names.machine_folders()],
+        return SetupResult(
+            spec.name, "failed", _redact_error(error, [dest.parent, models_dir])
         )
-        return SetupResult(spec.name, "failed", detail)
     return SetupResult(spec.name, "downloaded", "verified SHA-256")
 
 
@@ -363,21 +378,11 @@ def _setup_ollama_model(
 ) -> SetupResult:
     """Pull *caption_model* into *ollama_models* when Ollama is installed."""
     if "\x00" in str(ollama_models):
-        return SetupResult(
-            caption_model,
-            "failed",
-            "invalid Ollama models path",
-            fix_action="open-settings:ollama_models",
-        )
+        return SetupResult(caption_model, "failed", "invalid Ollama models path", "open-settings:ollama_models")  # fmt: skip
     try:
         cd_doctor.validate_local_caption_model(caption_model)
     except CamsplitError as error:
-        return SetupResult(
-            caption_model,
-            "failed",
-            str(error),
-            fix_action="open-settings:caption_model",
-        )
+        return SetupResult(caption_model, "failed", str(error), "open-settings:caption_model")  # fmt: skip
     if seams.which(cs_ollama_server.OLLAMA) is None:
         return SetupResult(
             caption_model,
@@ -437,6 +442,18 @@ def format_global_record(results: Sequence[SetupResult]) -> str:
     )
 
 
+def _print_results(results: Sequence[SetupResult], out: TextIO) -> int:
+    """Print one sanitized line per result plus summary; return failed count."""
+    for item in results:
+        name = cd_doctor.sanitize_line(item.name)
+        detail = cd_doctor.sanitize_line(item.detail)
+        print(f"{item.status} {name}: {detail}", file=out, flush=True)
+    ready = sum(1 for r in results if r.status in ("present", "downloaded", "pulled"))
+    failed = sum(1 for r in results if r.status == "failed")
+    print(f"models: {ready} ready · {failed} failed", file=out, flush=True)
+    return failed
+
+
 def run_setup_models(
     *,
     whisper_model: Path | None = None,
@@ -451,7 +468,14 @@ def run_setup_models(
     active = real_seams() if seams is None else seams
     out = sys.stdout if stream is None else stream
     models_dir = active.models_dir()
-    models_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        models_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        detail = _redact_error(error, [models_dir, models_dir.parent])
+        msg = f"cannot create models folder: {detail}"
+        res = [SetupResult(spec.name, "failed", msg) for spec in manifest]
+        _print_results(res, out)
+        return 1, res
     o_dir = ollama_models if ollama_models is not None else models_dir / "ollama"
 
     custom_paths: dict[str, Path] = {}
@@ -463,25 +487,13 @@ def run_setup_models(
     if _has_model_path_collision(manifest, models_dir, custom_paths):
         results = [
             SetupResult(
-                spec.name,
-                "failed",
-                "whisper and vad model paths must differ",
+                spec.name, "failed", "whisper and vad model paths must differ",
                 fix_action="open-settings:whisper_model",
             )
             for spec in manifest
-        ]
+        ]  # fmt: skip
     else:
-        results = [
-            _setup_file_model(spec, models_dir, active, custom_paths)
-            for spec in manifest
-        ]
+        results = [_setup_file_model(s, models_dir, active, custom_paths) for s in manifest]  # fmt: skip
     results.append(_setup_ollama_model(o_dir, caption_model, active))
-
-    for item in results:
-        detail = cd_doctor.sanitize_line(item.detail)
-        print(f"{item.status} {item.name}: {detail}", file=out, flush=True)
-
-    ready = sum(1 for r in results if r.status in ("present", "downloaded", "pulled"))
-    failed = sum(1 for r in results if r.status == "failed")
-    print(f"models: {ready} ready · {failed} failed", file=out, flush=True)
+    failed = _print_results(results, out)
     return (1 if failed else 0), results

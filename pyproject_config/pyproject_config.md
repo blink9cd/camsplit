@@ -99,15 +99,22 @@ name, so that boundary is the contract, not an apology for it.
 
 | Name | Purpose |
 | --- | --- |
-| `read_path_lists(start, *, table, keys, is_file, read_text, stop=None, allow_outside_base=False)` | Every requested key from `[tool.<table>]` in the nearest pyproject above `start`, resolved. Absent keys come back as `[]`, so a caller can index the result directly. Absolute entries are rejected, and entries escaping the pyproject directory are rejected unless `allow_outside_base=True` |
-| `read_path_lists_if_present(start, *, table, keys, is_file, read_text, stop=None, allow_outside_base=False)` | Like `read_path_lists`, returning `None` when no `pyproject.toml` is found or `[tool.<table>]` is absent, so a caller walking a `chain()` can skip files without its table |
+| `read_gate_sources(stage_name, start, *, stop=None, walk_down=True, is_file=..., read_text=..., walk_dir=None)` | Collect layered gate config sources for `stage_name` in lowest-to-highest precedence: `config/gates/<stage>.toml`, ancestor `pyproject.toml` `[tool.<stage>]`, and ancestor/descendant `.gates.toml` `[<stage>]` |
+| `read_gate_path_lists(stage_name, start, *, keys, bool_self_keys=(), stop=None, walk_down=True, strip_covering_excludes=True, strip_covering_for=None, is_file=..., read_text=..., walk_dir=None)` | Read and merge path-list `keys` across all layered gate sources, enforcing relative-path containment and deduplicating in order; `strip_covering_for` targets ancestor `.gates.toml` covering-exclude stripping without changing the walk start (overridden when `strip_covering_excludes=False`) |
+| `GateConfigSource` | Frozen dataclass describing one parsed config layer (`path`, `base_dir`, `table`, `is_legacy`) returned by `read_gate_sources` |
+| `find_repo_root(start, *, is_dir=default_is_dir)` | Return the nearest enclosing git checkout root at or above `start`, or `None` |
+| `read_ops_config(repo_root, tool_name, *, is_file=default_is_file, read_text=default_read_text)` | Read an operational tool's config from `config/ops/<tool_name>.toml`, falling back to `pyproject.toml` `[tool.<tool_name>]`, or `(None, {})` |
+| `validate_exclude_glob(pattern, source)` | Validate a relative exclude glob pattern (rejecting NUL bytes, empty/whitespace, absolute or drive-prefixed paths, `..`, and all-wildcard patterns) or raise `ConfigError` |
+| `read_path_lists(start, *, table, keys, is_file, read_text, stop=None, allow_outside_base=False)` | Every requested key for `table`: delegates to layered gate config when `config/gates/` or `.gates.toml` defines `table`, otherwise reads `[tool.<table>]` from the nearest `pyproject.toml` above `start`. Absent keys come back as `[]`, so a caller can index the result directly. Absolute and Windows drive-relative entries are rejected, and entries escaping the config directory are rejected unless `allow_outside_base=True` |
+| `read_path_lists_if_present(start, *, table, keys, is_file, read_text, stop=None, allow_outside_base=False)` | Like `read_path_lists`, returning `None` when no config file defines `table`, so a caller walking a `chain()` can skip files without its table |
 | `read_tool_table(start, *, table, is_file, read_text, stop=None)` | The same walk, raw: `(pyproject, table)` for the nearest pyproject above `start`, or `None` when there is none. For a consumer whose keys are not path lists |
 | `nearest(start, *, is_file, stop=None)` | Which `pyproject.toml` answers for `start`, without reading it: the walk with the parse taken off, so a consumer can tell one source from another by identity. When `stop` is given, bounds the walk at `stop`; otherwise, with `default_is_file`, stops before POSIX world-writable ancestors and after the enclosing git checkout root |
 | `chain(start, *, stop, is_file)` | Every `pyproject.toml` from `start` up to and including `stop`, nearest first, for config that **accumulates** down a tree rather than being answered by one file. A `start` outside `stop` yields `()`: the bound keeps anything above the checkout from changing a verdict, and what to do about a subject reached from outside it is the caller's policy |
 | `is_under(path, roots)` | Is `path` one of `roots`, or beneath one? The subtree rule behind every exclude list |
 | `dead_paths(configured, prospective, *, exists)` | Split entries that no longer resolve into `(gating, absent)` |
 | `ConfigError` | Exit-2-class failure: config that could not be **trusted** (see *The error contract* below). Never raised for merely *absent* config. Its message names the `pyproject.toml` relative to the directory the walk starts in (the target `start`, or a file target's own directory), never absolutely, because consumers print it on stderr |
-| `IsFileFn` · `ReadTextFn` · `ExistsFn` | The injected filesystem seam types |
+| `GATES_FILENAME` · `GLOBAL_ONLY_KEYS` · `REPO_BOUNDED_KEYS` · `OPS_ONLY_TABLES` · `ALLOWED_NON_STAGE_TABLES` | Policy constants defining the `.gates.toml` filename, root-only keys rejected in nested `.gates.toml`, repo-bounded path-list keys, ops-only tables excluded from layered gate delegation, and allowed non-stage tables in `.gates.toml` |
+| `IsFileFn` · `IsDirFn` · `ReadTextFn` · `ExistsFn` · `WalkDirFn` | The injected filesystem and directory-walk seam types |
 | `default_is_file` · `default_is_dir` · `default_read_text` | The real implementations of those seams |
 
 `default_read_text` decodes UTF-8 explicitly. That is the reason it lives here rather
@@ -161,10 +168,14 @@ maps the returned lists onto its own config type:
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "pyproject_config"))
 import pyproject_config
 
+
 def read_config(start, *, is_file, read_text) -> Config:
     lists = pyproject_config.read_path_lists(
-        start, table="widget_gate", keys=("allow", "exclude"),
-        is_file=is_file, read_text=read_text,
+        start,
+        table="widget_gate",
+        keys=("allow", "exclude"),
+        is_file=is_file,
+        read_text=read_text,
     )
     return Config(allow=frozenset(lists["allow"]), exclude=tuple(lists["exclude"]))
 ```
@@ -172,15 +183,17 @@ def read_config(start, *, is_file, read_text) -> Config:
 Keep the seams injected all the way down from the entry point, passing
 `default_is_file` / `default_read_text` in `main()`. That is what lets a consumer's
 own tests drive the unreadable-file and malformed-value branches without writing a
-real file, and it is why this module performs no I/O of its own beyond
-`Path.resolve`.
+real file; filesystem checks (`os.walk`, `os.stat`, `nested_checkout`, `venv_prune`,
+and `Path.resolve`) run through default seams unless injected seams override them.
 
 ## Notes
 
 - **Python 3.11+**, for the stdlib `tomllib`. Every consumer inherits that floor;
   it is the reason they document one.
-- **Pure and stateless.** No I/O of its own beyond `Path.resolve`, no config of its
-  own, no import-time failure mode.
+- **Stateless.** Filesystem checks run through default seams (`os.walk`, `os.stat`,
+  `nested_checkout`, `venv_prune`, and `Path.resolve`) unless injected seams override
+  them; no config of its own, no third-party dependencies, and imports sibling helpers
+  `nested_checkout` and `venv_prune` at import time.
 - **One walk, one parse.** All requested keys are read from the first pyproject
   found, so asking for three keys does not open the file three times.
 

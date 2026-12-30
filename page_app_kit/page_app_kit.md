@@ -157,8 +157,8 @@ signed bundle never holds content from outside the web root.
 
 **Actions.** Each key is the action's name, `[a-z][a-z0-9-]{0,40}`, and may not be a
 native action's: `choose-folder`, `choose-file`, `save-file`, `reveal`, `open-recent`,
-`cancel`, `confirm`, `open-file`, `open-settings`, `sync-window`, `open-secret-sheet`, and
-`secret-status` are answered by the app itself. Each value holds:
+`cancel`, `confirm`, `open-file`, `open-settings`, `sync-window`, `open-secret-sheet`,
+`secret-status`, and `render-pdf` are answered by the app itself. Each value holds:
 
 | Key | Type | Meaning |
 | --- | --- | --- |
@@ -263,6 +263,7 @@ decodes. Its keys are exactly:
 | `secrets` | The declared secrets (`id`, `label`, `help`, `target`, `env_key`, numeric `mode`); `[]` when absent |
 | `doctor_action` | The declared action name for `Preflight / Doctor…`, or `null` when absent |
 | `document_kind` | The manifest's `document.kind` (`"folder"` or `"file"`) |
+| `new_title` | The manifest's `document.new_title` label for the `New` menu item |
 | `accept_extensions` | The lowercase extensions accepted for file-document drops and Open With; `[]` when absent |
 
 Each `command` keeps `{python}` and `{request}` as they are: the app substitutes the baked

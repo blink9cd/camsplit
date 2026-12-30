@@ -280,6 +280,20 @@ class OutsideRootTest(_Sandbox):
         fake_fifo = mock.Mock(st_mode=stat.S_IFIFO | 0o600)
         with mock.patch.object(nested_checkout.os, "lstat", return_value=fake_fifo):
             self.assertFalse(nested_checkout.is_nested_checkout(self.inner_root))
+        reparse = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
+        fake_reparse = mock.Mock(
+            st_mode=stat.S_IFDIR | 0o755, st_file_attributes=reparse
+        )
+        with (
+            mock.patch.object(nested_checkout.os, "lstat", return_value=fake_reparse),
+            mock.patch.object(
+                nested_checkout.stat,
+                "FILE_ATTRIBUTE_REPARSE_POINT",
+                reparse,
+                create=True,
+            ),
+        ):
+            self.assertFalse(nested_checkout.is_nested_checkout(self.inner_root))
 
 
 if __name__ == "__main__":

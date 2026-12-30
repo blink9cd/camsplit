@@ -333,7 +333,7 @@ def _action(name: str, value: object, declared: Collection[str]) -> Action:
     button = parse_button_fields(fields, name, is_item=is_item, label=label)
     return Action(
         name=name,
-        label=nonempty_string(fields["label"], f"{label}.label"),
+        label=one_line(fields["label"], f"{label}.label"),
         command=parse_command(
             fields["command"],
             f"{label}.command",

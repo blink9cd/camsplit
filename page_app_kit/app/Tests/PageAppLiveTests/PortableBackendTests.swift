@@ -1,4 +1,5 @@
 import Foundation
+import MenubarKitCore
 import PageAppCore
 import Testing
 
@@ -118,4 +119,48 @@ func portableBridgeRefusesNonAbsoluteOrAssignmentExecutable(_ command: [String])
   let detail = errorOf(reply)["detail"] as? String ?? ""
   #expect(detail.contains("absolute path without '='"))
   #expect(try FileManager.default.contentsOfDirectory(atPath: scratch.requests.path).isEmpty)
+}
+
+@MainActor
+private final class RecordingHandle: RunHandle {
+  var isCanceled = false
+  func cancel() { isCanceled = true }
+}
+
+@MainActor
+private final class RecordingBackendRunner: BackendRunner {
+  private(set) var commands: [Command] = []
+
+  func start(
+    _ command: Command, done: @escaping @MainActor @Sendable (CommandOutcome) -> Void
+  ) -> any RunHandle {
+    commands.append(command)
+    done(.exited(code: 0, output: Data("{\"schema\": 1}\n".utf8), errorTail: ""))
+    return RecordingHandle()
+  }
+}
+
+@MainActor
+@Test func bridgeSetsTermGraceSecondsFromCancelableFlag() throws {
+  let scratch = try LiveScratch()
+  let settings = try liveSettings(
+    actions: [
+      "stop": shellAction("printf '{}'", cancelable: true),
+      "quick": shellAction("printf '{}'", cancelable: false),
+    ])
+  let runner = RecordingBackendRunner()
+  let received = Received()
+  let (recents, discard) = scratchRecents()
+  defer { discard() }
+  let bridge = BridgeHandler(
+    settings: settings, runner: runner, requests: RequestFiles(folder: scratch.requests),
+    panels: FakePanels(), recents: recents, secretsHome: scratch.folder,
+    receive: { received.texts.append($0) })
+
+  bridge.handle(message("g-1", "stop"))
+  bridge.handle(message("g-2", "quick"))
+  #expect(runner.commands.count == 2)
+  #expect(runner.commands[0].termGraceSeconds == BridgeHandler.cancelableTermGraceSeconds)
+  #expect(runner.commands[0].termGraceSeconds == 6.0)
+  #expect(runner.commands[1].termGraceSeconds == Command.defaultTermGraceSeconds)
 }

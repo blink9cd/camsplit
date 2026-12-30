@@ -29,7 +29,8 @@ import mk_layout  # noqa: E402 - on sys.path once menubar_kit is imported
 #: The number of test methods each grouped file under tests/ must yield. Restated rather
 #: than derived: raise an entry whenever a test is added.
 _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
-    "test_mk_agent.py": 31,
+    "test_mk_about.py": 11,
+    "test_mk_agent.py": 37,
     "test_mk_agent_pin.py": 9,
     "test_mk_agent_running.py": 9,
     "test_mk_agent_switch.py": 10,
@@ -38,7 +39,7 @@ _MIN_GROUPED_TESTS_BY_FILE: dict[str, int] = {
     "test_mk_bundle_signing.py": 5,
     "test_mk_layout.py": 20,
     "test_mk_libs.py": 12,
-    "test_mk_retire.py": 22,
+    "test_mk_retire.py": 23,
     "test_mk_status.py": 46,
     "test_mk_status_slow.py": 7,
     "test_mk_switch_limit.py": 1,

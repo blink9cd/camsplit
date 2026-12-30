@@ -127,29 +127,35 @@ def handle_recategorize(
     check_keys(body, frozenset({"categorized_dir", "overrides", "shifts"}))
     cat_dir = require_path(body, "categorized_dir")
     raw_overrides, shifts = _parse_recategorize_inputs(body, bad_request=bad_request)
+    warnings: list[str] = []
     try:
         overrides = cs_recategorize_plan.parse_overrides_mapping(raw_overrides)
         outcome = cs_recategorize.recategorize(
             cat_dir, overrides=overrides, shifts=shifts, dry_run=dry_run
         )
-        result: dict[str, object] = {
-            "ok": True,
-            "dry_run": outcome.dry_run,
-            "changed_count": outcome.changed_count,
-            "total_count": outcome.total_count,
-            "changes": [c.as_dict() for c in outcome.changes],
-            "backup_path": (
-                str(outcome.backup_path) if outcome.backup_path is not None else None
-            ),
-        }
-        if not dry_run:
-            result["library"] = cs_recategorize.load_library_summary(cat_dir)
     except CamsplitError as exc:
         return error_reply(2, str(exc))
+    warnings.extend(outcome.warnings)
+    result: dict[str, object] = {
+        "ok": True,
+        "dry_run": outcome.dry_run,
+        "changed_count": outcome.changed_count,
+        "total_count": outcome.total_count,
+        "changes": [c.as_dict() for c in outcome.changes],
+        "backup_path": (
+            str(outcome.backup_path) if outcome.backup_path is not None else None
+        ),
+    }
+    if not dry_run:
+        try:
+            result["library"] = cs_recategorize.load_library_summary(cat_dir)
+        except (CamsplitError, OSError) as exc:
+            warnings.append(f"library reload failed: {exc}")
     verb = "Previewed" if dry_run else "Applied"
     return ok_reply(
         result,
         f"{verb} {outcome.changed_count} change(s) of {outcome.total_count} clips\n",
+        warnings=warnings or None,
     )
 
 

@@ -51,8 +51,13 @@ class CleanRunTests(CleanCase):
                          (True, "bff"))  # fmt: skip
         self.assertFalse(second.deinterlace.applied)
         chains = [c[c.index("-vf") + 1] for c in self._encodes()]
-        self.assertTrue(chains[0].startswith("bwdif=mode=send_frame:parity=bff"))
+        self.assertTrue(
+            chains[0].startswith(
+                "bwdif=mode=send_frame:parity=bff:deint=all,fps=30000/1001,"
+            )
+        )
         self.assertTrue(chains[1].startswith("drawbox="))
+        self.assertNotIn("fps=", chains[1])
 
     def test_each_clip_is_measured_then_encoded_in_name_order(self) -> None:
         self._clean()
@@ -111,6 +116,45 @@ class CleanRunTests(CleanCase):
             self.assertEqual(cs_clean_run._program("ffmpeg", cs_proc.run), "/x/ff")
         req.assert_called_once_with("ffmpeg")
         self.assertEqual(cs_clean_run._program("ffmpeg", self.ffmpeg), "ffmpeg")
+
+    def test_poster_hook_runs_per_clip_and_selects_real_attacher_for_real_runner(
+        self,
+    ) -> None:
+        import cs_poster
+
+        self.assertIs(
+            cs_clean_run._default_poster(cs_clean_run.run_clean),
+            cs_poster.attach_poster,
+        )
+        self.assertIs(
+            cs_clean_run._default_poster(self.ffmpeg), cs_clean_run._no_poster
+        )
+        attached: list[tuple[str, float]] = []
+
+        def fake_poster(
+            ffmpeg: str, part: Path, duration: float, *, runner: cs_proc.Runner
+        ) -> bool:
+            self.assertEqual(ffmpeg, "ffmpeg")
+            self.assertIs(runner, self.ffmpeg)
+            self.assertTrue(part.is_file())
+            attached.append((part.name, duration))
+            return False
+
+        folder, run = cs_clean_run.clean_clips(
+            self.clips,
+            CleanSettings(),
+            tool_version="9.9.9",
+            runner=self.ffmpeg,
+            prober=self.prober,
+            report=self.reported.append,
+            poster=fake_poster,
+        )
+        self.assertEqual([r.ok for r in run.results], [True, True])
+        self.assertEqual(folder_files(folder), ["clean.json", FIRST, SECOND])
+        self.assertEqual(
+            attached,
+            [("tape_clip01.part.mp4", 12.0), ("tape_clip02.part.mp4", 12.0)],
+        )
 
     def test_clean_or_raise_returns_folder_on_success_and_raises_on_clip_failure(
         self,
@@ -259,6 +303,12 @@ class CleanFailureTests(CleanCase):
         _, run = self._clean()
         self.assertEqual(run.results[1].reason, "Permission denied")
         self.assertTrue(run.results[0].ok)
+
+    def test_os_error_reason_decodes_bytes_filename(self) -> None:
+        exc = OSError(errno.EACCES, "Permission denied", b"/tmp/dir/clip.mp4")
+        self.assertEqual(
+            cs_clean_run.os_error_reason(exc), "clip.mp4: Permission denied"
+        )
 
     def test_a_name_another_program_claims_is_never_overwritten(self) -> None:
         self.ffmpeg.also_write = self.run_dir / "clean" / FIRST

@@ -68,6 +68,17 @@ def model_name(text: str) -> str:
     return text
 
 
+def reset_years_list(text: str) -> tuple[int, ...]:
+    """Parse a comma-separated list of four-digit factory-reset years."""
+    parts = [item.strip() for item in text.split(",")]
+    if not parts or any(not re.fullmatch(r"\d{4}", item) for item in parts):
+        raise argparse.ArgumentTypeError(
+            "must be comma-separated 4-digit years (e.g. 1986 or 1986,1990), "
+            f"not {text!r}"
+        )
+    return tuple(sorted({int(item) for item in parts}))
+
+
 def register[P: argparse.ArgumentParser](
     commands: argparse._SubParsersAction[P], *, tool_version: str
 ) -> None:
@@ -119,6 +130,11 @@ def _add_judging_options(command: argparse.ArgumentParser) -> None:
         default=cs_categorize_record.DEFAULT_MIN_CONFIDENCE,
         help="the share of a clip's stamp readings its date needs to be trusted, "
         "above 0 and at most 1",
+    )  # fmt: skip
+    command.add_argument(
+        "--reset-years", type=reset_years_list, metavar="YEARS", default=(),
+        help="comma-separated 4-digit years to flag as reset-clock (e.g. 1986 or "
+        "1986,1990), in addition to any year seen with January 1 on a tape",
     )  # fmt: skip
     command.add_argument(
         "--link", action="store_true",
@@ -254,6 +270,7 @@ def run_categorize(args: argparse.Namespace, *, tool_version: str) -> int:
         ollama_models=args.ollama_models,
         clean_names=args.clean_names,
         separate_notes=args.separate_notes,
+        reset_years=args.reset_years,
     )
     request = Request(
         clips_dirs=tuple(args.clips_dir), plan=args.plan, splits=args.splits,
@@ -269,7 +286,7 @@ def run_categorize(args: argparse.Namespace, *, tool_version: str) -> int:
     failed = len(outcome.records) - passed
     print(
         f"{len(outcome.records)} clips: {passed} passed, {failed} failed "
-        f"-> {outcome.run_dir}",
+        f"-> {cs_names.printable(str(outcome.run_dir))}",
         file=sys.stdout,
     )
     return 0 if failed == 0 else 1

@@ -23,6 +23,11 @@ from pak_manifest_extra import check_bundle_paths, is_within
 __all__ = ["copy_web", "refuse_bad_extras", "refuse_web_links"]
 
 
+def _raise_walk_error(error: OSError) -> None:
+    """Fail-closed ``os.walk`` error handler that re-raises *error*."""
+    raise error
+
+
 def refuse_web_links(manifest: Manifest) -> None:
     """Refused when an included web entry is, or holds, a link: the copy is the root's own.
 
@@ -33,10 +38,11 @@ def refuse_web_links(manifest: Manifest) -> None:
         entry = manifest.web_root / name
         if os.path.islink(entry):
             raise Refused(f"the web entry {name} is a link, which never ships")
-        for folder, folders, files in os.walk(entry):
-            for inner in (*folders, *files):
-                if os.path.islink(os.path.join(folder, inner)):
-                    raise Refused(f"the web entry {name} holds a link: {inner}")
+        if entry.is_dir():
+            for folder, folders, files in os.walk(entry, onerror=_raise_walk_error):
+                for inner in (*folders, *files):
+                    if os.path.islink(os.path.join(folder, inner)):
+                        raise Refused(f"the web entry {name} holds a link: {inner}")
 
 
 def refuse_moved_extra(manifest: Manifest, bundle_path: str, source: Path) -> None:

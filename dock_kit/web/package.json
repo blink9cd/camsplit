@@ -1,0 +1,10 @@
+{
+  "name": "dock-kit-web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Generic Dock Kit PageApp web UI: vanilla HTML, CSS, and ES modules with zero npm runtime dependencies.",
+  "scripts": {
+    "test": "node --experimental-test-coverage --test-coverage-include=\"js/**/*.js\" --test-coverage-include-all --test-coverage-exclude=\"tests/**\" --test-coverage-branches=100 --test-coverage-lines=100 --test-coverage-functions=100 --test \"tests/test_*.mjs\""
+  }
+}

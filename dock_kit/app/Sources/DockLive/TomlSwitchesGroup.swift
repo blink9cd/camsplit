@@ -32,14 +32,16 @@ struct TomlSwitchesGroup: View {
           }
           .help(spec.help)
         }
-        if group.title == groups.last?.title, let error = model.tomlSwitchError {
-          Text(error)
-            .font(.caption)
-            .foregroundStyle(.red)
-        }
       }
     }
     .onAppear { model.refreshTomlSwitches() }
+    if let error = model.tomlSwitchError {
+      Section {
+        Text(error)
+          .font(.caption)
+          .foregroundStyle(.red)
+      }
+    }
   }
 
   /// Group `model.tomlSwitchSpecs` by `group` preserving first-seen order.

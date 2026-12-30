@@ -452,6 +452,12 @@ class TerminateAndCloseTests(unittest.TestCase):
         kernel.api().close(_JOB)
         self.assertEqual(kernel.calls, [("CloseHandle", _JOB)])
 
+    def test_post_iocp_failure_raises_last_error(self) -> None:
+        kernel = _FakeKernel32({"PostQueuedCompletionStatus": 0})
+        with self.assertRaisesRegex(OSError, "fake last error"):
+            kernel.api().post_iocp(_PORT, 1, 2)
+        self.assertEqual(kernel.names(), ["PostQueuedCompletionStatus", "last_error"])
+
 
 class WindowsBindingTests(unittest.TestCase):
     def test_the_last_error_reader_returns_an_oserror(self) -> None:

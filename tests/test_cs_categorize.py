@@ -174,7 +174,61 @@ class SortTests(OrchestratorCase):
             "by_year/1992/1992-12-03_1015_mixed_clip01.mp4",
         )
         self.assertEqual(second.flags, (Flag.IMPLAUSIBLE,))
-        self.assertEqual(str(second.destination), "undated/mixed_clip02.mp4")
+        self.assertEqual(
+            str(second.destination), "undated/untrusted_date/mixed_clip02.mp4"
+        )
+
+    def test_reset_year_drift_and_explicit_reset_years(self) -> None:
+        # Clip 1 has Jan 1 1986 (RESET_CLOCK); clip 2 has 1986-07-21 (same year -> drift!).
+        readings = [
+            *fx.dated(date(1986, 1, 1), 0, 10, 1.0, 2.0, 3.0),
+            *fx.dated(date(1986, 7, 21), 14, 0, 12.0, 13.0, 14.0),
+        ]
+        drift = self.add_tape("drift", readings)
+        outcome = self.run_on(drift.clips)
+        self.assertEqual(outcome.records[0].flags, (Flag.RESET_CLOCK,))
+        self.assertEqual(outcome.records[1].flags, (Flag.RESET_CLOCK,))
+        self.assertEqual(
+            str(outcome.records[1].destination),
+            "undated/untrusted_date/drift_clip02.mp4",
+        )
+
+        # Explicit --reset-years flags 1986 even with no Jan 1 clip on the tape.
+        no_jan1 = self.add_tape(
+            "explicit",
+            [
+                *fx.dated(date(1986, 7, 21), 14, 0, 1.0, 2.0, 3.0),
+                *fx.dated(date(1997, 6, 14), 15, 0, 12.0, 13.0, 14.0),
+            ],
+        )
+        outcome2 = self.run_on(
+            no_jan1.clips, settings=self.settings(reset_years=(1986,))
+        )
+        self.assertEqual(outcome2.records[0].flags, (Flag.RESET_CLOCK,))
+        self.assertEqual(outcome2.records[1].flags, ())
+
+    def test_borderline_vote_triggers_reread_and_resolves_to_dated(self) -> None:
+        # Clip 1 has 3/4 readings for 2001-12-25 (share 0.75 < 0.8) -> triggers re-read.
+        readings = [
+            *fx.dated(date(2001, 12, 25), 9, 0, 1.0, 2.0, 3.0),
+            *fx.dated(date(2001, 12, 24), 9, 0, 4.0),
+        ]
+        xmas = self.add_tape("xmas", readings)
+        self.reads.extra_readings["xmas_clip01.mp4"] = tuple(
+            fx.dated(date(2001, 12, 25), 9, 0, 5.0, 6.0, 7.0, 8.0, 8.5, 9.0)
+        )
+        outcome = self.run_on(xmas.clips)
+        first = outcome.records[0]
+        self.assertEqual(first.flags, ())
+        assert first.vote is not None
+        self.assertEqual(
+            (first.vote.day, first.vote.voters, first.vote.winners),
+            (date(2001, 12, 25), 10, 9),
+        )
+        self.assertEqual(
+            str(first.destination),
+            "by_year/2001/2001-12-25_0900_xmas_clip01.mp4",
+        )
 
 
 class FailureTests(OrchestratorCase):
@@ -335,7 +389,7 @@ class RecordTests(OrchestratorCase):
              "language": "en", "scene": "auto", "caption_model": "qwen2.5vl:3b",
              "ollama_models": str(cs_categorize_record.default_ollama_models()),
              "clean_names": False, "separate_notes": False,
-             "this_year": fx.THIS_YEAR},
+             "reset_years": [], "this_year": fx.THIS_YEAR},
         )  # fmt: skip
         [tape] = doc["inputs"]
         self.assertEqual(tape["clips_dir"], str(self.tape.clips))

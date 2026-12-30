@@ -197,6 +197,35 @@ class DateBoundaryTests(unittest.TestCase):
         sig = tape(days_from([(0.0, JUNE), (10.0, NEXT_DAY)], 20.0))
         self.assertEqual(decide(sig, VOTE_2S).boundaries, ())
 
+    def test_one_day_on_with_non_midnight_clocks_emits_date_boundary(self) -> None:
+        # e.g. 19:32 -> next day 19:28 is a 24-hour jump, not a midnight rollover.
+        before = ClockReading(9.0, datetime(1997, 6, 14, 19, 32, 0), "", JUNE)
+        after = ClockReading(10.0, datetime(1997, 6, 15, 19, 28, 0), "", NEXT_DAY)
+        changes = list(day_changes([before, after]))
+        self.assertEqual(len(changes), 1)
+        self.assertEqual(changes[0][0], (before, after))
+
+    def test_one_day_on_with_midnight_clocks_is_suppressed(self) -> None:
+        before = ClockReading(9.0, datetime(1997, 6, 14, 23, 55, 0), "", JUNE)
+        after = ClockReading(10.0, datetime(1997, 6, 15, 0, 5, 0), "", NEXT_DAY)
+        self.assertEqual(list(day_changes([before, after])), [])
+        # Exact midnight window boundaries: 22:00 and 03:00.
+        edge_a = ClockReading(9.0, datetime(1997, 6, 14, 22, 0, 0), "", JUNE)
+        edge_b = ClockReading(10.0, datetime(1997, 6, 15, 3, 0, 0), "", NEXT_DAY)
+        self.assertEqual(list(day_changes([edge_a, edge_b])), [])
+
+    def test_one_day_on_with_late_night_to_morning_clocks_emits_date_boundary(
+        self,
+    ) -> None:
+        before = ClockReading(9.0, datetime(1997, 6, 14, 23, 0, 0), "", JUNE)
+        after = ClockReading(10.0, datetime(1997, 6, 15, 9, 0, 0), "", NEXT_DAY)
+        self.assertEqual(len(list(day_changes([before, after]))), 1)
+
+    def test_one_day_on_with_clock_on_one_side_only_is_suppressed(self) -> None:
+        before = ClockReading(9.0, datetime(1997, 6, 14, 19, 32, 0), "", JUNE)
+        after = dated(10.0, NEXT_DAY)
+        self.assertEqual(list(day_changes([before, after])), [])
+
     def test_one_day_back_is_a_boundary(self) -> None:
         sig = tape(days_from([(0.0, JUNE), (10.0, DAY_BEFORE)], 20.0))
         (boundary,) = decide(sig, VOTE_2S).boundaries

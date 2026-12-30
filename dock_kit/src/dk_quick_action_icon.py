@@ -62,6 +62,7 @@ def set_icon_argv(image: Path, target: Path) -> list[str]:
         "JavaScript",
         "-e",
         SET_ICON_SCRIPT,
+        "--",
         str(image),
         str(target),
     ]

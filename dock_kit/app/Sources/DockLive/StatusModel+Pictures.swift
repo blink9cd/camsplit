@@ -71,9 +71,15 @@ extension StatusModel {
     _ shown: [PictureInfo], media: MediaPaths?, item: String, cover: CoverSpec?
   ) async -> CoverPanelMode {
     let found = await Task.detached {
-      Pictures.strip(shown: shown, item: item, exists: FileManager.default.fileExists(atPath:))
+      Pictures.strip(shown: shown, item: item, exists: Self.regularFileExists)
     }.value
     return CoverPanelMode.finished(pictures: found, media: media, cover: cover)
+  }
+
+  /// Whether *path* is a regular file (not a directory or symlink), checked via `lstat`.
+  private nonisolated static func regularFileExists(_ path: String) -> Bool {
+    var info = stat()
+    return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
   }
 
   /// The tiles *mode* asks for on *detail*'s row, each picture read as its kind is; nil

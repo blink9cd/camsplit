@@ -51,12 +51,41 @@ export function applyLoopbackControls(els, keepDest) {
 }
 
 /**
+ * Extract non-empty warning strings from a backend reply envelope.
+ * @param {any} reply
+ * @returns {string[]}
+ */
+export function extractWarnings(reply) {
+  return reply && Array.isArray(reply.warnings)
+    ? reply.warnings.filter((/** @type {unknown} */ w) => typeof w === "string" && w.length > 0)
+    : [];
+}
+
+/**
+ * True when *res* carries a complete review state payload (tape, clips, boundaries, rejected).
+ * @param {any} res
+ * @returns {boolean}
+ */
+export function isReviewPayload(res) {
+  return Boolean(
+    res &&
+      typeof res === "object" &&
+      res.tape &&
+      Array.isArray(res.clips) &&
+      Array.isArray(res.boundaries) &&
+      Array.isArray(res.rejected),
+  );
+}
+
+/**
  * Wire native file/folder picker buttons in PageAppLive mode.
  * @param {Record<string, any>} els
  * @param {ReturnType<typeof import("./bridge.js").createBridge>} bridge
  * @param {(text: string, isError?: boolean) => void} showBanner
+ * @param {() => boolean} [isBusy]
+ * @param {(busy: boolean) => void} [setBusy]
  */
-export function bindPathPickers(els, bridge, showBanner) {
+export function bindPathPickers(els, bridge, showBanner, isBusy, setBusy) {
   const bindings = [
     [els.pickWorkBtn, els.optWork, "choose-folder"],
     [els.pickWhisperBtn, els.optWhisper, "choose-file"],
@@ -69,6 +98,12 @@ export function bindPathPickers(els, bridge, showBanner) {
       continue;
     }
     btn.addEventListener("click", async () => {
+      if (isBusy && isBusy()) {
+        return;
+      }
+      if (setBusy) {
+        setBusy(true);
+      }
       try {
         const picked = await bridge.call(action, {});
         if (picked && typeof picked.path === "string" && picked.path) {
@@ -76,6 +111,10 @@ export function bindPathPickers(els, bridge, showBanner) {
         }
       } catch (err) {
         showBanner(`Picker failed: ${/** @type {Error} */ (err).message}`, true);
+      } finally {
+        if (setBusy) {
+          setBusy(false);
+        }
       }
     });
   }
@@ -92,10 +131,23 @@ export function bindPathPickers(els, bridge, showBanner) {
  *   showBanner: (text: string, isError?: boolean) => void,
  *   loadRun: (runDir: string) => Promise<void>,
  *   isLoopback: boolean,
+ *   keepRetire?: boolean,
+ *   confirmKeep?: (message: string) => boolean,
  * }} ctx
  */
 export function createStageRunners(ctx) {
-  const { els, bridge, getState, isBusy, setBusy, showBanner, loadRun, isLoopback } = ctx;
+  const {
+    els,
+    bridge,
+    getState,
+    isBusy,
+    setBusy,
+    showBanner,
+    loadRun,
+    isLoopback,
+    keepRetire = true,
+    confirmKeep,
+  } = ctx;
 
   /** @param {string} action @param {Record<string, any>} extra @param {boolean} cancelable @param {boolean} [includeModels] */
   async function invokeStage(action, extra, cancelable, includeModels = false) {
@@ -120,8 +172,10 @@ export function createStageRunners(ctx) {
         ...extra,
       };
       reply = await bridge.call(action, payload);
+      const warnings = extractWarnings(reply);
+      const warnSuffix = warnings.length > 0 ? ` Warning: ${warnings.join("; ")}` : "";
       const text = (reply.report || "").trim() || `${action} finished.`;
-      showBanner(text, reply.exit !== 0);
+      showBanner(`${text}${warnSuffix}`, reply.exit !== 0 || warnings.length > 0);
     } catch (err) {
       showBanner(`${action} failed: ${/** @type {Error} */ (err).message}`, true);
       reply = null;
@@ -133,6 +187,10 @@ export function createStageRunners(ctx) {
 
   return {
     runClean: () => {
+      if (els.cleanModeSelect && els.cleanModeSelect.value === "off") {
+        showBanner("Clean is set to off; choose Video or Video + Audio first.", true);
+        return Promise.resolve(null);
+      }
       const mode =
         els.cleanModeSelect && els.cleanModeSelect.value === "video"
           ? "video"
@@ -165,8 +223,23 @@ export function createStageRunners(ctx) {
         showBanner("Choose a Keep destination folder in Paths & Models first.", true);
         return Promise.resolve(null);
       }
+      const confirmFn =
+        confirmKeep ||
+        (typeof window !== "undefined" && typeof window.confirm === "function"
+          ? (msg) => window.confirm(msg)
+          : () => true);
+      const prompt = keepRetire
+        ? `Copy outputs to ${dest} and mark this work area as retired?`
+        : `Copy outputs to ${dest}?`;
+      if (!confirmFn(prompt)) {
+        return Promise.resolve(null);
+      }
       const tape = els.tapeInput ? els.tapeInput.value.trim() : "";
-      return invokeStage("keep-outputs", { dest, retire: true, ...(tape ? { tape } : {}) }, false);
+      return invokeStage(
+        "keep-outputs",
+        { dest, retire: keepRetire, ...(tape ? { tape } : {}) },
+        false,
+      );
     },
   };
 }

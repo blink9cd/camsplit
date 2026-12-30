@@ -156,6 +156,25 @@ class FloodTest(_Limited):
                 bounded_run.run_bounded(_python(_FLOOD.format("stdout")), timeout=_FAR)
         self.assertLessEqual(max(held), _LIMIT)
 
+    def test_utf8_tail_slice_skips_mid_character_continuation_bytes(self) -> None:
+        # Slicing kept[-5:] on 3-byte UTF-8 chars lands on continuation bytes 0x82, 0xAC.
+        with subprocess.Popen(
+            _python("pass"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        ) as proc:
+            child = boundedrun_capture.CappedChild(
+                proc, _python("pass"), _LIMIT, lambda _pid: None
+            )
+            child.kept[0].extend("\u20ac".encode() * 4)
+            out, _ = child._streams(5)
+            proc.wait(timeout=5.0)
+        assert isinstance(out, str)
+        self.assertEqual(out, "\u20ac")
+
 
 class UnderTheLimitTest(_Limited):
     """Under it, a run gives exactly what an unlimited one does."""

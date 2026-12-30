@@ -146,6 +146,7 @@ class AppCase(StateCase):
 
     def setUp(self) -> None:
         super().setUp()
+        self.enterContext(mock.patch.object(dk_spool, "is_win32", return_value=False))
         self.state.mkdir(parents=True, exist_ok=True)
         self.manifest = app_manifest(self.home / "tool" / "dock")
         self.bundle = make_kit_bundle(self.home)

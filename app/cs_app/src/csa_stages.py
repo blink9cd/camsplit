@@ -29,7 +29,7 @@ import csa_record
 from cs_errors import CamsplitError
 
 #: Tool version recorded by stage outputs created from Review.
-TOOL_VERSION = "0.6.0"
+TOOL_VERSION = "0.6.1"
 
 type CheckKeys = Callable[[Mapping[str, object], frozenset[str]], None]
 type RequirePath = Callable[[Mapping[str, object], str], Path]
@@ -50,14 +50,7 @@ _COMPARE_KEYS: Final = frozenset({"run_dir", "tape", "work", "audio"})
 _KEEP_KEYS: Final = frozenset({"run_dir", "tape", "work", "dest", "retire"})
 
 
-def _opt_bool(body: Mapping[str, object], key: str, default: bool) -> bool:
-    """Read an optional strict boolean from *body*; raise ValueError on non-bools."""
-    if key not in body or body[key] is None:
-        return default
-    value = body[key]
-    if not isinstance(value, bool):
-        raise ValueError(f"{key} must be a boolean")
-    return value
+_opt_bool = csa_record.opt_bool
 
 
 @dataclass(frozen=True)
@@ -84,15 +77,8 @@ class OkReply(Protocol):
         ...  # pragma: no cover - protocol signature only
 
 
-def _find_work_root(run_dir: Path, explicit: Path | None) -> Path | None:
-    """Use *explicit* when given, else infer `<work>` from `<work>/<slug>/run-NN`."""
-    if explicit is not None:
-        return explicit
-    if len(run_dir.parents) >= 2 and run_dir.name.startswith("run-"):
-        return run_dir.parents[1]
-    return None
-
-
+_find_work_root = csa_record.find_work_root
+_clip_rows_placeholder = csa_record.clip_rows_placeholder
 maybe_update_dock_record = csa_record.maybe_update_dock_record
 
 
@@ -133,14 +119,6 @@ def parse_clean_settings(
     )
 
 
-def _clip_rows_placeholder(clips_dir: Path) -> list[cd_record.ClipRow]:
-    """Placeholder undated clip rows pointing Show clips at a freshly cut/cleaned folder."""
-    return [
-        {"name": p.name, "outcome": "undated", "date": "", "why": "not yet categorized"}
-        for p in cd_stages._count_mp4s(clips_dir)
-    ]
-
-
 def _make_categorize_settings(
     body: Mapping[str, object], *, optional_path: OptionalPath
 ) -> cs_categorize_record.Settings:
@@ -164,8 +142,9 @@ def _make_categorize_settings(
         isinstance(conf, bool)
         or not isinstance(conf, (int, float))
         or not math.isfinite(conf)
+        or not (0.0 < conf <= 1.0)
     ):
-        raise ValueError("min_confidence must be a finite number")
+        raise ValueError("min_confidence must be a finite number above 0 and at most 1")
     return cs_categorize_record.Settings(
         min_confidence=float(conf),
         link=link,
@@ -196,23 +175,35 @@ def handle_clean_clips(
     mode = body.get("clean_mode", "video+audio")
     if mode not in ("video", "video+audio"):
         return error_reply(2, "clean_mode must be video or video+audio")
-    clips_dir = cd_stages._latest_clips_in_run(run_dir)
+    clips_dir = cd_stages.latest_clips_in_run(run_dir)
     if clips_dir is None:
         return error_reply(2, f"no clips folder in {run_dir}")
     try:
         settings = parse_clean_settings(body, str(mode))
-        folder, _run = cs_clean_run.clean_clips(
+        folder, run = cs_clean_run.clean_clips(
             clips_dir, settings, tool_version=TOOL_VERSION
         )
     except (CamsplitError, ValueError) as exc:
         return error_reply(1, str(exc))
-    if tape is not None:
-        maybe_update_dock_record(
+    warnings: list[str] = []
+    if tape is not None and (
+        warn := maybe_update_dock_record(
             work, tape, run_dir, folder, _clip_rows_placeholder(folder)
         )
+    ):
+        warnings.append(warn)
+    failed = [r for r in run.results if not r.ok]
+    if failed:
+        passed = len(run.results) - len(failed)
+        return ok_reply(
+            {"ok": False, "clean_dir": str(folder), "passed": passed, "failed": len(failed)},
+            f"Cleaned clips into {folder.name} ({passed} passed, {len(failed)} failed)\n",
+            exit_code=1, warnings=warnings or None,
+        )  # fmt: skip
     return ok_reply(
         {"ok": True, "clean_dir": str(folder)},
         f"Cleaned clips into {folder.name}\n",
+        warnings=warnings or None,
     )
 
 
@@ -230,7 +221,7 @@ def handle_categorize_clips(
     run_dir = require_path(body, "run_dir")
     tape = optional_path(body, "tape")
     work = _find_work_root(run_dir, optional_path(body, "work"))
-    clips_dir = cd_stages._latest_clips_in_run(run_dir)
+    clips_dir = cd_stages.latest_clips_in_run(run_dir)
     if clips_dir is None:
         return error_reply(2, f"no clips folder in {run_dir}")
     try:
@@ -250,13 +241,15 @@ def handle_categorize_clips(
         return error_reply(1, str(exc))
     passed = sum(r.ok for r in outcome.records)
     failed = len(outcome.records) - passed
+    warnings: list[str] = []
     if work is not None and tape is not None:
         try:
-            doc = cd_job._categorize_doc(outcome.run_dir)
-            rows = cd_record.clip_rows(doc)
-        except (ValueError, cd_job.JobFailed):
+            rows = cd_record.clip_rows(cd_job.categorize_doc(outcome.run_dir))
+        except (ValueError, cd_job.JobFailed) as exc:
             rows = []
-        maybe_update_dock_record(work, tape, run_dir, outcome.run_dir, rows)
+            warnings.append(f"record clips unavailable: {exc}")
+        if warn := maybe_update_dock_record(work, tape, run_dir, outcome.run_dir, rows):
+            warnings.append(warn)
     return ok_reply(
         {
             "ok": failed == 0,
@@ -266,6 +259,7 @@ def handle_categorize_clips(
         },
         f"Categorized {len(outcome.records)} clips ({passed} passed, {failed} failed)\n",
         exit_code=0 if failed == 0 else 1,
+        warnings=warnings or None,
     )
 
 
@@ -288,7 +282,7 @@ def handle_replan_run(
     if not signals.is_file():
         return error_reply(2, f"no signals.json in {run_dir}")
     decide = cs_decide.DecideConfig()
-    if "min_clip" in body:
+    if body.get("min_clip") is not None:
         raw_min = body["min_clip"]
         if (
             isinstance(raw_min, bool)
@@ -327,7 +321,7 @@ def handle_compare_clip(
     except ValueError as exc:
         return error_reply(2, str(exc))
     target: Path | None = None
-    clips_dir = cd_stages._latest_clips_in_run(run_dir)
+    clips_dir = cd_stages.latest_clips_in_run(run_dir)
     if clips_dir is not None:
         mp4s = cd_stages._count_mp4s(clips_dir)
         if mp4s:
@@ -410,6 +404,21 @@ def handle_keep_outputs(
     )
 
 
+def validate_post_cut_options(
+    body: Mapping[str, object], *, optional_path: OptionalPath
+) -> None:
+    """Preflight-validate post-cut clean and categorize options before cutting."""
+    clean_mode = body.get("clean_mode", "video+audio")
+    if clean_mode not in ("off", "video", "video+audio"):
+        raise ValueError("clean_mode must be off, video, or video+audio")
+    do_cat = _opt_bool(body, "categorize", False)
+    _opt_bool(body, "resume", False)
+    if clean_mode in ("video", "video+audio"):
+        parse_clean_settings(body, str(clean_mode))
+    if do_cat:
+        _make_categorize_settings(body, optional_path=optional_path)
+
+
 def post_cut_pipeline(
     body: Mapping[str, object],
     run_dir: Path,
@@ -426,44 +435,53 @@ def post_cut_pipeline(
     do_cat = _opt_bool(body, "categorize", False)
     sort_dir = clips_dir
     if do_clean or do_cat:
-        maybe_update_dock_record(
+        if warn := maybe_update_dock_record(
             work, tape, run_dir, clips_dir, _clip_rows_placeholder(clips_dir)
-        )
+        ):
+            warnings.append(warn)
     if do_clean:
         try:
             settings = parse_clean_settings(body, str(clean_mode))
-            sort_dir, _run = cs_clean_run.clean_clips(
+            sort_dir, clean_run = cs_clean_run.clean_clips(
                 clips_dir, settings, tool_version=TOOL_VERSION
             )
         except (CamsplitError, ValueError) as exc:
             msg = f"clean failed after cut: {exc}"
-            return PostCutResult(sort_dir, [msg], "clean", msg)
-        maybe_update_dock_record(
+            warnings.append(msg)
+            return PostCutResult(sort_dir, warnings, "clean", msg)
+        if warn := maybe_update_dock_record(
             work, tape, run_dir, sort_dir, _clip_rows_placeholder(sort_dir)
-        )
+        ):
+            warnings.append(warn)
+        failed_clean = [r for r in clean_run.results if not r.ok]
+        if failed_clean:
+            passed_clean = len(clean_run.results) - len(failed_clean)
+            msg = (
+                f"clean had {len(failed_clean)} failed clip(s) ({passed_clean} passed)"
+            )
+            warnings.append(msg)
+            return PostCutResult(sort_dir, warnings, "clean", msg)
     if do_cat:
         try:
             splits_path = cd_job.splits_for(clips_dir)
             cat_settings = _make_categorize_settings(body, optional_path=optional_path)
             req = cs_categorize.Request(
-                clips_dirs=(sort_dir,),
-                plan=run_dir / "plan.json",
-                splits=splits_path,
-                work=work,
-                settings=cat_settings,
-                resume=_opt_bool(body, "resume", False),
-            )
+                clips_dirs=(sort_dir,), plan=run_dir / "plan.json", splits=splits_path,
+                work=work, settings=cat_settings, resume=_opt_bool(body, "resume", False),
+            )  # fmt: skip
             outcome = cs_categorize.categorize(req, tool_version=TOOL_VERSION)
         except (CamsplitError, ValueError, cd_job.JobFailed) as exc:
             msg = f"categorize failed after cut: {exc}"
-            return PostCutResult(sort_dir, [msg], "categorize", msg)
+            warnings.append(msg)
+            return PostCutResult(sort_dir, warnings, "categorize", msg)
         try:
-            doc = cd_job._categorize_doc(outcome.run_dir)
+            doc = cd_job.categorize_doc(outcome.run_dir)
             rows = cd_record.clip_rows(doc)
         except (ValueError, cd_job.JobFailed) as exc:
             rows = []
             warnings.append(f"record clips unavailable: {exc}")
-        maybe_update_dock_record(work, tape, run_dir, outcome.run_dir, rows)
+        if warn := maybe_update_dock_record(work, tape, run_dir, outcome.run_dir, rows):
+            warnings.append(warn)
         passed = sum(r.ok for r in outcome.records)
         failed = len(outcome.records) - passed
         if failed > 0:
@@ -472,7 +490,8 @@ def post_cut_pipeline(
             return PostCutResult(outcome.run_dir, warnings, "categorize", msg)
         return PostCutResult(outcome.run_dir, warnings)
     if not do_clean:
-        maybe_update_dock_record(
+        if warn := maybe_update_dock_record(
             work, tape, run_dir, sort_dir, _clip_rows_placeholder(sort_dir)
-        )
+        ):  # fmt: skip
+            warnings.append(warn)
     return PostCutResult(sort_dir, warnings)

@@ -48,7 +48,7 @@ def _refuse(tape: Path) -> int:
     return 1
 
 
-def _resolve_inside(work: Path, target: Path) -> Path | None:
+def resolve_inside(work: Path, target: Path) -> Path | None:
     """Canonical *target* when it lies strictly inside *work*, else None."""
     if "\x00" in str(work) or "\x00" in str(target):
         return None
@@ -86,7 +86,7 @@ def show(work: Path, tape: Path, opener: Opener = system_opener) -> int:
     run = work / record["categorize_run"]
     _clips, dated, _look = cd_record.counts(record["clips"])
     target = run / BY_YEAR if dated else run
-    real_target = _resolve_inside(work, target)
+    real_target = resolve_inside(work, target)
     if real_target is None or not real_target.is_dir():
         return _refuse(tape)
     return _open([OPEN_BIN, "-R", "--", str(real_target)], opener, "shown 1")
@@ -98,7 +98,7 @@ def report(work: Path, tape: Path, opener: Opener = system_opener) -> int:
     if record is None:
         return _refuse(tape)
     target = work / record["split_run"] / REPORT
-    real_target = _resolve_inside(work, target)
+    real_target = resolve_inside(work, target)
     if (
         real_target is None
         or real_target.name != REPORT
@@ -121,10 +121,10 @@ def review(
     if record is None:
         return _refuse(tape)
     run_dir = work / record["split_run"]
-    real_run = _resolve_inside(work, run_dir)
+    real_run = resolve_inside(work, run_dir)
     if real_run is None or not _is_regular_file(real_run / "plan.json"):
         return _refuse(tape)
-    cat_candidate = _resolve_inside(work, work / record["categorize_run"])
+    cat_candidate = resolve_inside(work, work / record["categorize_run"])
     library_dir = (
         cat_candidate
         if cat_candidate is not None and (cat_candidate / "categorize.json").is_file()

@@ -78,6 +78,9 @@ public actor Runner {
   }
 
   /// SIGTERM, a grace polled for the exit, then SIGKILL; returns once it has exited.
+  /// Foundation's `Process` does not expose `POSIX_SPAWN_SETPGROUP` or a pre-exec hook, so
+  /// this signals the direct child; process-group isolation of grandchildren is handled by
+  /// the spawned tool runner itself.
   private func stop(_ process: Process, exited: Signal) async {
     process.terminate()
     let polls = Int(Self.killGraceSeconds * 1000) / Self.pollMilliseconds
@@ -175,9 +178,11 @@ final class PipeReader: Sendable {
         return
       }
       kept.with { data in
-        data =
-          keepTail
-          ? Data((data + chunk).suffix(cap)) : data + chunk.prefix(max(cap - data.count, 0))
+        if keepTail {
+          data = Data((data + chunk).suffix(cap))
+        } else if data.count < cap {
+          data.append(chunk.prefix(cap - data.count))
+        }
       }
     }
   }

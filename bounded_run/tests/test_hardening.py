@@ -58,7 +58,7 @@ class StreamResolveArgvTests(unittest.TestCase):
         )
         with (
             mock.patch.object(
-                boundedrun_spawn, "resolve_argv", return_value=resolved
+                boundedrun_spawn, "require_resolved_argv", return_value=resolved
             ) as mocked_resolve,
             mock.patch.object(subprocess, "Popen", side_effect=fake_popen),
             self.assertRaises(FileNotFoundError),
@@ -67,6 +67,69 @@ class StreamResolveArgvTests(unittest.TestCase):
         mocked_resolve.assert_called_once_with(original, {"PATH": "/x"})
         self.assertEqual(seen_argv, [resolved])
         self.assertEqual(stream._argv, original)
+
+    def test_win32_unresolved_bare_cmd_refused_before_popen(self) -> None:
+        """Unresolved bare argv[0] on win32 raises FileNotFoundError before Popen."""
+        with (
+            mock.patch.object(boundedrun_spawn.sys, "platform", "win32"),
+            mock.patch.object(
+                subprocess, "Popen", side_effect=AssertionError("must not reach Popen")
+            ),
+        ):
+            with self.assertRaises(FileNotFoundError):
+                bounded_run.run_bounded(
+                    ["definitely_missing_bare_cmd"], timeout=1.0, env={"PATH": ""}
+                )
+            with self.assertRaises(FileNotFoundError):
+                bounded_run.run_bounded_bytes(
+                    ["definitely_missing_bare_cmd"], timeout=1.0, env={"PATH": ""}
+                )
+            spawn = boundedrun_stream.StreamSpawn(
+                cwd=None,
+                env={"PATH": ""},
+                creationflags=0,
+                contain=lambda _p: None,
+                release=lambda _pid: None,
+            )
+            stream = boundedrun_stream.BoundedStream(
+                ["definitely_missing_bare_cmd"], 1.0, lambda _pid: None, None, spawn
+            )
+            with self.assertRaises(FileNotFoundError):
+                stream.__enter__()
+
+    def test_resolve_argv_honors_call_time_patched_os_path_isfile_and_platform(
+        self,
+    ) -> None:
+        """Omitting is_file/platform resolves os.path.isfile and sys.platform at call time."""
+        probed: list[str] = []
+        expected = r"C:\tools\shim.CMD"
+
+        def fake_is_file(candidate: str) -> bool:
+            probed.append(candidate)
+            return candidate == expected
+
+        env = {"PATH": r"C:\tools", "PATHEXT": ".EXE;.CMD"}
+        with mock.patch("os.path.isfile", side_effect=fake_is_file):
+            resolved = boundedrun_spawn.resolve_argv(
+                ["shim", "--flag"], env, platform="win32"
+            )
+            self.assertEqual(resolved, [expected, "--flag"])
+            self.assertEqual(probed, [r"C:\tools\shim.EXE", expected])
+
+            probed.clear()
+            with mock.patch.object(boundedrun_spawn.sys, "platform", "win32"):
+                resolved_via_sys = boundedrun_spawn.resolve_argv(
+                    ["shim", "--flag"], env
+                )
+                self.assertEqual(resolved_via_sys, [expected, "--flag"])
+                self.assertEqual(probed, [r"C:\tools\shim.EXE", expected])
+
+                probed.clear()
+                required_via_sys = boundedrun_spawn.require_resolved_argv(
+                    ["shim", "--flag"], env
+                )
+            self.assertEqual(required_via_sys, [expected, "--flag"])
+            self.assertEqual(probed, [r"C:\tools\shim.EXE", expected])
 
 
 class ContainmentCleanupTests(unittest.TestCase):

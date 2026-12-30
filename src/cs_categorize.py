@@ -21,6 +21,7 @@ from typing import Protocol
 import cs_area
 import cs_categorize_names
 import cs_categorize_overrides
+import cs_categorize_reread
 import cs_categorize_resume
 import cs_categorize_validate
 import cs_clip_txt
@@ -28,6 +29,7 @@ import cs_names
 import cs_plan
 import cs_progress
 import cs_scene
+import cs_stamp
 import cs_titles
 import cs_transcribe
 import cs_vote
@@ -45,6 +47,7 @@ from cs_categorize_types import (
 )
 from cs_categorize_validate import Request as Request
 from cs_errors import CamsplitError, InputChangedError
+from cs_types import ClockReading
 
 #: The folder under the work folder the run folders are made in, and the record's name.
 CATEGORIZED_DIR, RECORD_NAME = "categorized", "categorize.json"
@@ -90,17 +93,34 @@ class SceneOpener(Protocol):
         """The run's caption service, held open while the run's clips are read."""
 
 
+class StampRereader(Protocol):
+    """cs_categorize_reread.reread_stamp's shape."""
+
+    def __call__(
+        self,
+        source: ClipSource,
+        *,
+        ffmpeg: str,
+        tesseract: str,
+        scratch: Path,
+        order: cs_stamp.DateOrder = "mdy",
+    ) -> tuple[ClockReading, ...]:
+        """Supplementary stamp readings sampled directly from the clip."""
+
+
 @dataclass(frozen=True)
 class Seams:
     """The reads a test replaces.
 
-    Titles from frames, the scene caption and its server, and the transcript.
+    Titles from frames, the scene caption and its server, the transcript, and
+    supplementary stamp re-reads for borderline clips.
     """
 
     read_titles: TitleReader = cs_titles.read_titles
     transcribe: Transcriber = cs_transcribe.transcribe
     describe: Describer = cs_scene.describe
     open_scene: SceneOpener = scene_service
+    reread_stamp: StampRereader = cs_categorize_reread.reread_stamp
 
 
 #: What is told of each clip as soon as it is done.
@@ -267,6 +287,24 @@ def _unmatched(path: Path) -> ClipRecord:
     return ClipRecord(path, None, None, None, (), None, None, UNMATCHED_REASON)
 
 
+def _reread_stamp(
+    job: _Job, source: ClipSource, *, order: cs_stamp.DateOrder
+) -> tuple[ClockReading, ...]:
+    """Best-effort extra-frame stamp re-read in an isolated scratch folder."""
+    readings, _cleanup = in_scratch(
+        lambda scratch: job.seams.reread_stamp(
+            source,
+            ffmpeg=job.tools.ffmpeg,
+            tesseract=job.tools.tesseract,
+            scratch=scratch,
+            order=order,
+        ),
+        lambda _detail: (),
+        _hidden(job, source),
+    )
+    return readings
+
+
 def _sort_tape(job: _Job, tape: TapeInputs, this_year: int) -> list[ClipRecord]:
     """Every clip of one tape, its flags judged against that tape's votes alone.
 
@@ -275,11 +313,27 @@ def _sort_tape(job: _Job, tape: TapeInputs, this_year: int) -> list[ClipRecord]:
     """
     raw_votes = [cs_vote.vote(tape.readings, c.start, c.end, this_year=this_year) for c in tape.clips]  # fmt: skip
     votes = cs_categorize_overrides.apply_vote_overrides(tape.clips, raw_votes, job.overrides)  # fmt: skip
+    order = cs_stamp.tape_order(r.text for r in tape.readings)
+    for i, clip in enumerate(tape.clips):
+        if cs_categorize_reread.needs_reread(
+            votes[i], min_confidence=job.settings.min_confidence
+        ):
+            extra = _reread_stamp(job, clip, order=order)
+            if extra:
+                votes[i] = cs_vote.vote(
+                    (*tape.readings, *extra), clip.start, clip.end, this_year=this_year
+                )
+    reset_years = frozenset(job.settings.reset_years) | cs_vote.tape_reset_years(votes)
     records: list[ClipRecord] = []
     for i, clip in enumerate(tape.clips):
         job.tick()
         flags = cs_categorize_overrides.flags_for_clip(
-            votes, i, min_confidence=job.settings.min_confidence, this_year=this_year
+            votes,
+            i,
+            min_confidence=job.settings.min_confidence,
+            this_year=this_year,
+            reset_years=reset_years,
+            short_clip=clip.duration < cs_vote.SHORT_CLIP_MAX_S,
         )
         records.append(_sort_clip(job, clip, votes[i], flags))
         cs_categorize_resume.append_clip(job.run_dir, records[-1], source_print=job.prints.get(clip.path))  # fmt: skip

@@ -46,7 +46,8 @@ Open an aged clip and its cleaned copy side by side. In the cleaned one the gray
 is black, the color sits one pixel left of where it started (the copy was shifted right
 by 3, the chain shifts left by 4), and the grain is lighter. Each cleaned clip has its
 source's size and length, and every audio stream went through the chosen audio chain
-(`highpass=f=80,adeclip=w=15:o=50,afftdn=nr=12,dynaudnorm`) into AAC at 192k. A second
+(`aresample=async=1:first_pts=0,highpass=f=80,adeclip=w=15:o=50,afftdn=nr=16:nf=-30:tn=1,dynaudnorm=p=0.80:m=6:s=12,alimiter=limit=0.89:level=disabled`)
+into AAC at 192k. A second
 `clean` of the same folder writes `clean-2` beside the first. With `--deinterlace on`
 each clip runs through `bwdif` too, in the field order idet's counts lean to; the grain
 leaves idet calling no frame of the demo clips either field order, so the counts tie

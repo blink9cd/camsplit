@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -359,6 +360,27 @@ class BackendActionsTest(unittest.TestCase):
             with redirect_stdout(buf2):
                 cs_app.main(["--action", "doctor", "--request", str(bad)])
             self.assertEqual(json.loads(buf2.getvalue())["exit"], 2)
+
+    def test_read_request_uses_o_binary_when_available(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            req = Path(tmp) / "req.json"
+            req.write_bytes(b'{"a": 1}\r\n')
+            fake_binary = 1 << 20
+            seen_flags: list[int] = []
+            real_open = os.open
+
+            def _spy_open(path: Path, flags: int) -> int:
+                seen_flags.append(flags)
+                return real_open(path, flags & ~fake_binary)
+
+            with (
+                mock.patch.object(cs_app.os, "O_BINARY", fake_binary, create=True),
+                mock.patch.object(cs_app.os, "open", side_effect=_spy_open),
+            ):
+                parsed = cs_app._read_request(req)
+            self.assertEqual(parsed, {"a": 1})
+            self.assertEqual(len(seen_flags), 1)
+            self.assertTrue(seen_flags[0] & fake_binary)
 
     def test_cut_plan_ignores_symlink_and_hidden_mp4_files(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

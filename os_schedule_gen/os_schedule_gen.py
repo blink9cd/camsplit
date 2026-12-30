@@ -59,9 +59,11 @@ if TYPE_CHECKING:
 
 # DailySchedule lives in this tool's private src/, re-exported so every consumer still
 # imports os_schedule_gen alone.
-sys.path.insert(0, str(Path(__file__).resolve().parent / "src"))
+_SRC_DIR = str(Path(__file__).resolve().parent / "src")
+if _SRC_DIR not in sys.path:  # pragma: no branch - idempotent on re-import
+    sys.path.append(_SRC_DIR)
 
-from sched_daily import (  # noqa: F401 - re-exported
+from sched_daily import (  # noqa: E402, F401 - re-exported
     DailySchedule,
     HourlySchedule,
     IntervalSchedule,
@@ -70,7 +72,7 @@ from sched_daily import (  # noqa: F401 - re-exported
 
 # WeeklySchedule lives there too, and the host facts an installer needs (which backend,
 # which directory) beside it.
-from sched_hosts import (  # noqa: F401 - re-exported
+from sched_hosts import (  # noqa: E402, F401 - re-exported
     BACKEND_CRON_EMIT,
     BACKEND_LAUNCHD,
     BACKEND_SYSTEMD,
@@ -80,7 +82,7 @@ from sched_hosts import (  # noqa: F401 - re-exported
     select_backend,
     systemd_unit_dir,
 )
-from sched_weekly import (  # noqa: F401 - re-exported
+from sched_weekly import (  # noqa: E402, F401 - re-exported
     DAYS,
     MultiDaySchedule,
     Schedule,
@@ -91,7 +93,7 @@ from sched_weekly import (  # noqa: F401 - re-exported
 
 # The general Task Scheduler renderer and its triggers live in src/ as well;
 # build_task_xml below is one call to it.
-from sched_task_xml import (  # noqa: F401 - re-exported
+from sched_task_xml import (  # noqa: E402, F401 - re-exported
     LOGON_TYPES,
     AtLogon,
     DailyAt,
@@ -103,7 +105,7 @@ from sched_task_xml import (  # noqa: F401 - re-exported
     render_task_xml,
     trigger_for_schedule,
 )
-from sched_escape import (  # noqa: F401 - re-exported
+from sched_escape import (  # noqa: E402, F401 - re-exported
     ASSOCIATED_KEY,
     NO_APPS,
     NO_ENVIRONMENT,
@@ -235,12 +237,9 @@ def build_systemd_units(
     r"""The ``.service`` then ``.timer`` text for a systemd user timer.
 
     Two files because systemd separates what runs from when: the service is a
-    ``oneshot`` (it exits; it is not a daemon), and the timer is the unit ``enable``
-    attaches to ``timers.target``.
-
-    ``Persistent=true`` is the counterpart of the Windows task's
-    ``StartWhenAvailable``: a box asleep or powered off at the scheduled instant runs
-    the sweep on next boot instead of silently skipping the week.
+    ``oneshot`` (not a daemon), and the timer attaches to ``timers.target``.
+    ``Persistent=true`` mirrors Windows ``StartWhenAvailable``, catching up on next boot
+    after sleep or power-off instead of skipping the slot.
 
     Each ``ExecStart=`` and ``Environment=`` value reads back unchanged
     (:func:`sched_escape.systemd_quote`), and one holding a line break raises ValueError.
@@ -322,13 +321,9 @@ def build_launchd_plist(
 ) -> bytes:
     """The user LaunchAgent plist, as the bytes to write.
 
-    Built with :mod:`plistlib` rather than a format string. The Windows path hand-rolls
-    XML only because Task Scheduler's schema is not a plist; here the stdlib owns the
-    serialization, which deletes an entire escaping-bug class: note the custom
-    ``&quot;`` escape map :func:`render_task_xml` needs and this does not.
-
-    ``ProgramArguments`` is a list, so a space in either path needs no quoting at all:
-    launchd execs the vector directly instead of handing it to a shell.
+    Built with :mod:`plistlib` rather than a format string, so the stdlib owns escaping
+    (unlike :func:`render_task_xml`). ``ProgramArguments`` is a list, so launchd execs
+    the vector directly with no shell quoting needed.
 
     ``RunAtLoad`` is false by default, so installing an agent does not start its job
     (arming a systemd timer does not run its service either). The sweep opts in: its
@@ -336,18 +331,18 @@ def build_launchd_plist(
     make a crashed run diagnosable, since launchd otherwise discards a dead job's output,
     and the sweep's own log is not written if it dies before opening one.
 
-    ``WorkingDirectory`` uses :class:`PurePosixPath` for the same reason as
-    :func:`build_systemd_units`: the output must describe the target, not the host that
-    generated it.
+    ``WorkingDirectory`` uses :class:`PurePosixPath` (same target-not-host rule as
+    :func:`build_systemd_units`).
 
     ``label``, ``args`` and ``run_at_load`` default to a plain weekly ``--mode run``
     under the sweep's label (its agent before ``--if-due``); a regression test pins those
     bytes. A DailySchedule omits ``Weekday``, which launchd reads as every day.
 
-    ``every_hour`` keeps only the schedule's minute, which fires every hour, for a
-    caller that decides for itself whether a run is due: missed calendar firings
-    coalesce into one on wake, where a ``StartInterval`` firing during sleep is simply
-    missed (``man launchd.plist``). Its default, false, changes no byte of the plist.
+    ``every_hour`` keeps only the schedule's minute (calendar schedules only; ignored for
+    :class:`IntervalSchedule`), which fires every hour, for a caller that decides for
+    itself whether a run is due: missed calendar firings coalesce into one on wake, where
+    a ``StartInterval`` firing during sleep is simply missed (``man launchd.plist``). Its
+    default, false, changes no byte of the plist.
 
     *script* None drops that word and the directory derived from it; an explicit
     *working_directory* replaces that directory. *log_paths* (stdout, stderr) replaces
@@ -453,7 +448,9 @@ def build_parser() -> "argparse.ArgumentParser":
     p.add_argument("--time", type=cli.clock_time, metavar="HH:MM", help=t["time"])
     p.add_argument("--day", action="append", choices=DAYS, help=t["day"])
     p.add_argument("--every-hour", help=t["hourly"], **flag)  # type: ignore[arg-type]
-    p.add_argument("--every-minutes", type=cli.interval_minutes, help=t["interval"])
+    p.add_argument(
+        "--every-minutes", type=cli.interval_minutes, metavar="MINUTES", help=t["interval"]
+    )  # fmt: skip
     p.add_argument("--program", metavar="PATH", help=t["program"])
     p.add_argument("--arg", action="append", metavar="WORD", help=t["arg"])
     p.add_argument("--env", action="append", metavar="KEY=VAL", help=t["env"])
@@ -490,4 +487,5 @@ def main(argv: "Optional[list[str]]" = None) -> int:
 
 
 if __name__ == "__main__":  # pragma: no cover - CLI entry point
+    sys.modules.setdefault("os_schedule_gen", sys.modules[__name__])
     raise SystemExit(main())

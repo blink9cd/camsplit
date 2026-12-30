@@ -18,6 +18,7 @@ import {
   stageDateOverride,
   stageYearShift,
 } from "./library_model.js";
+import { extractWarnings } from "./stages.js";
 
 export {
   buildCompileRequest,
@@ -82,12 +83,8 @@ export function initLibraryController({
   };
 
   if (!reviewToken) {
-    if (videoEl) {
-      videoEl.classList.add("hidden");
-    }
-    if (nativePreview) {
-      nativePreview.classList.remove("hidden");
-    }
+    videoEl?.classList.add("hidden");
+    nativePreview?.classList.remove("hidden");
   }
 
   const compiler = createCompileController({
@@ -100,16 +97,16 @@ export function initLibraryController({
     onBusyChange: () => updateStagedSummary(),
   });
 
+  const [cv, lv, ct, lt] = [cutView, libView, cutTab, libTab];
+
   /** @param {"cut" | "library"} tab */
   function setActiveTab(tab) {
     const isLib = tab === "library";
-    if (!isLib && videoEl && typeof videoEl.pause === "function") {
-      videoEl.pause();
-    }
-    cutView.classList.toggle("hidden", isLib);
-    libView.classList.toggle("hidden", !isLib);
-    cutTab.classList.toggle("active-edit", !isLib);
-    libTab.classList.toggle("active-edit", isLib);
+    if (!isLib && videoEl && typeof videoEl.pause === "function") videoEl.pause();
+    cv.classList.toggle("hidden", isLib);
+    lv.classList.toggle("hidden", !isLib);
+    ct.classList.toggle("active-edit", !isLib);
+    lt.classList.toggle("active-edit", isLib);
   }
 
   cutTab.addEventListener("click", () => setActiveTab("cut"));
@@ -123,25 +120,18 @@ export function initLibraryController({
       stagedCount.textContent = `${ovCount} override(s), ${shCount} shift(s) staged`;
     }
     const hasWork = ovCount > 0 || shCount > 0;
-    if (previewBtn) {
-      previewBtn.disabled = busy || !hasWork;
-    }
-    if (applyBtn) {
-      applyBtn.disabled = busy || !hasWork;
-    }
+    if (previewBtn) previewBtn.disabled = busy || !hasWork;
+    if (applyBtn) applyBtn.disabled = busy || !hasWork;
     for (const ctrl of [
-      chooseBtn,
-      loadBtn,
-      stageDateBtn,
-      stageShiftBtn,
-      clearBtn,
-      editDay,
-      editTime,
-      editUndated,
-      shiftInput,
+      dirInput, chooseBtn, loadBtn, yearSel, flagSel, searchInput, selectAll,
+      stageDateBtn, stageShiftBtn, clearBtn, editDay, editTime, editUndated, shiftInput,
     ]) {
-      if (ctrl) {
-        ctrl.disabled = busy;
+      if (ctrl) ctrl.disabled = busy;
+    }
+    if (revealClipBtn) revealClipBtn.disabled = busy || !state?.activeKey;
+    if (tbody && typeof tbody.querySelectorAll === "function") {
+      for (const box of tbody.querySelectorAll('input[type="checkbox"]')) {
+        /** @type {HTMLInputElement} */ (box).disabled = busy;
       }
     }
     compiler.updateDisabled(busy, Boolean(state));
@@ -189,7 +179,7 @@ export function initLibraryController({
       videoEl.src = streamUrl;
     }
     if (revealClipBtn) {
-      revealClipBtn.disabled = false;
+      revealClipBtn.disabled = getBusy();
     }
     if (detailSummary) {
       const parts = [
@@ -199,15 +189,9 @@ export function initLibraryController({
       ].filter(Boolean);
       detailSummary.textContent = parts.join("\n");
     }
-    if (editDay) {
-      editDay.value = clip.day || "";
-    }
-    if (editTime) {
-      editTime.value = clip.time || "";
-    }
-    if (editUndated) {
-      editUndated.checked = clip.day === null;
-    }
+    if (editDay) { editDay.value = clip.day || ""; }
+    if (editTime) { editTime.value = clip.time || ""; }
+    if (editUndated) { editUndated.checked = clip.day === null; }
   }
 
   if (revealClipBtn) {
@@ -245,10 +229,17 @@ export function initLibraryController({
     });
     for (const clip of filtered) {
       const tr = document.createElement("tr");
+      tr.tabIndex = 0;
+      tr.addEventListener("keydown", (ev) => {
+        if (ev.target !== tr || (ev.key !== "Enter" && ev.key !== " ")) return;
+        ev.preventDefault();
+        selectPreviewClip(clip);
+      });
       const tdCheck = document.createElement("td");
       const cb = document.createElement("input");
       cb.type = "checkbox";
       cb.checked = state.selectedKeys.has(clip.key);
+      cb.disabled = getBusy();
       cb.addEventListener("change", () => {
         if (!state) {
           return;
@@ -310,21 +301,26 @@ export function initLibraryController({
       if (getBusy()) {
         return;
       }
+      setBusy(true);
+      updateStagedSummary();
       try {
         const picked = await bridge.call("choose-folder", {});
-        const path =
+        const p =
           picked && typeof picked.path === "string"
             ? picked.path
-            : picked && picked.result && typeof picked.result.path === "string"
+            : picked?.result && typeof picked.result.path === "string"
               ? picked.result.path
               : "";
-        if (path) {
-          dirInput.value = path;
-        } else if (picked && picked.exit && picked.exit !== 0 && picked.report) {
+        if (p) {
+          dirInput.value = p;
+        } else if (picked?.exit && picked.report) {
           showBanner(picked.report.trim(), true);
         }
       } catch (err) {
         showBanner(`Could not choose folder: ${/** @type {Error} */ (err).message}`, true);
+      } finally {
+        setBusy(false);
+        updateStagedSummary();
       }
     });
   }
@@ -407,7 +403,7 @@ export function initLibraryController({
       if (!state || getBusy()) {
         return;
       }
-      state.overrides = {};
+      state.overrides = Object.create(null);
       state.shifts = [];
       if (previewList) {
         previewList.replaceChildren();
@@ -460,14 +456,17 @@ export function initLibraryController({
         populateYearFilter();
         renderTable();
       }
+      const warnings = extractWarnings(reply);
+      const hasWarn = warnings.length > 0;
+      const warnSuffix = hasWarn ? ` Warning: ${warnings.join("; ")}` : "";
       if (apply) {
         const backup =
           typeof reply.result.backup_path === "string" && reply.result.backup_path
             ? ` Backup: ${reply.result.backup_path}`
             : "";
-        showBanner(`Applied ${changes.length} change(s).${backup}`);
+        showBanner(`Applied ${changes.length} change(s).${backup}${warnSuffix}`, hasWarn);
       } else {
-        showBanner(`Preview: ${changes.length} clip(s) will change.`);
+        showBanner(`Preview: ${changes.length} clip(s) will change.${warnSuffix}`, hasWarn);
       }
     } catch (err) {
       showBanner(`Recategorize failed: ${/** @type {Error} */ (err).message}`, true);
@@ -493,5 +492,5 @@ export function initLibraryController({
       void loadLibrary(initialLibrary);
     }
   }
-  return { stopPolling: compiler.stopPolling };
+  return { stopPolling: compiler.stopPolling, syncBusy: updateStagedSummary };
 }

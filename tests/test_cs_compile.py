@@ -151,7 +151,7 @@ class LoadAndSortTests(unittest.TestCase):
             [(c.day, c.time, c.tape, c.start) for c in clips],
             [
                 ("1994-12-24", "19:30", "t1", 0.0),
-                ("1994-12-25", "00:00", "t1", 5.0),
+                ("1994-12-25", None, "t1", 5.0),
                 ("1994-12-25", "14:00", "t2", 10.0),
             ],
         )
@@ -361,8 +361,9 @@ class CompileOrchestrationTests(unittest.TestCase):
         record = json.loads((self.out / "compile.json").read_text(encoding="utf-8"))
         self.assertEqual(record["passed"], 1)
         self.assertEqual(record["failed"], 1)
-        self.assertTrue((self.out / "by_day/1994-12-25.mp4").is_file())
-        self.assertFalse((self.out / "by_day/1994-12-26.mp4").exists())
+        self.assertEqual(record["units"][0]["output"], "by_day/1994/1994-12-25.mp4")
+        self.assertTrue((self.out / "by_day/1994/1994-12-25.mp4").is_file())
+        self.assertFalse((self.out / "by_day/1994/1994-12-26.mp4").exists())
         self.assertEqual(list(self.out.rglob("*.part.mp4")), [])
 
     def test_auto_copy_uses_copy_only_when_overlay_none_and_compatible(self) -> None:
@@ -407,6 +408,85 @@ class CompileOrchestrationTests(unittest.TestCase):
         )
         self.assertEqual(profile, TargetProfile(720, 480, "30000/1001", "smpte170m"))
         self.assertIsNotNone(mock)
+
+    def test_m6_run_scoped_cache_reuses_normalized_clips_and_cards_across_day_and_year(
+        self,
+    ) -> None:
+        clip_encodes = 0
+        card_encodes = 0
+
+        def fake_run(
+            argv: Sequence[str], timeout: float
+        ) -> subprocess.CompletedProcess[str]:
+            nonlocal clip_encodes
+            del timeout
+            out_arg = Path(str(argv[-1]).removeprefix("file:"))
+            if "-frames:v" not in argv:
+                clip_encodes += 1
+                out_arg.write_bytes(b"norm-clip")
+            return subprocess.CompletedProcess(list(argv), 0, "", "")
+
+        def fake_pipe(argv: Sequence[str], payload: bytes, timeout: float) -> None:
+            nonlocal card_encodes
+            del payload, timeout
+            if "png_pipe" in argv:
+                card_encodes += 1
+            out_arg = Path(str(argv[-1]).removeprefix("file:"))
+            out_arg.write_bytes(b"ok")
+
+        outcome = cs_compile.compile_categorized(
+            self.root,
+            CompileSettings(
+                groups=("day", "year"),
+                overlay="date-card",
+                chapters=True,
+                normalize="reencode",
+            ),
+            out_dir=self.out,
+            tool_version="0.6.0",
+            runner=fake_run,
+            pipe_runner=fake_pipe,
+            prober=lambda _p: _stream(),
+        )
+        self.assertTrue(all(u.ok for u in outcome.units), outcome.units)
+        # 2 clips across 2 days + 1 year = 3 units, but each clip and card encodes ONCE.
+        self.assertEqual(clip_encodes, 2)
+        self.assertEqual(card_encodes, 2)
+        # Cache tempdir is cleaned up on exit.
+        self.assertEqual(list(self.out.glob(".camsplit-compile-cache-*")), [])
+
+    def test_l3_chapter_titles_include_time_and_omit_redundant_day_in_by_day(
+        self,
+    ) -> None:
+        timed = cs_compile.CompileClip(
+            path=Path("c1.mp4"),
+            relpath="c1.mp4",
+            day="1994-12-25",
+            time="10:00",
+            tape="t1",
+            start=0.0,
+            summary="Opening presents",
+        )
+        untimed = cs_compile.CompileClip(
+            path=Path("c2.mp4"),
+            relpath="c2.mp4",
+            day="1994-12-25",
+            time=None,
+            tape="t1",
+            start=10.0,
+            summary="Dinner",
+        )
+        self.assertEqual(
+            cs_compile._chapter_title(timed, kind="day"), "10:00 - Opening presents"
+        )
+        self.assertEqual(cs_compile._chapter_title(untimed, kind="day"), "Dinner")
+        self.assertEqual(
+            cs_compile._chapter_title(timed, kind="year"),
+            "1994-12-25 10:00 - Opening presents",
+        )
+        self.assertEqual(
+            cs_compile._chapter_title(untimed, kind="month"), "1994-12-25 - Dinner"
+        )
 
 
 if __name__ == "__main__":

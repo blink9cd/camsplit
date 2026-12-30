@@ -132,6 +132,111 @@ func anExitLeavingAChildHoldingStdoutStillReports() async throws {
   #expect(await processGone(pid))
 }
 
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func aCommandThatEscapesItsProcessGroupIsStillKilledOnTimeout() async throws {
+  let scratch = try Scratch()
+  let pidFile = scratch.folder.appendingPathComponent("escaped.pid")
+  // Move into the parent's process group (`setpgid`) so `kill(-pid, ...)` returns ESRCH;
+  // the runner must still kill the unreaped leader directly by pid and report `.timedOut`.
+  let script = """
+    use strict;
+    use warnings;
+    setpgrp(0, getpgrp(getppid())) or die $!;
+    open my $fh, '>', $ARGV[0] or die $!;
+    print {$fh} $$;
+    close $fh;
+    sleep 30;
+    """
+  let command = Command(
+    executable: "/usr/bin/perl", arguments: ["-e", script, pidFile.path], timeoutSeconds: 1)
+  let (outcome, seconds) = await timedRun(command)
+  #expect(outcome == .timedOut)
+  #expect(seconds < 1 + ProcessCommandRunner.graceSeconds + 2)
+  let text = try String(contentsOf: pidFile, encoding: .utf8)
+  let pid = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+  #expect(await processGone(pid))
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func anEscapedLeaderLeavingAZombieChildInOldGroupIsStillKilledOnTimeout() async throws {
+  let scratch = try Scratch()
+  let pidFile = scratch.folder.appendingPathComponent("escaped-zombie.pid")
+  // Fork a child that immediately exits (becoming a zombie in the original group `pid`),
+  // then move the leader into the parent's process group (`setpgid`). On macOS,
+  // `kill(-pid, ...)` returns EPERM while the zombie remains in group `pid`; the runner
+  // must still fall back to killing `pid` directly and report `.timedOut`.
+  let script = """
+    use strict;
+    use warnings;
+    my $child = fork();
+    die $! unless defined $child;
+    if ($child == 0) { exit 0; }
+    setpgrp(0, getpgrp(getppid())) or die $!;
+    open my $fh, '>', $ARGV[0] or die $!;
+    print {$fh} $$;
+    close $fh;
+    sleep 30;
+    """
+  let command = Command(
+    executable: "/usr/bin/perl", arguments: ["-e", script, pidFile.path], timeoutSeconds: 1)
+  let (outcome, seconds) = await timedRun(command)
+  #expect(outcome == .timedOut)
+  #expect(seconds < 1 + ProcessCommandRunner.graceSeconds + 2)
+  let text = try String(contentsOf: pidFile, encoding: .utf8)
+  let pid = try #require(Int32(text.trimmingCharacters(in: .whitespacesAndNewlines)))
+  #expect(await processGone(pid))
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1)))
+func anEscapedLeaderWithALiveStubbornChildInOldGroupIsStillKilledOnTimeout() async throws {
+  let scratch = try Scratch()
+  let leaderPidFile = scratch.folder.appendingPathComponent("escaped-leader.pid")
+  let childPidFile = scratch.folder.appendingPathComponent("stubborn-child.pid")
+  // Fork a live child in the original group that ignores SIGTERM and closes stdio, then
+  // move the leader into the parent's process group (`setpgid`) and close stdio. On
+  // escalation, `forceKillGroup()` must kill both `-pid` (the stubborn child) and `pid`
+  // (the escaped leader) unconditionally.
+  let script = """
+    use strict;
+    use warnings;
+    my $child = fork();
+    die $! unless defined $child;
+    if ($child == 0) {
+      $SIG{TERM} = 'IGNORE';
+      open my $cfh, '>', $ARGV[1] or die $!;
+      print {$cfh} $$;
+      close $cfh;
+      close STDOUT;
+      close STDERR;
+      sleep 30;
+      exit 0;
+    }
+    close STDOUT;
+    close STDERR;
+    setpgrp(0, getpgrp(getppid())) or die $!;
+    open my $lfh, '>', $ARGV[0] or die $!;
+    print {$lfh} $$;
+    close $lfh;
+    sleep 30;
+    """
+  let command = Command(
+    executable: "/usr/bin/perl",
+    arguments: ["-e", script, leaderPidFile.path, childPidFile.path],
+    timeoutSeconds: 1)
+  let (outcome, seconds) = await timedRun(command)
+  #expect(outcome == .timedOut)
+  #expect(seconds < 1 + Command.defaultTermGraceSeconds + ProcessCommandRunner.graceSeconds + 2)
+  let leaderText = try String(contentsOf: leaderPidFile, encoding: .utf8)
+  let leaderPid = try #require(Int32(leaderText.trimmingCharacters(in: .whitespacesAndNewlines)))
+  let childText = try String(contentsOf: childPidFile, encoding: .utf8)
+  let childPid = try #require(Int32(childText.trimmingCharacters(in: .whitespacesAndNewlines)))
+  #expect(await processGone(leaderPid))
+  #expect(await processGone(childPid))
+}
+
 /// Whether `pid` is gone within two seconds, polled every 50 ms: a killed process is reaped
 /// by its new parent a moment after the signal, not at once.
 private func processGone(_ pid: Int32) async -> Bool {

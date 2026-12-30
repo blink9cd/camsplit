@@ -70,8 +70,9 @@ def enqueue(
     if _expands(context, action):
         # A folder dropped with something inside it names that thing twice, and so does a
         # link beside its target. Resolved, as the queue stores them, they are one.
-        accepted = list(dict.fromkeys(path.resolve() for path in accepted))
-        chosen = {path.resolve() for path in files}
+        accepted, bad = _resolve_unique(context, accepted)
+        refused += bad
+        chosen = _resolve_files(files)
         if ask and not _confirmed(context, items, accepted, chosen):
             refused, accepted = len(items), []
     jobs = dk_spool.enqueue(
@@ -137,9 +138,8 @@ def _expand_into(
         return None
     accepts, notify = context.manifest.accepts, context.seams.notify
     try:
-        expanded = dk_expand.expand_items(
-            accepts, [item], context.albums, _library(context)
-        )
+        library = _library(context) if item.is_dir() else None
+        expanded = dk_expand.expand_items(accepts, [item], context.albums, library)
     except (dk_expand.ExpandLimitError, SettingsFileError) as error:
         prefix = "settings file: " if isinstance(error, SettingsFileError) else ""
         return f"{prefix}{error}"
@@ -180,6 +180,32 @@ def _refusal(context: Context, item: Path) -> str | None:
     except OSError as error:
         # One unreadable item must not stop the rest of the drop from being queued.
         return f"it cannot be read: {error.strerror}"
+
+
+def _resolve_unique(context: Context, paths: Sequence[Path]) -> tuple[list[Path], int]:
+    """Resolve and deduplicate *paths*, refusing any item whose resolve fails."""
+    resolved: dict[Path, None] = {}
+    refused = 0
+    for path in paths:
+        try:
+            resolved[path.resolve()] = None
+        except (OSError, RuntimeError) as error:
+            refused += 1
+            reason = f"it cannot be read: {type(error).__name__}"
+            print(f"refused {path}: {reason}", file=sys.stderr)
+            dk_notify.notify(path.name, f"refused: {reason}", context.seams.notify)
+    return list(resolved), refused
+
+
+def _resolve_files(paths: Sequence[Path]) -> set[Path]:
+    """Resolve dropped file paths, skipping any that fail (already refused above)."""
+    resolved: set[Path] = set()
+    for path in paths:
+        try:
+            resolved.add(path.resolve())
+        except (OSError, RuntimeError):
+            continue
+    return resolved
 
 
 def counted(number: int, noun: str) -> str:

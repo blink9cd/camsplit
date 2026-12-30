@@ -452,7 +452,8 @@ def copy_regular_nofollow(src: Path, dest: Path) -> Path:
     """Copy regular file *src* to new *dest* without following symlinks on either."""
     nofollow = getattr(os, "O_NOFOLLOW", 0)
     binary = getattr(os, "O_BINARY", 0)
-    src_fd = os.open(src, os.O_RDONLY | nofollow | binary)
+    nonblock = getattr(os, "O_NONBLOCK", 0)
+    src_fd = os.open(src, os.O_RDONLY | nofollow | binary | nonblock)
     try:
         info = os.fstat(src_fd)
         if not stat.S_ISREG(info.st_mode):

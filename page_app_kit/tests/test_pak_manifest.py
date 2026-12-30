@@ -193,6 +193,7 @@ class NamesTest(ClientCase):
                 "sync-window",
                 "open-secret-sheet",
                 "secret-status",
+                "render-pdf",
             },
         )
 

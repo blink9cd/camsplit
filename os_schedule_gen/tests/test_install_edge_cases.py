@@ -127,10 +127,12 @@ class InstallEdgeCaseTests(unittest.TestCase):
         with mock.patch.object(
             sched_cli, "_write_atomically", side_effect=second_races
         ):
-            code, _out, err = self._run_cli([*_BASE, "--install", "--apply"], host=host)
+            code, out, err = self._run_cli([*_BASE, "--install", "--apply"], host=host)
         self.assertEqual(code, 1)
+        self.assertEqual(out, "")
         self.assertIn("already exists", err)
         self.assertNotIn("nothing was written", err)
+        self.assertIn("rolled back", err)
 
     def test_uninstall_tolerates_not_found_and_removes_orphaned_files(self) -> None:
         # launchd exit 113 and exit 3
@@ -243,41 +245,20 @@ class InstallEdgeCaseTests(unittest.TestCase):
         self.assertNotIn("'", formatted_u)
 
     def test_has_systemd_user_manager_probes_run_dir_and_runtime_dir(self) -> None:
-        run_sys = self.home / "run_systemd"
-        runtime = self.home / "runtime"
-        self.assertFalse(
-            sched_install.sched_hosts.has_systemd_user_manager(
-                {}, systemd_run_dir=run_sys, which=lambda _n: None
-            )
-        )
-        self.assertFalse(
-            sched_install.sched_hosts.has_systemd_user_manager(
-                {"XDG_RUNTIME_DIR": str(runtime)},
-                systemd_run_dir=run_sys,
-                which=lambda _n: "/usr/bin/systemctl",
-            )
-        )
+        probe = sched_install.sched_hosts.has_systemd_user_manager
+        run_sys, runtime = self.home / "run_systemd", self.home / "runtime"
+        env = {"XDG_RUNTIME_DIR": str(runtime)}
+        usr = {"/usr/bin/systemctl"}.__contains__
+        self.assertFalse(probe({}, systemd_run_dir=run_sys, is_file=set().__contains__))
+        self.assertFalse(probe(env, systemd_run_dir=run_sys, is_file=usr))
         run_sys.mkdir()
-        self.assertFalse(
-            sched_install.sched_hosts.has_systemd_user_manager(
-                {}, systemd_run_dir=run_sys, which=lambda _n: "/usr/bin/systemctl"
-            )
-        )
-        self.assertFalse(
-            sched_install.sched_hosts.has_systemd_user_manager(
-                {"XDG_RUNTIME_DIR": str(runtime)},
-                systemd_run_dir=run_sys,
-                which=lambda _n: "/usr/bin/systemctl",
-            )
-        )
+        for bad_env in ({}, env, {"XDG_RUNTIME_DIR": "relative/run"}):
+            self.assertFalse(probe(bad_env, systemd_run_dir=run_sys, is_file=usr))
         (runtime / "systemd").mkdir(parents=True)
-        self.assertTrue(
-            sched_install.sched_hosts.has_systemd_user_manager(
-                {"XDG_RUNTIME_DIR": str(runtime)},
-                systemd_run_dir=run_sys,
-                which=lambda _n: "/usr/bin/systemctl",
+        for path in ("/usr/bin/systemctl", "/bin/systemctl"):
+            self.assertTrue(
+                probe(env, systemd_run_dir=run_sys, is_file={path}.__contains__)
             )
-        )
 
     def test_build_plans_refuse_bad_name_for_all_targets(self) -> None:
         host, _runner = self._make_host("darwin")
@@ -435,11 +416,14 @@ class InstallEdgeCaseTests(unittest.TestCase):
             "linux",
             responses={enable: sched_install.CommandResult(1, stderr="enable failed")},
         )
-        code1, _out1, err1 = self._run_cli(
+        code1, out1, err1 = self._run_cli(
             [*_BASE, "--install", "--apply"], host=host_fresh
         )
         self.assertEqual(code1, 2)
+        self.assertNotIn(str(svc), out1)
+        self.assertNotIn(str(tmr), out1)
         self.assertIn("enable failed", err1)
+        self.assertIn("rolled back", err1)
         self.assertFalse(svc.exists())
         self.assertFalse(tmr.exists())
 
@@ -455,23 +439,42 @@ class InstallEdgeCaseTests(unittest.TestCase):
             real_write(path, data, **kwargs)  # type: ignore[arg-type]
 
         with mock.patch.object(sched_cli, "_write_atomically", side_effect=fail_second):
-            code2, _out2, err2 = self._run_cli(
+            code2, out2, err2 = self._run_cli(
                 [*_BASE, "--install", "--apply"], host=host_fresh
             )
         self.assertEqual(code2, 2)
+        self.assertEqual(out2, "")
         self.assertIn("disk full on timer", err2)
+        self.assertIn("rolled back", err2)
         self.assertFalse(svc.exists())
         self.assertFalse(tmr.exists())
 
-        # --force install: registration command fails -> files are kept.
-        code3, _out3, err3 = self._run_cli(
+        # Rollback unlink failure reports files left behind.
+        real_unlink = sched_install.sched_hosts.os.unlink
+
+        def fail_rollback(target: object, **kwargs: object) -> None:
+            if not Path(str(target)).name.startswith("."):
+                raise OSError("locked")
+            real_unlink(target, **kwargs)  # type: ignore[arg-type]
+
+        with mock.patch.object(
+            sched_install.sched_hosts.os, "unlink", side_effect=fail_rollback
+        ):
+            code_l, out_l, err_l = self._run_cli(
+                [*_BASE, "--install", "--apply"], host=host_fresh
+            )
+        self.assertEqual(code_l, 2)
+        self.assertNotIn(str(svc), out_l)
+        self.assertIn("left behind", err_l)
+        # --force install: registration command fails -> files are kept and reported.
+        code3, out3, err3 = self._run_cli(
             [*_BASE, "--install", "--apply", "--force"], host=host_fresh
         )
         self.assertEqual(code3, 2)
+        self.assertNotIn(str(svc), out3)
         self.assertIn("enable failed", err3)
-        self.assertTrue(svc.exists())
-        self.assertTrue(tmr.exists())
-
+        self.assertIn("left in place (--force)", err3)
+        self.assertTrue(svc.exists() and tmr.exists())
         # POSIX dir_fd rollback path unlinks via dir_fd and closes the handle.
         unlinked: List[Tuple[str, int]] = []
         closed: List[int] = []
@@ -485,9 +488,12 @@ class InstallEdgeCaseTests(unittest.TestCase):
                 sched_install.sched_hosts.os, "close", side_effect=closed.append
             ),
         ):
-            sched_install.sched_hosts.rollback_created_files([svc], lambda _p: 42)
-        self.assertEqual(unlinked, [("nightly.service", 42)])
-        self.assertEqual(closed, [42])
+            left = sched_install.sched_hosts.rollback_created_files(
+                [svc], lambda _p: 42
+            )
+        self.assertEqual(
+            (left, unlinked, closed), ([], [("nightly.service", 42)], [42])
+        )
 
 
 if __name__ == "__main__":
